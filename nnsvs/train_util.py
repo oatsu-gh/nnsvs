@@ -21,6 +21,7 @@ import torch
 import torch.distributed as dist
 from hydra.utils import get_original_cwd, to_absolute_path
 from nnmnkwii import metrics
+from nnsvs import optimizers as optim
 from nnsvs.base import PredictionType
 from nnsvs.gen import gen_world_params
 from nnsvs.logger import getLogger
@@ -37,7 +38,7 @@ from nnsvs.pitch import lowpass_filter, note_segments
 from nnsvs.util import MinMaxScaler, StandardScaler, init_seed, pad_2d
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
-from torch import nn, optim
+from torch import nn
 from torch.cuda.amp import GradScaler
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils import data as data_utils

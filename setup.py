@@ -42,6 +42,7 @@ setup(
         "nnmnkwii",
         "pysinsy",
         "pyloudnorm",
+        "schedulefree",
     ],
     extras_require={
         "dev": [

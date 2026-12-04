@@ -288,6 +288,11 @@ def train_loop(
     for epoch in tqdm(range(1, config.train.nepochs + 1)):
         for phase in data_loaders.keys():
             train = phase.startswith("train")
+            # schedulefree optimizers need to switch between train and eval modes
+            if type(optG).__module__.startswith("schedulefree."):
+                optG.train() if train else optG.eval()
+            if type(optD).__module__.startswith("schedulefree."):
+                optD.train() if train else optD.eval()
             # https://pytorch.org/docs/stable/data.html#torch.utils.data.distributed.DistributedSampler
             if dist.is_initialized() and train and samplers[phase] is not None:
                 samplers[phase].set_epoch(epoch)
