@@ -1,6 +1,12 @@
 from enum import Enum
+from typing import Any
 
+import torch
 from torch import nn
+
+# Sequence lengths: a tensor from the collate function or a plain list
+# (e.g. ``[x.shape[1]]`` at inference time)
+Lengths = torch.Tensor | list[int] | list[torch.Tensor]
 
 
 class PredictionType(Enum):
@@ -78,7 +84,18 @@ class BaseModel(nn.Module):
     You must need to implement the forward method. Other methods are optional.
     """
 
-    def forward(self, x, lengths=None, y=None):
+    # NOTE: parameters are positional-only so that subclasses may rename them
+    # (e.g. ``encoder_outs, in_lens, decoder_targets``); ``lengths`` has no
+    # default here so that subclasses may make it required.
+    # ``lengths`` is ``Any`` so that subclasses may narrow it (``Lengths``,
+    # ``torch.Tensor``, ...). Return types depend on :py:meth:`prediction_type`.
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Any,  # noqa: ANN401
+        y: torch.Tensor | None = None,
+        /,
+    ) -> Any:  # noqa: ANN401
         """Forward pass
 
         Args:
@@ -92,7 +109,12 @@ class BaseModel(nn.Module):
         """
         pass
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self,
+        x: torch.Tensor,
+        lengths: Any = None,  # noqa: ANN401
+        /,
+    ) -> Any:  # noqa: ANN401
         """Inference method
 
         If you want to implement custom inference method such as autoregressive sampling,
@@ -110,7 +132,7 @@ class BaseModel(nn.Module):
         """
         return self(x, lengths)
 
-    def preprocess_target(self, y):
+    def preprocess_target(self, y: torch.Tensor) -> torch.Tensor:
         """Preprocess target signals at training time
 
         This is useful for shallow AR models in which a FIR filter
@@ -128,7 +150,7 @@ class BaseModel(nn.Module):
         """
         return y
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         """Prediction type.
 
         If your model has a MDN layer, please return ``PredictionType.PROBABILISTIC``.
@@ -139,7 +161,7 @@ class BaseModel(nn.Module):
         """
         return PredictionType.DETERMINISTIC
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         """Is autoregressive or not
 
         If your custom model is an autoregressive model, please return ``True``. In that case,
@@ -151,7 +173,7 @@ class BaseModel(nn.Module):
         """
         return False
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         """Whether the model has residual log-F0 prediction or not.
 
         This should only be used for acoustic models.

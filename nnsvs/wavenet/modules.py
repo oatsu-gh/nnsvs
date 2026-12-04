@@ -1,16 +1,24 @@
+from typing import Any
+
 import torch
 from torch import nn
 
 from nnsvs.wavenet import conv
 
 
-def Conv1d(in_channels, out_channels, kernel_size, *args, **kwargs):
+def Conv1d(
+    in_channels: int,
+    out_channels: int,
+    kernel_size: int,
+    *args: Any,  # noqa: ANN401  # forwarded to nn.Conv1d
+    **kwargs: Any,  # noqa: ANN401  # forwarded to nn.Conv1d
+) -> conv.Conv1d:
     """Weight-normalized Conv1d layer."""
     m = conv.Conv1d(in_channels, out_channels, kernel_size, *args, **kwargs)
     return nn.utils.weight_norm(m)
 
 
-def Conv1d1x1(in_channels, out_channels, bias=True):
+def Conv1d1x1(in_channels: int, out_channels: int, bias: bool = True) -> conv.Conv1d:
     """1x1 Weight-normalized Conv1d layer."""
     return Conv1d(in_channels, out_channels, kernel_size=1, bias=bias)
 
@@ -32,15 +40,15 @@ class ResSkipBlock(nn.Module):
 
     def __init__(
         self,
-        residual_channels,  # 残差結合のチャネル数
-        gate_channels,  # ゲートのチャネル数
-        kernel_size,  # カーネルサイズ
-        skip_out_channels,  # スキップ結合のチャネル数
-        dilation=1,  # dilation factor
-        cin_channels=80,  # 条件付特徴量のチャネル数
-        *args,
-        **kwargs,
-    ):
+        residual_channels: int,  # 残差結合のチャネル数
+        gate_channels: int,  # ゲートのチャネル数
+        kernel_size: int,  # カーネルサイズ
+        skip_out_channels: int,  # スキップ結合のチャネル数
+        dilation: int = 1,  # dilation factor
+        cin_channels: int = 80,  # 条件付特徴量のチャネル数
+        *args: Any,  # noqa: ANN401  # forwarded to nn.Conv1d
+        **kwargs: Any,  # noqa: ANN401  # forwarded to nn.Conv1d
+    ) -> None:
         super().__init__()
         self.padding = (kernel_size - 1) * dilation
 
@@ -63,7 +71,9 @@ class ResSkipBlock(nn.Module):
         self.conv1x1_out = Conv1d1x1(gate_out_channels, residual_channels)
         self.conv1x1_skip = Conv1d1x1(gate_out_channels, skip_out_channels)
 
-    def forward(self, x, c):
+    def forward(
+        self, x: torch.Tensor, c: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward step
 
         Args:
@@ -76,7 +86,9 @@ class ResSkipBlock(nn.Module):
         """
         return self._forward(x, c, False)
 
-    def incremental_forward(self, x, c):
+    def incremental_forward(
+        self, x: torch.Tensor, c: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Incremental forward
 
         Args:
@@ -89,7 +101,9 @@ class ResSkipBlock(nn.Module):
         """
         return self._forward(x, c, True)
 
-    def _forward(self, x, c, is_incremental):
+    def _forward(
+        self, x: torch.Tensor, c: torch.Tensor, is_incremental: bool
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         # 残差接続用に入力を保持
         residual = x
 
@@ -125,14 +139,12 @@ class ResSkipBlock(nn.Module):
 
         return x, s
 
-    def _conv1x1_forward(self, conv, x, is_incremental):
-        if is_incremental:
-            x = conv.incremental_forward(x)
-        else:
-            x = conv(x)
-        return x
+    def _conv1x1_forward(
+        self, conv: conv.Conv1d, x: torch.Tensor, is_incremental: bool
+    ) -> torch.Tensor:
+        return conv.incremental_forward(x) if is_incremental else conv(x)
 
-    def clear_buffer(self):
+    def clear_buffer(self) -> None:
         """Clear input buffer."""
         for c in [
             self.conv,

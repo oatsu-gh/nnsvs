@@ -11,7 +11,7 @@ from tqdm import tqdm
 from util import fix_mono_lab_after_align, ph2numeric, prep_ph2num
 
 
-def check_fastdtw_correctness():
+def check_fastdtw_correctness() -> None:
     x = [1, 6, 6, 33, 35]
     y = [1, 6, 6, 33, 35]
 
@@ -62,7 +62,7 @@ dst_dir = join(config["out_dir"], "mono_dtw")
 os.makedirs(dst_dir, exist_ok=True)
 
 excludes = []
-for path1, path2 in tqdm(zip(generated_files, mono_label_files)):
+for path1, path2 in tqdm(zip(generated_files, mono_label_files, strict=False)):
     lab_generated = hts.load(path1)
     lab_mono_label = hts.load(path2)
     name = basename(path1)

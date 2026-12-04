@@ -18,7 +18,7 @@ from nnsvs.pitch import (
 )
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Visualize vibrato",
     )
@@ -46,8 +46,8 @@ if __name__ == "__main__":
     frame_shift = int(frame_perioid * 0.001 * sr)
     sr_f0 = int(sr / frame_shift)
 
-    f0, timeaxis = pyworld.dio(x.astype(np.float64), sr, frame_period=frame_perioid)
-    f0 = pyworld.stonemask(x.astype(np.float64), f0, timeaxis, sr)
+    f0, timeaxis = pyworld.dio(x.astype(np.float64), sr, frame_period=frame_perioid)  # ty: ignore[missing-attribute]  # untyped C extension
+    f0 = pyworld.stonemask(x.astype(np.float64), f0, timeaxis, sr)  # ty: ignore[missing-attribute]  # untyped C extension
 
     f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=8)
     f0_smooth_cent = hz_to_cent_based_c4(f0_smooth)

@@ -4,45 +4,53 @@
 #  Copyright 2019 Nagoya University (Tomoki Hayashi)
 #  Apache 2.0  (http://www.apache.org/licenses/LICENSE-2.0)
 
+from typing import cast
+
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu, mdn_get_sample
 from nnsvs.util import init_weights
 
 
-def decoder_init(m):
+def decoder_init(m: nn.Module) -> None:
     if isinstance(m, nn.Conv1d):
         nn.init.xavier_uniform_(m.weight, nn.init.calculate_gain("tanh"))
 
 
 class ZoneOutCell(nn.Module):
-    def __init__(self, cell, zoneout=0.1):
+    def __init__(self, cell: nn.LSTMCell, zoneout: float = 0.1) -> None:
         super().__init__()
         self.cell = cell
         self.hidden_size = cell.hidden_size
         self.zoneout = zoneout
 
-    def forward(self, inputs, hidden):
+    def forward(
+        self, inputs: torch.Tensor, hidden: tuple[torch.Tensor, torch.Tensor]
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         next_hidden = self.cell(inputs, hidden)
         next_hidden = self._zoneout(hidden, next_hidden, self.zoneout)
         return next_hidden
 
-    def _zoneout(self, h, next_h, prob):
+    def _zoneout(
+        self,
+        h: tuple[torch.Tensor, torch.Tensor],
+        next_h: tuple[torch.Tensor, torch.Tensor],
+        prob: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         h_0, c_0 = h
         h_1, c_1 = next_h
         h_1 = self._apply_zoneout(h_0, h_1, prob)
         c_1 = self._apply_zoneout(c_0, c_1, prob)
         return h_1, c_1
 
-    def _apply_zoneout(self, h, next_h, prob):
+    def _apply_zoneout(
+        self, h: torch.Tensor, next_h: torch.Tensor, prob: float
+    ) -> torch.Tensor:
         if self.training:
-            if prob > 0.0:
-                mask = h.new(*h.size()).bernoulli_(prob)
-            else:
-                mask = 0
+            mask = h.new(*h.size()).bernoulli_(prob) if prob > 0.0 else 0
             return mask * h + (1 - mask) * next_h
         else:
             return prob * h + (1 - prob) * next_h
@@ -60,8 +68,13 @@ class Prenet(nn.Module):
     """
 
     def __init__(
-        self, in_dim, layers=2, hidden_dim=256, dropout=0.5, eval_dropout=True
-    ):
+        self,
+        in_dim: int,
+        layers: int = 2,
+        hidden_dim: int = 256,
+        dropout: float = 0.5,
+        eval_dropout: bool = True,
+    ) -> None:
         super().__init__()
         self.dropout = dropout
         self.eval_dropout = eval_dropout
@@ -73,7 +86,7 @@ class Prenet(nn.Module):
             ]
         self.prenet = nn.Sequential(*prenet)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward step
 
         Args:
@@ -114,21 +127,21 @@ class NonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        out_dim=80,
-        layers=2,
-        hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        init_type="none",
-        eval_dropout=True,
-        prenet_noise_std=0.0,
-        initial_value=0.0,
-    ):
+        in_dim: int = 512,
+        out_dim: int = 80,
+        layers: int = 2,
+        hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        init_type: str = "none",
+        eval_dropout: bool = True,
+        prenet_noise_std: float = 0.0,
+        initial_value: float = 0.0,
+    ) -> None:
         super().__init__()
         self.out_dim = out_dim
         self.reduction_factor = reduction_factor
@@ -174,14 +187,21 @@ class NonAttentiveDecoder(BaseModel):
 
         init_weights(self, init_type)
 
-    def _zero_state(self, hs):
-        init_hs = hs.new_zeros(hs.size(0), self.lstm[0].hidden_size)
+    def _zero_state(self, hs: torch.Tensor) -> torch.Tensor:
+        init_hs = hs.new_zeros(
+            hs.size(0), cast("ZoneOutCell", self.lstm[0]).hidden_size
+        )
         return init_hs
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return True
 
-    def forward(self, encoder_outs, in_lens, decoder_targets=None):
+    def forward(
+        self,
+        encoder_outs: torch.Tensor,
+        in_lens: Lengths | None,
+        decoder_targets: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Forward step
 
         Args:
@@ -258,6 +278,7 @@ class NonAttentiveDecoder(BaseModel):
                 prev_out = outs[-1][:, :, -1]  # (1, out_dim)
             else:
                 # Teacher forcing
+                assert decoder_targets is not None
                 prev_out = decoder_targets[:, t, :]
 
         outs = torch.cat(outs, dim=2)  # (B, out_dim, Lmax)
@@ -295,23 +316,23 @@ class MDNNonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        out_dim=80,
-        layers=2,
-        hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        num_gaussians=8,
-        sampling_mode="mean",
-        init_type="none",
-        eval_dropout=True,
-        prenet_noise_std=0.0,
-        initial_value=0.0,
-    ):
+        in_dim: int = 512,
+        out_dim: int = 80,
+        layers: int = 2,
+        hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        num_gaussians: int = 8,
+        sampling_mode: str = "mean",
+        init_type: str = "none",
+        eval_dropout: bool = True,
+        prenet_noise_std: float = 0.0,
+        initial_value: float = 0.0,
+    ) -> None:
         super().__init__()
         self.out_dim = out_dim
         self.reduction_factor = reduction_factor
@@ -365,17 +386,24 @@ class MDNNonAttentiveDecoder(BaseModel):
 
         init_weights(self, init_type)
 
-    def _zero_state(self, hs):
-        init_hs = hs.new_zeros(hs.size(0), self.lstm[0].hidden_size)
+    def _zero_state(self, hs: torch.Tensor) -> torch.Tensor:
+        init_hs = hs.new_zeros(
+            hs.size(0), cast("ZoneOutCell", self.lstm[0]).hidden_size
+        )
         return init_hs
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return True
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.PROBABILISTIC
 
-    def forward(self, encoder_outs, in_lens, decoder_targets=None):
+    def forward(
+        self,
+        encoder_outs: torch.Tensor,
+        in_lens: Lengths | None,
+        decoder_targets: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, ...]:
         is_inference = decoder_targets is None
         if not is_inference:
             assert encoder_outs.shape[1] == decoder_targets.shape[1]
@@ -477,6 +505,7 @@ class MDNNonAttentiveDecoder(BaseModel):
                 mus_inf.append(mu)
             else:
                 # Teacher forcing
+                assert decoder_targets is not None
                 prev_out = decoder_targets[:, t, :]
 
         mus = torch.cat(mus, dim=1)  # (B, out_dim, Lmax)

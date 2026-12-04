@@ -12,7 +12,7 @@ from nnmnkwii.io import hts
 from nnsvs.io.hts import get_note_indices
 
 
-def _is_silence(label):
+def _is_silence(label: str) -> bool:
     is_full_context = "@" in label
     if is_full_context:
         is_silence = "-sil" in label or "-pau" in label
@@ -21,7 +21,8 @@ def _is_silence(label):
     return is_silence
 
 
-def remove_sil_and_pau(lab):
+def remove_sil_and_pau(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
+
     newlab = hts.HTSLabelFile()
     for label in lab:
         if "-sil" not in label[-1] and "-pau" not in label[-1]:
@@ -30,7 +31,7 @@ def remove_sil_and_pau(lab):
     return newlab
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Data preparation for NIT-SONG070",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -72,14 +73,14 @@ names = list(map(lambda s: basename(s), full_lab_files))
 nit_lab_files = list(
     map(lambda s: join(nit_song080_label_root, f"nitech_jp_song070_f001_{s}"), names)
 )
-for jsut, nit in zip(full_lab_files, nit_lab_files):
+for jsut, nit in zip(full_lab_files, nit_lab_files, strict=False):
     assert exists(jsut) and exists(nit)
     jsut_lab = hts.load(jsut)
     nit_lab = hts.load(nit)
     assert len(jsut_lab) == len(nit_lab)
 
     # make sure that each label represents the same
-    for a, b in zip(jsut_lab, nit_lab):
+    for a, b in zip(jsut_lab, nit_lab, strict=False):
         assert a[-1].split("/A")[0] == b[-1].split("/A")[0]
 
     jsut_lab.contexts = nit_lab.contexts
@@ -127,7 +128,7 @@ for lab_align_path in full_lab_align_files:
 
     # Exclude large diff parts (probably a bug of musicxml or alignment though)
     valid_note_indices = []
-    for idx, (a, b) in enumerate(zip(onset_align, onset_score)):
+    for idx, (a, b) in enumerate(zip(onset_align, onset_score, strict=False)):
         note_idx = note_indices[idx]
         lag = np.abs(a - b) / 50000
         if _is_silence(lab_score.contexts[note_idx]):
@@ -218,7 +219,7 @@ for lab_align_path in full_lab_align_files:
     # Save caudio
     wav_dst_path = join(wav_dst_dir, name + ".wav")
     # TODO: consider explicit subtype
-    sf.write(wav_dst_path, wav, sr)
+    sf.write(wav_dst_path, wav, int(sr))
 
     # Save label
     lab_align_dst_path = join(lab_align_dst_dir, name + ".lab")

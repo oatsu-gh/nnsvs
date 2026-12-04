@@ -46,7 +46,7 @@ def my_app(config: DictConfig) -> None:
             logger.info("data max:\n%s", scaler.data_max_)
 
 
-def entry():
+def entry() -> None:
     my_app()  # pylint: disable=no-value-for-parameter
 
 

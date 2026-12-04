@@ -1,3 +1,5 @@
+from typing import Any
+
 import torch
 from packaging import version
 from torch import nn
@@ -9,16 +11,16 @@ torch_is_ge_180 = version.parse(torch.__version__) >= version.parse("1.8.0")
 class Conv1d(nn.Conv1d):
     """Extended nn.Conv1d for incremental dilated convolutions"""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401  # forwarded to nn.Conv1d
         super().__init__(*args, **kwargs)
         self.clear_buffer()
-        self._linearized_weight = None
+        self._linearized_weight: torch.Tensor | None = None
         if torch_is_ge_180:
             self.register_full_backward_hook(self._clear_linearized_weight)
         else:
             self.register_backward_hook(self._clear_linearized_weight)
 
-    def incremental_forward(self, input):
+    def incremental_forward(self, input: torch.Tensor) -> torch.Tensor:
         # input: (B, T, C)
         if self.training:
             raise RuntimeError("incremental_forward only supports eval mode")
@@ -52,10 +54,10 @@ class Conv1d(nn.Conv1d):
             output = F.linear(input.view(bsz, -1), weight, self.bias)
         return output.view(bsz, 1, -1)
 
-    def clear_buffer(self):
-        self.input_buffer = None
+    def clear_buffer(self) -> None:
+        self.input_buffer: torch.Tensor | None = None
 
-    def _get_linearized_weight(self):
+    def _get_linearized_weight(self) -> torch.Tensor:
         if self._linearized_weight is None:
             kw = self.kernel_size[0]
             # nn.Conv1d
@@ -65,5 +67,5 @@ class Conv1d(nn.Conv1d):
             self._linearized_weight = weight.view(self.out_channels, -1)
         return self._linearized_weight
 
-    def _clear_linearized_weight(self, *args):
+    def _clear_linearized_weight(self, *args: object) -> None:
         self._linearized_weight = None

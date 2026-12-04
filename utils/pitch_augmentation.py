@@ -12,7 +12,7 @@ from tqdm.auto import tqdm
 from nnsvs.util import load_utt_list
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Pitch data augmentation",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -29,7 +29,13 @@ def get_parser():
     return parser
 
 
-def process_in_feats(utt_id, in_dir, out_dir, note_indices, shift_in_cent):
+def process_in_feats(
+    utt_id: str,
+    in_dir: Path,
+    out_dir: Path,
+    note_indices: list[int],
+    shift_in_cent: int,
+) -> None:
     in_feats = np.load(in_dir / f"{utt_id}-feats.npy")
 
     lf0_offset = shift_in_cent * np.log(2) / 1200
@@ -43,7 +49,10 @@ def process_in_feats(utt_id, in_dir, out_dir, note_indices, shift_in_cent):
     np.save(out_file, in_feats, allow_pickle=False)
 
 
-def process_out_feats(utt_id, in_dir, out_dir, lf0_idx, shift_in_cent):
+def process_out_feats(
+    utt_id: str, in_dir: Path, out_dir: Path, lf0_idx: int, shift_in_cent: int
+) -> None:
+
     out_feats = np.load(in_dir / f"{utt_id}-feats.npy")
 
     lf0_offset = shift_in_cent * np.log(2) / 1200

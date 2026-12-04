@@ -1,4 +1,5 @@
 from os.path import join
+from pathlib import Path
 
 import librosa
 import numpy as np
@@ -27,7 +28,7 @@ from nnsvs.pitch import (
 from nnsvs.util import init_seed
 
 
-def _collect_files(data_root, utt_list, ext):
+def _collect_files(data_root: str | Path, utt_list: str | Path, ext: str) -> list[str]:
     with open(utt_list) as f:
         files = f.readlines()
     files = map(lambda utt_id: utt_id.strip(), files)
@@ -36,7 +37,7 @@ def _collect_files(data_root, utt_list, ext):
     return files
 
 
-def _midi_to_hz(x, idx, log_f0=False):
+def _midi_to_hz(x: np.ndarray, idx: int, log_f0: bool = False) -> np.ndarray:
     z = np.zeros(len(x))
     indices = x[:, idx] > 0
     z[indices] = librosa.midi_to_hz(x[indices, idx])
@@ -45,7 +46,7 @@ def _midi_to_hz(x, idx, log_f0=False):
     return z
 
 
-def low_cut_filter(x, fs, cutoff=70):
+def low_cut_filter(x: np.ndarray, fs: int, cutoff: float = 70) -> np.ndarray:
     """Low cut filter
 
     Args:
@@ -68,14 +69,14 @@ def low_cut_filter(x, fs, cutoff=70):
 class MusicalLinguisticSource(FileDataSource):
     def __init__(
         self,
-        utt_list,
-        data_root,
-        question_path,
-        add_frame_features=False,
-        subphone_features=None,
-        log_f0_conditioning=True,
-        frame_period=5,
-    ):
+        utt_list: str | Path,
+        data_root: str | Path,
+        question_path: str | Path,
+        add_frame_features: bool = False,
+        subphone_features: str | None = None,
+        log_f0_conditioning: bool = True,
+        frame_period: float = 5,
+    ) -> None:
         self.data_root = data_root
         self.utt_list = utt_list
         self.add_frame_features = add_frame_features
@@ -87,10 +88,10 @@ class MusicalLinguisticSource(FileDataSource):
         self.frame_period = frame_period
         self.pitch_indices = get_pitch_indices(self.binary_dict, self.numeric_dict)
 
-    def collect_files(self):
+    def collect_files(self) -> list[str]:
         return _collect_files(self.data_root, self.utt_list, ".lab")
 
-    def collect_features(self, path):
+    def collect_features(self, path: str) -> np.ndarray:  # ty: ignore[incompatible-method-override]  # base class takes *args
         labels = hts.load(path)
         hts_frame_shift = int(self.frame_period * 1e4)
         labels.frame_shift = hts_frame_shift
@@ -111,17 +112,25 @@ class MusicalLinguisticSource(FileDataSource):
 
 
 class TimeLagFeatureSource(FileDataSource):
-    def __init__(self, utt_list, label_phone_score_dir, label_phone_align_dir):
+    def __init__(
+        self,
+        utt_list: str | Path,
+        label_phone_score_dir: str | Path,
+        label_phone_align_dir: str | Path,
+    ) -> None:
+
         self.utt_list = utt_list
         self.label_phone_score_dir = label_phone_score_dir
         self.label_phone_align_dir = label_phone_align_dir
 
-    def collect_files(self):
+    def collect_files(self) -> tuple[list[str], list[str]]:
         labels_score = _collect_files(self.label_phone_score_dir, self.utt_list, ".lab")
         labels_align = _collect_files(self.label_phone_align_dir, self.utt_list, ".lab")
         return labels_score, labels_align
 
-    def collect_features(self, label_score_path, label_align_path):
+    def collect_features(  # ty: ignore[incompatible-method-override]  # base class takes *args
+        self, label_score_path: str, label_align_path: str
+    ) -> np.ndarray:
         label_score = hts.load(label_score_path)
         label_align = hts.load(label_align_path)
         timelag = np.asarray(label_align.start_times) - np.asarray(
@@ -133,14 +142,14 @@ class TimeLagFeatureSource(FileDataSource):
 
 
 class DurationFeatureSource(FileDataSource):
-    def __init__(self, utt_list, data_root):
+    def __init__(self, utt_list: str | Path, data_root: str | Path) -> None:
         self.utt_list = utt_list
         self.data_root = data_root
 
-    def collect_files(self):
+    def collect_files(self) -> list[str]:
         return _collect_files(self.data_root, self.utt_list, ".lab")
 
-    def collect_features(self, path):
+    def collect_features(self, path: str) -> np.ndarray:  # ty: ignore[incompatible-method-override]  # base class takes *args
         labels = hts.load(path)
         features = fe.duration_features(labels)
         return features.astype(np.float32)
@@ -149,33 +158,33 @@ class DurationFeatureSource(FileDataSource):
 class WORLDAcousticSource(FileDataSource):
     def __init__(
         self,
-        utt_list,
-        wav_root,
-        label_root,
-        question_path,
-        f0_extractor="harvest",
-        f0_floor=150,
-        f0_ceil=700,
-        frame_period=5,
-        mgc_order=59,
-        num_windows=3,
-        relative_f0=True,
-        interp_unvoiced_aperiodicity=True,
-        vibrato_mode="none",  # diff, sine
-        sample_rate=48000,
-        d4c_threshold=0.85,
-        trajectory_smoothing=False,
-        trajectory_smoothing_cutoff=50,
-        trajectory_smoothing_f0=True,
-        trajectory_smoothing_cutoff_f0=20,
-        correct_vuv=False,
-        correct_f0=False,
-        dynamic_features_flags=None,
-        use_world_codec=False,
-        use_mcep_aperiodicity=False,
-        mcep_aperiodicity_order=24,
-        res_type="scipy",
-    ):
+        utt_list: str | Path,
+        wav_root: str | Path,
+        label_root: str | Path,
+        question_path: str | Path,
+        f0_extractor: str = "harvest",
+        f0_floor: float | None = 150,
+        f0_ceil: float | None = 700,
+        frame_period: float = 5,
+        mgc_order: int = 59,
+        num_windows: int = 3,
+        relative_f0: bool = True,
+        interp_unvoiced_aperiodicity: bool = True,
+        vibrato_mode: str = "none",  # diff, sine
+        sample_rate: int = 48000,
+        d4c_threshold: float = 0.85,
+        trajectory_smoothing: bool = False,
+        trajectory_smoothing_cutoff: float = 50,
+        trajectory_smoothing_f0: bool = True,
+        trajectory_smoothing_cutoff_f0: float = 20,
+        correct_vuv: bool = False,
+        correct_f0: bool = False,
+        dynamic_features_flags: list[bool] | None = None,
+        use_world_codec: bool = False,
+        use_mcep_aperiodicity: bool = False,
+        mcep_aperiodicity_order: int = 24,
+        res_type: str = "scipy",
+    ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
         self.label_root = label_root
@@ -209,12 +218,14 @@ class WORLDAcousticSource(FileDataSource):
         self.dynamic_features_flags = dynamic_features_flags
         self.res_type = res_type
 
-    def collect_files(self):
+    def collect_files(self) -> tuple[list[str], list[str]]:
         wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
         label_paths = _collect_files(self.label_root, self.utt_list, ".lab")
         return wav_paths, label_paths
 
-    def collect_features(self, wav_path, label_path):
+    def collect_features(  # ty: ignore[incompatible-method-override]  # base class takes *args
+        self, wav_path: str, label_path: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[None, None, None]:
         labels = hts.load(label_path)
         hts_frame_shift = int(self.frame_period * 1e4)
         labels.frame_shift = hts_frame_shift
@@ -263,7 +274,7 @@ class WORLDAcousticSource(FileDataSource):
             fs = self.sample_rate
 
         if self.f0_extractor == "parselmouth":
-            import parselmouth
+            import parselmouth  # ty: ignore[import-not-found]  # optional dependency
 
             assert self.f0_floor is not None and self.f0_ceil is not None, (
                 "must be set manually"
@@ -289,14 +300,14 @@ class WORLDAcousticSource(FileDataSource):
 
             timeaxis = np.arange(harvest_num_frames) * self.frame_period * 0.001
         elif self.f0_extractor == "harvest":
-            f0, timeaxis = pyworld.harvest(
+            f0, timeaxis = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
                 x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
             )
         elif self.f0_extractor == "dio":
-            f0, timeaxis = pyworld.dio(
+            f0, timeaxis = pyworld.dio(  # ty: ignore[missing-attribute]  # untyped C extension
                 x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
             )
-            f0 = pyworld.stonemask(x, f0, timeaxis, fs)
+            f0 = pyworld.stonemask(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
         else:
             raise ValueError(f"unknown f0 extractor: {self.f0_extractor}")
 
@@ -317,8 +328,8 @@ class WORLDAcousticSource(FileDataSource):
                 mask = mask[: len(f0)]
             f0 = f0 * np.sign(mask)
 
-        spectrogram = pyworld.cheaptrick(x, f0, timeaxis, fs)
-        aperiodicity = pyworld.d4c(x, f0, timeaxis, fs, threshold=self.d4c_threshold)
+        spectrogram = pyworld.cheaptrick(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
+        aperiodicity = pyworld.d4c(x, f0, timeaxis, fs, threshold=self.d4c_threshold)  # ty: ignore[missing-attribute]  # untyped C extension
 
         if np.isnan(aperiodicity).any():
             print(wav_path)
@@ -377,14 +388,14 @@ class WORLDAcousticSource(FileDataSource):
                 # NOTE: harvest is not supported here since the current implemented algorithm
                 # relies on v/uv flags to find vibrato sections.
                 # We use DIO since it provides more accurate v/uv detection in my experience.
-                _f0, _timeaxis = pyworld.dio(
+                _f0, _timeaxis = pyworld.dio(  # ty: ignore[missing-attribute]  # untyped C extension
                     x,
                     fs,
                     frame_period=self.frame_period,
                     f0_floor=min_f0,
                     f0_ceil=max_f0,
                 )
-                _f0 = pyworld.stonemask(x, _f0, _timeaxis, fs)
+                _f0 = pyworld.stonemask(x, _f0, _timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
                 f0_smooth = extract_smoothed_f0(_f0, sr_f0, cutoff=8)
             else:
                 f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=8)
@@ -413,7 +424,7 @@ class WORLDAcousticSource(FileDataSource):
             raise RuntimeError(f"Unknown vibrato mode: {self.vibrato_mode}")
 
         if self.use_world_codec:
-            mgc = pyworld.code_spectral_envelope(spectrogram, fs, self.mgc_order + 1)
+            mgc = pyworld.code_spectral_envelope(spectrogram, fs, self.mgc_order + 1)  # ty: ignore[missing-attribute]  # untyped C extension
         else:
             mgc = pysptk.sp2mc(
                 spectrogram, order=self.mgc_order, alpha=pysptk.util.mcepalpha(fs)
@@ -442,7 +453,7 @@ class WORLDAcousticSource(FileDataSource):
                 alpha=pysptk.util.mcepalpha(fs),
             )
         else:
-            bap = pyworld.code_aperiodicity(aperiodicity, fs)
+            bap = pyworld.code_aperiodicity(aperiodicity, fs)  # ty: ignore[missing-attribute]  # untyped C extension
 
         # Parameter trajectory smoothing
         if self.trajectory_smoothing:
@@ -547,30 +558,31 @@ class WORLDAcousticSource(FileDataSource):
 class MelF0AcousticSource(FileDataSource):
     def __init__(
         self,
-        utt_list,
-        wav_root,
-        label_root,
-        question_path,
-        f0_extractor="harvest",
-        f0_floor=150,
-        f0_ceil=700,
-        frame_period=5,
-        vibrato_mode="none",  # diff, sine
-        sample_rate=48000,
-        d4c_threshold=0.85,
-        trajectory_smoothing_f0=True,
-        trajectory_smoothing_cutoff_f0=20,
-        correct_vuv=False,
-        correct_f0=False,
-        res_type="scipy",
-        fft_size=512,
-        win_length=480,
-        hop_size=120,
-        fmin=30,
-        fmax=None,
-        eps=1e-10,
-        num_mels=80,
-    ):
+        utt_list: str | Path,
+        wav_root: str | Path,
+        label_root: str | Path,
+        question_path: str | Path,
+        f0_extractor: str = "harvest",
+        f0_floor: float | None = 150,
+        f0_ceil: float | None = 700,
+        frame_period: float = 5,
+        vibrato_mode: str = "none",  # diff, sine
+        sample_rate: int = 48000,
+        d4c_threshold: float = 0.85,
+        trajectory_smoothing_f0: bool = True,
+        trajectory_smoothing_cutoff_f0: float = 20,
+        correct_vuv: bool = False,
+        correct_f0: bool = False,
+        res_type: str = "scipy",
+        fft_size: int = 512,
+        win_length: int = 480,
+        hop_size: int = 120,
+        fmin: float = 30,
+        fmax: float | None = None,
+        eps: float = 1e-10,
+        num_mels: int = 80,
+    ) -> None:
+
         self.utt_list = utt_list
         self.wav_root = wav_root
         self.label_root = label_root
@@ -600,12 +612,14 @@ class MelF0AcousticSource(FileDataSource):
         self.eps = eps
         self.num_mels = num_mels
 
-    def collect_files(self):
+    def collect_files(self) -> tuple[list[str], list[str]]:
         wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
         label_paths = _collect_files(self.label_root, self.utt_list, ".lab")
         return wav_paths, label_paths
 
-    def collect_features(self, wav_path, label_path):
+    def collect_features(  # ty: ignore[incompatible-method-override]  # base class takes *args
+        self, wav_path: str, label_path: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[None, None, None]:
         labels = hts.load(label_path)
         hts_frame_shift = int(self.frame_period * 1e4)
         labels.frame_shift = hts_frame_shift
@@ -658,7 +672,7 @@ class MelF0AcousticSource(FileDataSource):
             fs = self.sample_rate
 
         if self.f0_extractor == "parselmouth":
-            import parselmouth
+            import parselmouth  # ty: ignore[import-not-found]  # optional dependency
 
             assert self.f0_floor is not None and self.f0_ceil is not None, (
                 "must be set manually"
@@ -684,14 +698,14 @@ class MelF0AcousticSource(FileDataSource):
 
             timeaxis = np.arange(harvest_num_frames) * self.frame_period * 0.001
         elif self.f0_extractor == "harvest":
-            f0, timeaxis = pyworld.harvest(
+            f0, timeaxis = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
                 x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
             )
         elif self.f0_extractor == "dio":
-            f0, timeaxis = pyworld.dio(
+            f0, timeaxis = pyworld.dio(  # ty: ignore[missing-attribute]  # untyped C extension
                 x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
             )
-            f0 = pyworld.stonemask(x, f0, timeaxis, fs)
+            f0 = pyworld.stonemask(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
         else:
             raise ValueError(f"unknown f0 extractor: {self.f0_extractor}")
 
@@ -712,7 +726,7 @@ class MelF0AcousticSource(FileDataSource):
                 mask = mask[: len(f0)]
             f0 = f0 * np.sign(mask)
 
-        aperiodicity = pyworld.d4c(x, f0, timeaxis, fs, threshold=self.d4c_threshold)
+        aperiodicity = pyworld.d4c(x, f0, timeaxis, fs, threshold=self.d4c_threshold)  # ty: ignore[missing-attribute]  # untyped C extension
 
         if np.isnan(aperiodicity).any():
             print(wav_path)

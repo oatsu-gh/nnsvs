@@ -4,6 +4,7 @@
 """Unified Source-Filter GAN Generator modules."""
 
 from logging import getLogger
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -21,30 +22,18 @@ class USFGANGenerator(nn.Module):
 
     def __init__(
         self,
-        source_network_params={
-            "blockA": 30,
-            "cycleA": 3,
-            "blockF": 0,
-            "cycleF": 0,
-            "cascade_mode": 0,
-        },
-        filter_network_params={
-            "blockA": 0,
-            "cycleA": 0,
-            "blockF": 30,
-            "cycleF": 3,
-            "cascade_mode": 0,
-        },
-        in_channels=1,
-        out_channels=1,
-        residual_channels=64,
-        gate_channels=128,
-        skip_channels=64,
-        aux_channels=80,
-        aux_context_window=2,
-        use_weight_norm=True,
-        upsample_params={"upsample_scales": [5, 4, 3, 2]},
-    ):
+        source_network_params: dict[str, Any] | None = None,
+        filter_network_params: dict[str, Any] | None = None,
+        in_channels: int = 1,
+        out_channels: int = 1,
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_channels: int = 64,
+        aux_channels: int = 80,
+        aux_context_window: int = 2,
+        use_weight_norm: bool = True,
+        upsample_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize USFGANGenerator module.
 
         Args:
@@ -63,6 +52,24 @@ class USFGANGenerator(nn.Module):
 
         """
         super().__init__()
+        if source_network_params is None:
+            source_network_params = {
+                "blockA": 30,
+                "cycleA": 3,
+                "blockF": 0,
+                "cycleF": 0,
+                "cascade_mode": 0,
+            }
+        if filter_network_params is None:
+            filter_network_params = {
+                "blockA": 0,
+                "cycleA": 0,
+                "blockF": 30,
+                "cycleF": 3,
+                "cascade_mode": 0,
+            }
+        if upsample_params is None:
+            upsample_params = {"upsample_scales": [5, 4, 3, 2]}
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.aux_channels = aux_channels
@@ -109,7 +116,9 @@ class USFGANGenerator(nn.Module):
         if use_weight_norm:
             self.apply_weight_norm()
 
-    def forward(self, x, c, d):
+    def forward(
+        self, x: torch.Tensor, c: torch.Tensor, d: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate forward propagation.
 
         Args:
@@ -142,10 +151,10 @@ class USFGANGenerator(nn.Module):
 
         return x, s
 
-    def remove_weight_norm(self):
+    def remove_weight_norm(self) -> None:
         """Remove weight normalization module from all of the layers."""
 
-        def _remove_weight_norm(m):
+        def _remove_weight_norm(m: nn.Module) -> None:
             try:
                 logger.debug(f"Weight norm is removed from {m}.")
                 nn.utils.remove_weight_norm(m)
@@ -154,11 +163,11 @@ class USFGANGenerator(nn.Module):
 
         self.apply(_remove_weight_norm)
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Conv2d):
+        def _apply_weight_norm(m: nn.Module) -> None:
+            if isinstance(m, (nn.Conv1d, nn.Conv2d)):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
 
@@ -170,43 +179,20 @@ class CascadeHnUSFGANGenerator(nn.Module):
 
     def __init__(
         self,
-        harmonic_network_params={
-            "blockA": 20,
-            "cycleA": 4,
-            "blockF": 0,
-            "cycleF": 0,
-            "cascade_mode": 0,
-        },
-        noise_network_params={
-            "blockA": 0,
-            "cycleA": 0,
-            "blockF": 5,
-            "cycleF": 5,
-            "cascade_mode": 0,
-        },
-        filter_network_params={
-            "blockA": 0,
-            "cycleA": 0,
-            "blockF": 30,
-            "cycleF": 3,
-            "cascade_mode": 0,
-        },
-        periodicity_estimator_params={
-            "conv_blocks": 3,
-            "kernel_size": 5,
-            "dilation": 1,
-            "padding_mode": "replicate",
-        },
-        in_channels=1,
-        out_channels=1,
-        residual_channels=64,
-        gate_channels=128,
-        skip_channels=64,
-        aux_channels=80,
-        aux_context_window=2,
-        use_weight_norm=True,
-        upsample_params={"upsample_scales": [5, 4, 3, 2]},
-    ):
+        harmonic_network_params: dict[str, Any] | None = None,
+        noise_network_params: dict[str, Any] | None = None,
+        filter_network_params: dict[str, Any] | None = None,
+        periodicity_estimator_params: dict[str, Any] | None = None,
+        in_channels: int = 1,
+        out_channels: int = 1,
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_channels: int = 64,
+        aux_channels: int = 80,
+        aux_context_window: int = 2,
+        use_weight_norm: bool = True,
+        upsample_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize CascadeHnUSFGANGenerator module.
 
         Args:
@@ -227,6 +213,39 @@ class CascadeHnUSFGANGenerator(nn.Module):
 
         """
         super().__init__()
+        if harmonic_network_params is None:
+            harmonic_network_params = {
+                "blockA": 20,
+                "cycleA": 4,
+                "blockF": 0,
+                "cycleF": 0,
+                "cascade_mode": 0,
+            }
+        if noise_network_params is None:
+            noise_network_params = {
+                "blockA": 0,
+                "cycleA": 0,
+                "blockF": 5,
+                "cycleF": 5,
+                "cascade_mode": 0,
+            }
+        if filter_network_params is None:
+            filter_network_params = {
+                "blockA": 0,
+                "cycleA": 0,
+                "blockF": 30,
+                "cycleF": 3,
+                "cascade_mode": 0,
+            }
+        if periodicity_estimator_params is None:
+            periodicity_estimator_params = {
+                "conv_blocks": 3,
+                "kernel_size": 5,
+                "dilation": 1,
+                "padding_mode": "replicate",
+            }
+        if upsample_params is None:
+            upsample_params = {"upsample_scales": [5, 4, 3, 2]}
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.aux_channels = aux_channels
@@ -279,7 +298,9 @@ class CascadeHnUSFGANGenerator(nn.Module):
         if use_weight_norm:
             self.apply_weight_norm()
 
-    def forward(self, x, c, d):
+    def forward(
+        self, x: torch.Tensor, c: torch.Tensor, d: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate forward propagation.
 
         Args:
@@ -332,10 +353,10 @@ class CascadeHnUSFGANGenerator(nn.Module):
 
         return x, s, h, n, a
 
-    def remove_weight_norm(self):
+    def remove_weight_norm(self) -> None:
         """Remove weight normalization module from all of the layers."""
 
-        def _remove_weight_norm(m):
+        def _remove_weight_norm(m: nn.Module) -> None:
             try:
                 logger.debug(f"Weight norm is removed from {m}.")
                 nn.utils.remove_weight_norm(m)
@@ -344,11 +365,11 @@ class CascadeHnUSFGANGenerator(nn.Module):
 
         self.apply(_remove_weight_norm)
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Conv2d):
+        def _apply_weight_norm(m: nn.Module) -> None:
+            if isinstance(m, (nn.Conv1d, nn.Conv2d)):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
 
@@ -360,43 +381,20 @@ class ParallelHnUSFGANGenerator(nn.Module):
 
     def __init__(
         self,
-        harmonic_network_params={
-            "blockA": 20,
-            "cycleA": 4,
-            "blockF": 0,
-            "cycleF": 0,
-            "cascade_mode": 0,
-        },
-        noise_network_params={
-            "blockA": 0,
-            "cycleA": 0,
-            "blockF": 5,
-            "cycleF": 5,
-            "cascade_mode": 0,
-        },
-        filter_network_params={
-            "blockA": 0,
-            "cycleA": 0,
-            "blockF": 30,
-            "cycleF": 3,
-            "cascade_mode": 0,
-        },
-        periodicity_estimator_params={
-            "conv_blocks": 3,
-            "kernel_size": 5,
-            "dilation": 1,
-            "padding_mode": "replicate",
-        },
-        in_channels=1,
-        out_channels=1,
-        residual_channels=64,
-        gate_channels=128,
-        skip_channels=64,
-        aux_channels=80,
-        aux_context_window=2,
-        use_weight_norm=True,
-        upsample_params={"upsample_scales": [5, 4, 3, 2]},
-    ):
+        harmonic_network_params: dict[str, Any] | None = None,
+        noise_network_params: dict[str, Any] | None = None,
+        filter_network_params: dict[str, Any] | None = None,
+        periodicity_estimator_params: dict[str, Any] | None = None,
+        in_channels: int = 1,
+        out_channels: int = 1,
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_channels: int = 64,
+        aux_channels: int = 80,
+        aux_context_window: int = 2,
+        use_weight_norm: bool = True,
+        upsample_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize ParallelHnUSFGANGenerator module.
 
         Args:
@@ -417,6 +415,39 @@ class ParallelHnUSFGANGenerator(nn.Module):
 
         """
         super().__init__()
+        if harmonic_network_params is None:
+            harmonic_network_params = {
+                "blockA": 20,
+                "cycleA": 4,
+                "blockF": 0,
+                "cycleF": 0,
+                "cascade_mode": 0,
+            }
+        if noise_network_params is None:
+            noise_network_params = {
+                "blockA": 0,
+                "cycleA": 0,
+                "blockF": 5,
+                "cycleF": 5,
+                "cascade_mode": 0,
+            }
+        if filter_network_params is None:
+            filter_network_params = {
+                "blockA": 0,
+                "cycleA": 0,
+                "blockF": 30,
+                "cycleF": 3,
+                "cascade_mode": 0,
+            }
+        if periodicity_estimator_params is None:
+            periodicity_estimator_params = {
+                "conv_blocks": 3,
+                "kernel_size": 5,
+                "dilation": 1,
+                "padding_mode": "replicate",
+            }
+        if upsample_params is None:
+            upsample_params = {"upsample_scales": [5, 4, 3, 2]}
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.aux_channels = aux_channels
@@ -468,7 +499,9 @@ class ParallelHnUSFGANGenerator(nn.Module):
         if use_weight_norm:
             self.apply_weight_norm()
 
-    def forward(self, x, c, d):
+    def forward(
+        self, x: torch.Tensor, c: torch.Tensor, d: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Calculate forward propagation.
 
         Args:
@@ -520,10 +553,10 @@ class ParallelHnUSFGANGenerator(nn.Module):
 
         return x, s, h, n, a
 
-    def remove_weight_norm(self):
+    def remove_weight_norm(self) -> None:
         """Remove weight normalization module from all of the layers."""
 
-        def _remove_weight_norm(m):
+        def _remove_weight_norm(m: nn.Module) -> None:
             try:
                 logger.debug(f"Weight norm is removed from {m}.")
                 nn.utils.remove_weight_norm(m)
@@ -532,11 +565,11 @@ class ParallelHnUSFGANGenerator(nn.Module):
 
         self.apply(_remove_weight_norm)
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Conv2d):
+        def _apply_weight_norm(m: nn.Module) -> None:
+            if isinstance(m, (nn.Conv1d, nn.Conv2d)):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
 

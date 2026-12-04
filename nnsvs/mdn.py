@@ -30,7 +30,9 @@ class MDNLayer(nn.Module):
 
     """
 
-    def __init__(self, in_dim, out_dim, num_gaussians=30, dim_wise=False):
+    def __init__(
+        self, in_dim: int, out_dim: int, num_gaussians: int = 30, dim_wise: bool = False
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -43,7 +45,9 @@ class MDNLayer(nn.Module):
         self.log_sigma = nn.Linear(in_dim, out_dim * num_gaussians)
         self.mu = nn.Linear(in_dim, out_dim * num_gaussians)
 
-    def forward(self, minibatch):
+    def forward(
+        self, minibatch: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Forward for MDN
 
         Args:
@@ -78,8 +82,14 @@ class MDNLayer(nn.Module):
 
 
 def mdn_loss(
-    log_pi, log_sigma, mu, target, log_pi_min=-7.0, log_sigma_min=-7.0, reduce=True
-):
+    log_pi: torch.Tensor,
+    log_sigma: torch.Tensor,
+    mu: torch.Tensor,
+    target: torch.Tensor,
+    log_pi_min: float = -7.0,
+    log_sigma_min: float = -7.0,
+    reduce: bool = True,
+) -> torch.Tensor:
     """Calculates the error, given the MoG parameters and the target.
     The loss is the negative log likelihood of the data given the MoG
     parameters.
@@ -124,7 +134,7 @@ def mdn_loss(
 
     log_prob = dist.log_prob(centered_target)
 
-    if dim_wise:
+    if dim_wise:  # noqa: SIM108  # keep the explanatory comments per branch
         # (B, T, D_out. D_out)
         loss = log_prob + log_pi
     else:
@@ -158,16 +168,19 @@ def mdn_loss(
 
 
 # from r9y9/wavenet_vocoder/wavenet_vocoder/mixture.py
-def to_one_hot(tensor, n, fill_with=1.0):
+def to_one_hot(tensor: torch.Tensor, n: int, fill_with: float = 1.0) -> torch.Tensor:
     # we perform one hot encore with respect to the last axis
-    one_hot = torch.FloatTensor(tensor.size() + (n,)).zero_()
+    # NOTE: must stay a torch.Size; a plain tuple would be treated as data
+    one_hot = torch.FloatTensor(tensor.size() + (n,)).zero_()  # noqa: RUF005
     if tensor.is_cuda:
         one_hot = one_hot.cuda()
     one_hot.scatter_(len(tensor.size()), tensor.unsqueeze(-1), fill_with)
     return one_hot
 
 
-def mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu):
+def mdn_get_most_probable_sigma_and_mu(
+    log_pi: torch.Tensor, log_sigma: torch.Tensor, mu: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Return the mean and standard deviation of the Gaussian component
     whose weight coefficient is the largest as the most probable predictions.
 
@@ -216,7 +229,9 @@ def mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu):
     return max_sigma, max_mu
 
 
-def mdn_get_sample(log_pi, log_sigma, mu):
+def mdn_get_sample(
+    log_pi: torch.Tensor, log_sigma: torch.Tensor, mu: torch.Tensor
+) -> torch.Tensor:
     """Sample from mixture of the Gaussian component whose weight coefficient is
     the largest as the most probable predictions.
 

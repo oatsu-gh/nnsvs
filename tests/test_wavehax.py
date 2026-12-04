@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 import pyworld
 import torch
 from hydra.utils import instantiate
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 
 from nnsvs.gen import predict_waveform
 from nnsvs.util import load_vocoder
@@ -29,7 +31,7 @@ HOP_LENGTH = 240
 NUM_FRAMES = 10
 
 
-def _make_acoustic_config(stream_sizes):
+def _make_acoustic_config(stream_sizes: list[int]) -> DictConfig:
     return OmegaConf.create(
         {
             "stream_sizes": stream_sizes,
@@ -39,7 +41,7 @@ def _make_acoustic_config(stream_sizes):
     )
 
 
-def _make_vocoder_config(in_channels, feat_names):
+def _make_vocoder_config(in_channels: int, feat_names: list[str]) -> DictConfig:
     return OmegaConf.create(
         {
             "generator": {
@@ -53,7 +55,7 @@ def _make_vocoder_config(in_channels, feat_names):
     )
 
 
-def _save_checkpoint(vocoder_config, path):
+def _save_checkpoint(vocoder_config: DictConfig, path: Path) -> None:
     generator = instantiate(vocoder_config.generator)
     torch.save(
         {"model": {"generator": generator.state_dict()}, "steps": 0, "epochs": 0},
@@ -61,13 +63,14 @@ def _save_checkpoint(vocoder_config, path):
     )
 
 
-def _save_dummy_scalers(model_dir, dim):
+def _save_dummy_scalers(model_dir: Path, dim: int) -> None:
+
     np.save(model_dir / "in_vocoder_scaler_mean.npy", np.zeros(dim, dtype=np.float32))
     np.save(model_dir / "in_vocoder_scaler_var.npy", np.ones(dim, dtype=np.float32))
     np.save(model_dir / "in_vocoder_scaler_scale.npy", np.ones(dim, dtype=np.float32))
 
 
-def test_load_vocoder_and_predict_waveform_melf0(tmp_path):
+def test_load_vocoder_and_predict_waveform_melf0(tmp_path: Path) -> None:
     mel_dim = 4
     stream_sizes = [mel_dim, 1, 1]  # mel, lf0, vuv
     acoustic_config = _make_acoustic_config(stream_sizes)
@@ -102,11 +105,11 @@ def test_load_vocoder_and_predict_waveform_melf0(tmp_path):
     assert np.isfinite(wav).all()
 
 
-def test_load_vocoder_and_predict_waveform_world(tmp_path):
+def test_load_vocoder_and_predict_waveform_world(tmp_path: Path) -> None:
     mgc_dim = 4
-    fftlen = pyworld.get_cheaptrick_fft_size(SAMPLE_RATE)
+    fftlen = pyworld.get_cheaptrick_fft_size(SAMPLE_RATE)  # ty: ignore[missing-attribute]  # untyped C extension
     ap = 0.4 * np.ones((NUM_FRAMES, fftlen // 2 + 1))
-    bap = pyworld.code_aperiodicity(ap, SAMPLE_RATE).astype(np.float32)
+    bap = pyworld.code_aperiodicity(ap, SAMPLE_RATE).astype(np.float32)  # ty: ignore[missing-attribute]  # untyped C extension
     bap_dim = bap.shape[-1]
 
     stream_sizes = [mgc_dim, 1, 1, bap_dim]  # mgc, lf0, vuv, bap

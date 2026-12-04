@@ -1,5 +1,8 @@
+import logging
+from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import hydra
 import mlflow
@@ -9,11 +12,17 @@ import torch.distributed as dist
 from hydra.utils import to_absolute_path
 from omegaconf import DictConfig
 from torch import nn
-from torch.cuda.amp import autocast
+from torch.amp import GradScaler, autocast
 from torch.nn import functional as F
+from torch.optim import Optimizer
+from torch.optim.lr_scheduler import LRScheduler
+from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
+from torch.utils.tensorboard import SummaryWriter
 
 from nnsvs.multistream import select_streams
 from nnsvs.train_util import (
+    Model,
     collate_fn_default,
     collate_fn_random_segments,
     compute_distortions,
@@ -23,34 +32,39 @@ from nnsvs.train_util import (
     save_configs,
     setup_gan,
 )
-from nnsvs.util import PyTorchStandardScaler, load_vocoder, make_non_pad_mask
+from nnsvs.util import (
+    PyTorchStandardScaler,
+    StandardScaler,
+    load_vocoder,
+    make_non_pad_mask,
+)
 
 
 def train_step(
-    model_config,
-    optim_config,
-    netG,
-    optG,
-    netD,
-    optD,
-    grad_scaler,
-    train,
-    in_feats,
-    out_feats,
-    lengths,
-    out_scaler,
-    mse_weight=1.0,
-    adv_weight=1.0,
-    adv_streams=None,
-    fm_weight=0.0,
-    mask_nth_mgc_for_adv_loss=0,
-    gan_type="lsgan",
-    vuv_mask=False,
-):
+    model_config: DictConfig,
+    optim_config: DictConfig,
+    netG: Model,
+    optG: Optimizer,
+    netD: nn.Module,
+    optD: Optimizer,
+    grad_scaler: GradScaler | None,
+    train: bool,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    out_scaler: PyTorchStandardScaler,
+    mse_weight: float = 1.0,
+    adv_weight: float = 1.0,
+    adv_streams: list[bool] | None = None,
+    fm_weight: float = 0.0,
+    mask_nth_mgc_for_adv_loss: int = 0,
+    gan_type: str = "lsgan",
+    vuv_mask: bool = False,
+) -> tuple[torch.Tensor, dict[str, float | torch.Tensor]]:
     netG.train() if train else netG.eval()
     netD.train() if train else netD.eval()
 
-    log_metrics = {}
+    log_metrics: dict[str, float | torch.Tensor] = {}
 
     if vuv_mask:
         # NOTE: Assuming 3rd stream is the V/UV
@@ -64,7 +78,7 @@ def train_step(
         vuv = 1.0
 
     # Run forward
-    with autocast(enabled=grad_scaler is not None):
+    with autocast("cuda", enabled=grad_scaler is not None):
         pred_out_feats = netG(in_feats, lengths)
 
     real_netD_in_feats = select_streams(
@@ -84,7 +98,7 @@ def train_step(
         fake_netD_in_feats = fake_netD_in_feats[:, :, mask_nth_mgc_for_adv_loss:]
 
     # Real
-    with autocast(enabled=grad_scaler is not None):
+    with autocast("cuda", enabled=grad_scaler is not None):
         D_real = netD(real_netD_in_feats * vuv, in_feats, lengths)
         # NOTE: must be list of list to support multi-scale discriminators
         assert isinstance(D_real, list) and isinstance(D_real[-1], list)
@@ -96,11 +110,13 @@ def train_step(
 
     # Update discriminator
     eps = 1e-14
-    loss_real = 0
-    loss_fake = 0
+    loss_real: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
+    loss_fake: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
 
-    with autocast(enabled=grad_scaler is not None):
-        for idx, (D_real_, D_fake_det_) in enumerate(zip(D_real, D_fake_det)):
+    with autocast("cuda", enabled=grad_scaler is not None):
+        for idx, (D_real_, D_fake_det_) in enumerate(
+            zip(D_real, D_fake_det, strict=False)
+        ):
             if gan_type == "lsgan":
                 loss_real_ = (D_real_[-1] - 1) ** 2
                 loss_fake_ = D_fake_det_[-1] ** 2
@@ -116,14 +132,11 @@ def train_step(
             # mask for D
             if (
                 hasattr(netD, "downsample_scale")
-                and mask.shape[1] // netD.downsample_scale == D_real_[-1].shape[1]
+                and mask.shape[1] // netD.downsample_scale == D_real_[-1].shape[1]  # ty: ignore[unsupported-operator]  # discriminator-specific attribute
             ):
                 D_mask = mask[:, :: netD.downsample_scale, :]
             else:
-                if D_real_[-1].shape[1] == out_feats.shape[1]:
-                    D_mask = mask
-                else:
-                    D_mask = None
+                D_mask = mask if D_real_[-1].shape[1] == out_feats.shape[1] else None
 
             if D_mask is not None:
                 loss_real_ = loss_real_.masked_select(D_mask).mean()
@@ -159,16 +172,16 @@ def train_step(
             optD.step()
 
     # MSE loss
-    with autocast(enabled=grad_scaler is not None):
+    with autocast("cuda", enabled=grad_scaler is not None):
         loss_feats = nn.MSELoss(reduction="none")(
             pred_out_feats.masked_select(mask), out_feats.masked_select(mask)
         ).mean()
 
     # adversarial loss
-    with autocast(enabled=grad_scaler is not None):
+    with autocast("cuda", enabled=grad_scaler is not None):
         D_fake = netD(fake_netD_in_feats * vuv, in_feats, lengths)
 
-        loss_adv = 0
+        loss_adv: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
         for idx, D_fake_ in enumerate(D_fake):
             if gan_type == "lsgan":
                 loss_adv_ = (1 - D_fake_[-1]) ** 2
@@ -181,14 +194,11 @@ def train_step(
 
             if (
                 hasattr(netD, "downsample_scale")
-                and mask.shape[1] // netD.downsample_scale == D_fake_[-1].shape[1]
+                and mask.shape[1] // netD.downsample_scale == D_fake_[-1].shape[1]  # ty: ignore[unsupported-operator]  # discriminator-specific attribute
             ):
                 D_mask = mask[:, :: netD.downsample_scale, :]
             else:
-                if D_real_[-1].shape[1] == out_feats.shape[1]:
-                    D_mask = mask
-                else:
-                    D_mask = None
+                D_mask = mask if D_real_[-1].shape[1] == out_feats.shape[1] else None
 
             if D_mask is not None:
                 loss_adv_ = loss_adv_.masked_select(D_mask).mean()
@@ -202,8 +212,10 @@ def train_step(
         # Feature matching loss
         loss_fm = torch.tensor(0.0).to(in_feats.device)
         if fm_weight > 0:
-            for D_fake_, D_real_ in zip(D_fake, D_real):
-                for fake_fmap, real_fmap in zip(D_fake_[:-1], D_real_[:-1]):
+            for D_fake_, D_real_ in zip(D_fake, D_real, strict=False):
+                for fake_fmap, real_fmap in zip(
+                    D_fake_[:-1], D_real_[:-1], strict=False
+                ):
                     loss_fm += F.l1_loss(fake_fmap, real_fmap.detach())
 
         loss = mse_weight * loss_feats + adv_weight * loss_adv + fm_weight * loss_fm
@@ -251,24 +263,24 @@ def train_step(
 
 
 def train_loop(
-    config,
-    logger,
-    device,
-    netG,
-    optG,
-    schedulerG,
-    netD,
-    optD,
-    schedulerD,
-    grad_scaler,
-    data_loaders,
-    samplers,
-    writer,
-    out_scaler,
-    use_mlflow,
-    vocoder,
-    vocoder_in_scaler,
-):
+    config: DictConfig,
+    logger: logging.Logger,
+    device: torch.device,
+    netG: Model,
+    optG: Optimizer,
+    schedulerG: LRScheduler,
+    netD: nn.Module,
+    optD: Optimizer,
+    schedulerD: LRScheduler,
+    grad_scaler: GradScaler | None,
+    data_loaders: dict[str, DataLoader],
+    samplers: dict[str, DistributedSampler | None],
+    writer: SummaryWriter | None,
+    out_scaler: PyTorchStandardScaler,
+    use_mlflow: bool,
+    vocoder: Any,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None,
+) -> float:
     out_dir = Path(to_absolute_path(config.train.out_dir))
     best_dev_loss = torch.finfo(torch.float32).max
     last_dev_loss = torch.finfo(torch.float32).max
@@ -279,7 +291,7 @@ def train_loop(
 
     if dist.is_initialized() and dist.get_rank() != 0:
 
-        def tqdm(x, **kwargs):
+        def tqdm(x: Iterable, **kwargs: object) -> Iterable:
             return x
 
     else:
@@ -287,16 +299,17 @@ def train_loop(
 
     train_iter = 1
     for epoch in tqdm(range(1, config.train.nepochs + 1)):
-        for phase in data_loaders.keys():
+        for phase in data_loaders:
             train = phase.startswith("train")
             # schedulefree optimizers need to switch between train and eval modes
             if type(optG).__module__.startswith("schedulefree."):
-                optG.train() if train else optG.eval()
+                optG.train() if train else optG.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
             if type(optD).__module__.startswith("schedulefree."):
-                optD.train() if train else optD.eval()
+                optD.train() if train else optD.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
             # https://pytorch.org/docs/stable/data.html#torch.utils.data.distributed.DistributedSampler
-            if dist.is_initialized() and train and samplers[phase] is not None:
-                samplers[phase].set_epoch(epoch)
+            sampler = samplers[phase]
+            if dist.is_initialized() and train and sampler is not None:
+                sampler.set_epoch(epoch)
             running_loss = 0
             running_metrics = {}
             evaluated = False
@@ -431,13 +444,13 @@ def train_loop(
     logger.info("The best loss was %s", best_dev_loss)
     if use_mlflow:
         mlflow.log_metric("best_dev_loss", best_dev_loss, step=epoch)
-        mlflow.log_artifacts(out_dir)
+        mlflow.log_artifacts(str(out_dir))
 
     return last_dev_loss
 
 
 @hydra.main(config_path="conf/train_postfilter", config_name="config")
-def my_app(config: DictConfig) -> None:
+def my_app(config: DictConfig) -> float:
     # NOTE: set discriminator's in_dim automatically
     if config.model.netD.in_dim is None:
         stream_sizes = np.asarray(config.model.stream_sizes)
@@ -477,10 +490,11 @@ def my_app(config: DictConfig) -> None:
     path = config.train.pretrained_vocoder_checkpoint
     if path is not None and len(path) > 0:
         logger.info(f"Loading pretrained vocoder checkpoint from {path}")
-        vocoder, vocoder_in_scaler = load_vocoder(path, device)
+        vocoder, vocoder_in_scaler = load_vocoder(path, device)  # ty: ignore[missing-argument, invalid-assignment]  # upstream bug: stale load_vocoder API
     else:
         vocoder, vocoder_in_scaler = None, None
 
+    assert out_scaler is not None
     out_scaler = PyTorchStandardScaler(
         torch.from_numpy(out_scaler.mean_), torch.from_numpy(out_scaler.scale_)
     ).to(device)
@@ -536,7 +550,7 @@ def my_app(config: DictConfig) -> None:
     return last_dev_loss
 
 
-def entry():
+def entry() -> None:
     my_app()
 
 

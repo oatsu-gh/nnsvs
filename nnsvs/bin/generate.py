@@ -13,7 +13,7 @@ from tqdm import tqdm
 from nnsvs.base import PredictionType
 from nnsvs.logger import getLogger
 from nnsvs.multistream import get_windows, multi_stream_mlpg
-from nnsvs.train_util import NpyFileSource
+from nnsvs.train_util import NpyFileSource  # ty: ignore[missing-module-member]  # upstream bug: no such class
 
 logger = None
 
@@ -98,7 +98,7 @@ def my_app(config: DictConfig) -> None:
             np.save(out_path, out, allow_pickle=False)
 
 
-def entry():
+def entry() -> None:
     my_app()
 
 

@@ -1,5 +1,6 @@
 import os
 from os.path import join
+from typing import cast
 
 import hydra
 import joblib
@@ -21,6 +22,8 @@ from nnsvs.gen import (
 from nnsvs.logger import getLogger
 from nnsvs.util import extract_static_scaler, init_seed, load_utt_list, load_vocoder
 
+logger = None
+
 
 @hydra.main(config_path="conf/synthesis", config_name="config")
 def my_app(config: DictConfig) -> None:
@@ -34,7 +37,9 @@ def my_app(config: DictConfig) -> None:
         device = torch.device(config.device)
 
     # timelag
-    timelag_config = OmegaConf.load(to_absolute_path(config.timelag.model_yaml))
+    timelag_config = cast(
+        DictConfig, OmegaConf.load(to_absolute_path(config.timelag.model_yaml))
+    )
     timelag_model = hydra.utils.instantiate(timelag_config.netG).to(device)
     checkpoint = torch.load(
         to_absolute_path(config.timelag.checkpoint),
@@ -46,7 +51,9 @@ def my_app(config: DictConfig) -> None:
     timelag_model.eval()
 
     # duration
-    duration_config = OmegaConf.load(to_absolute_path(config.duration.model_yaml))
+    duration_config = cast(
+        DictConfig, OmegaConf.load(to_absolute_path(config.duration.model_yaml))
+    )
     duration_model = hydra.utils.instantiate(duration_config.netG).to(device)
     checkpoint = torch.load(
         to_absolute_path(config.duration.checkpoint),
@@ -58,7 +65,9 @@ def my_app(config: DictConfig) -> None:
     duration_model.eval()
 
     # acoustic model
-    acoustic_config = OmegaConf.load(to_absolute_path(config.acoustic.model_yaml))
+    acoustic_config = cast(
+        DictConfig, OmegaConf.load(to_absolute_path(config.acoustic.model_yaml))
+    )
     acoustic_model = hydra.utils.instantiate(acoustic_config.netG).to(device)
     checkpoint = torch.load(
         to_absolute_path(config.acoustic.checkpoint),
@@ -199,7 +208,7 @@ def my_app(config: DictConfig) -> None:
         )
 
 
-def entry():
+def entry() -> None:
     my_app()  # pylint: disable=no-value-for-parameter
 
 

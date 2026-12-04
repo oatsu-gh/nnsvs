@@ -5,11 +5,15 @@ The last tensor of the list is regarded as the output of the discrminator.
 The others are used as intermedieate feature maps.
 """
 
-import numpy as np
+from collections.abc import Sequence
+from typing import Literal
+
 import torch
 from torch import nn
 
 from nnsvs.util import init_weights
+
+PaddingMode = Literal["zeros", "reflect", "replicate", "circular"]
 
 
 class Conv2dD(nn.Module):
@@ -31,20 +35,22 @@ class Conv2dD(nn.Module):
 
     def __init__(
         self,
-        in_dim=None,
-        channels=64,
-        kernel_size=(5, 3),
-        padding=(0, 0),
-        last_sigmoid=False,
-        init_type="kaiming_normal",
-        padding_mode="zeros",
-    ):
+        in_dim: int | None = None,
+        channels: int = 64,
+        kernel_size: Sequence[int] = (5, 3),
+        padding: Sequence[int] | None = (0, 0),
+        last_sigmoid: bool = False,
+        init_type: str = "kaiming_normal",
+        padding_mode: PaddingMode = "zeros",
+    ) -> None:
         super().__init__()
         self.last_sigmoid = last_sigmoid
         C = channels
-        ks = np.asarray(list(kernel_size))
+        ks = (int(kernel_size[0]), int(kernel_size[1]))
         if padding is None:
-            padding = (ks - 1) // 2
+            pad = ((ks[0] - 1) // 2, (ks[1] - 1) // 2)
+        else:
+            pad = (int(padding[0]), int(padding[1]))
 
         self.convs = nn.ModuleList()
         self.convs.append(
@@ -53,7 +59,7 @@ class Conv2dD(nn.Module):
                     1,
                     C,
                     kernel_size=ks,
-                    padding=padding,
+                    padding=pad,
                     stride=(1, 1),
                     padding_mode=padding_mode,
                 ),
@@ -66,7 +72,7 @@ class Conv2dD(nn.Module):
                     C,
                     2 * C,
                     kernel_size=ks,
-                    padding=padding,
+                    padding=pad,
                     stride=(2, 1),
                     padding_mode=padding_mode,
                 ),
@@ -79,7 +85,7 @@ class Conv2dD(nn.Module):
                     2 * C,
                     4 * C,
                     kernel_size=ks,
-                    padding=padding,
+                    padding=pad,
                     stride=(2, 1),
                     padding_mode=padding_mode,
                 ),
@@ -92,7 +98,7 @@ class Conv2dD(nn.Module):
                     4 * C,
                     2 * C,
                     kernel_size=ks,
-                    padding=padding,
+                    padding=pad,
                     stride=(2, 1),
                     padding_mode=padding_mode,
                 ),
@@ -103,13 +109,18 @@ class Conv2dD(nn.Module):
             2 * C,
             1,
             kernel_size=ks,
-            padding=padding,
+            padding=pad,
             stride=(1, 1),
             padding_mode=padding_mode,
         )
         init_weights(self, init_type)
 
-    def forward(self, x, c=None, lengths=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        c: torch.Tensor | None = None,
+        lengths: torch.Tensor | None = None,
+    ) -> list[list[torch.Tensor]]:
         """Forward step
 
         Args:

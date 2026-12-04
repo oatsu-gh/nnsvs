@@ -17,14 +17,14 @@ from nnsvs.util import get_world_stream_info, load_utt_list
 
 
 def _extract_static_features(
-    in_dir,
-    out_dir,
-    utt_id,
-    num_windows,
-    stream_sizes,
-    has_dynamic_features,
-    mgc2sp=False,
-    sample_rate=48000,
+    in_dir: str,
+    out_dir: str,
+    utt_id: str,
+    num_windows: int,
+    stream_sizes: list[int],
+    has_dynamic_features: list[bool],
+    mgc2sp: bool = False,
+    sample_rate: int = 48000,
 ) -> None:
     feats = np.load(join(in_dir, utt_id + "-feats.npy"))
 
@@ -42,9 +42,9 @@ def _extract_static_features(
     # Convert mgc2sp
     if mgc2sp:
         mgc = streams[0]
-        fft_size = pyworld.get_cheaptrick_fft_size(sample_rate)
+        fft_size = pyworld.get_cheaptrick_fft_size(sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
         sp = np.log(
-            pyworld.decode_spectral_envelope(
+            pyworld.decode_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                 mgc.astype(np.float64), sample_rate, fft_size
             ).astype(np.float32)
         )
@@ -84,8 +84,8 @@ def my_app(config: DictConfig) -> None:
                 out_dir,
                 utt_id,
                 config.acoustic.num_windows,
-                stream_sizes,
-                has_dynamic_features,
+                stream_sizes,  # ty: ignore[invalid-argument-type]  # upstream bug: get_world_stream_info returns stream_sizes only
+                has_dynamic_features,  # ty: ignore[invalid-argument-type]  # upstream bug: get_world_stream_info returns stream_sizes only
                 mgc2sp=config.mgc2sp,
                 sample_rate=config.sample_rate,
             )
@@ -95,7 +95,7 @@ def my_app(config: DictConfig) -> None:
             future.result()
 
 
-def entry():
+def entry() -> None:
     my_app()  # pylint: disable=no-value-for-parameter
 
 

@@ -5,7 +5,7 @@ from nnsvs.dsp import lowpass_filter
 
 
 @pytest.mark.parametrize("cutoff", [3, 5, 8])
-def test_lowpass_filter_noraise(cutoff):
+def test_lowpass_filter_noraise(cutoff: int) -> None:
     sr = int(1 / 0.005)
 
     # special case: 0-length array

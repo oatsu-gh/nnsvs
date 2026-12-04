@@ -1,5 +1,6 @@
 import math
 from math import sqrt
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -7,16 +8,16 @@ import torch.nn.functional as F
 
 
 class Mish(nn.Module):
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         return x * torch.tanh(F.softplus(x))
 
 
 class SinusoidalPosEmb(nn.Module):
-    def __init__(self, dim):
+    def __init__(self, dim: int) -> None:
         super().__init__()
         self.dim = dim
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         device = x.device
         half_dim = self.dim // 2
         emb = math.log(10000) / (half_dim - 1)
@@ -26,19 +27,22 @@ class SinusoidalPosEmb(nn.Module):
         return emb
 
 
-def Conv1d(*args, **kwargs):
+# NOTE: args are forwarded to nn.Conv1d as is
+def Conv1d(*args: Any, **kwargs: Any) -> nn.Conv1d:  # noqa: ANN401
     layer = nn.Conv1d(*args, **kwargs)
     nn.init.kaiming_normal_(layer.weight)
     return layer
 
 
 @torch.jit.script
-def silu(x):
+def silu(x: torch.Tensor) -> torch.Tensor:
     return x * torch.sigmoid(x)
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, encoder_hidden, residual_channels, dilation):
+    def __init__(
+        self, encoder_hidden: int, residual_channels: int, dilation: int
+    ) -> None:
         super().__init__()
         self.dilated_conv = Conv1d(
             residual_channels,
@@ -51,7 +55,9 @@ class ResidualBlock(nn.Module):
         self.conditioner_projection = Conv1d(encoder_hidden, 2 * residual_channels, 1)
         self.output_projection = Conv1d(residual_channels, 2 * residual_channels, 1)
 
-    def forward(self, x, conditioner, diffusion_step):
+    def forward(
+        self, x: torch.Tensor, conditioner: torch.Tensor, diffusion_step: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         diffusion_step = self.diffusion_projection(diffusion_step).unsqueeze(-1)
         conditioner = self.conditioner_projection(conditioner)
         y = x + diffusion_step
@@ -69,12 +75,12 @@ class ResidualBlock(nn.Module):
 class DiffNet(nn.Module):
     def __init__(
         self,
-        in_dim=80,
-        encoder_hidden_dim=256,
-        residual_layers=20,
-        residual_channels=256,
-        dilation_cycle_length=4,
-    ):
+        in_dim: int = 80,
+        encoder_hidden_dim: int = 256,
+        residual_layers: int = 20,
+        residual_channels: int = 256,
+        dilation_cycle_length: int = 4,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
 
@@ -98,7 +104,9 @@ class DiffNet(nn.Module):
         self.output_projection = Conv1d(residual_channels, in_dim, 1)
         nn.init.zeros_(self.output_projection.weight)
 
-    def forward(self, spec, diffusion_step, cond):
+    def forward(
+        self, spec: torch.Tensor, diffusion_step: torch.Tensor, cond: torch.Tensor
+    ) -> torch.Tensor:
         """:param spec: [B, 1, M, T]
         :param diffusion_step: [B, 1]
         :param cond: [B, M, T]

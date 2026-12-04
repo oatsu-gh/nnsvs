@@ -28,7 +28,7 @@ import requests
 import soundfile as sf
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Pretend as if the script is NSF of NEUTRINO",
     )
@@ -44,7 +44,7 @@ def get_parser():
     return parser
 
 
-def run_local(args, _):
+def run_local(args: argparse.Namespace, _: logging.Logger) -> tuple[np.ndarray, int]:
     import pyworld
     import torch
 
@@ -59,7 +59,8 @@ def run_local(args, _):
     f0 = np.fromfile(args.input_f0, dtype=np.float64).reshape(-1, 1)
     mgc = np.fromfile(args.input_mgc, dtype=np.float64).reshape(-1, 60)
     bap = np.fromfile(args.input_bap, dtype=np.float64).reshape(
-        -1, pyworld.get_num_aperiodicities(engine.sample_rate)
+        -1,
+        pyworld.get_num_aperiodicities(engine.sample_rate),  # ty: ignore[missing-attribute]  # untyped C extension
     )
 
     # NOTE: `auto` will run uSFGAN or PWG if a trained one is in the model_dir
@@ -69,7 +70,8 @@ def run_local(args, _):
     return wav, engine.sample_rate
 
 
-def run_api(args, logger):
+def run_api(args: argparse.Namespace, logger: logging.Logger) -> tuple[np.ndarray, int]:
+
     url = args.url[:-1] if args.url[-1] == "/" else args.url
 
     # NOTE: for webAPI, these local files are not used for inference
@@ -125,7 +127,7 @@ def run_api(args, logger):
     return wav, sample_rate
 
 
-def main():
+def main() -> None:
     args = get_parser().parse_args(sys.argv[1:])
 
     start_time = time.time()

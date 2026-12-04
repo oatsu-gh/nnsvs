@@ -3,8 +3,9 @@ from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from nnsvs.acoustic_models.util import predict_lf0_with_residual
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu
+from nnsvs.model import MDNOutput
 from nnsvs.util import init_weights
 
 __all__ = [
@@ -42,27 +43,27 @@ class ResSkipF0FFConvLSTM(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        ff_hidden_dim=2048,
-        conv_hidden_dim=1024,
-        lstm_hidden_dim=256,
-        out_dim=199,
-        dropout=0.0,
-        num_lstm_layers=2,
-        bidirectional=True,
+        in_dim: int,
+        ff_hidden_dim: int = 2048,
+        conv_hidden_dim: int = 1024,
+        lstm_hidden_dim: int = 256,
+        out_dim: int = 199,
+        dropout: float = 0.0,
+        num_lstm_layers: int = 2,
+        bidirectional: bool = True,
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        skip_inputs=False,
-        init_type="none",
-        use_mdn=False,
-        num_gaussians=8,
-        dim_wise=False,
-    ):
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        skip_inputs: bool = False,
+        init_type: str = "none",
+        use_mdn: bool = False,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
+    ) -> None:
         super().__init__()
         self.in_lf0_idx = in_lf0_idx
         self.in_lf0_min = in_lf0_min
@@ -121,17 +122,22 @@ class ResSkipF0FFConvLSTM(BaseModel):
 
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return (
             PredictionType.PROBABILISTIC
             if self.use_mdn
             else PredictionType.DETERMINISTIC
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | MDNOutput, torch.Tensor]:
         """Forward step
 
         Args:
@@ -152,7 +158,12 @@ class ResSkipF0FFConvLSTM(BaseModel):
         out = torch.cat([out, lf0_score], dim=-1)
 
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
-        sequence = pack_padded_sequence(out, lengths, batch_first=True)
+        assert lengths is not None
+        sequence = pack_padded_sequence(
+            out,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+        )
         out, _ = self.lstm(sequence)
         out, _ = pad_packed_sequence(out, batch_first=True)
         out = torch.cat([out, x], dim=-1) if self.skip_inputs else out
@@ -184,7 +195,9 @@ class ResSkipF0FFConvLSTM(BaseModel):
         else:
             return mu, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Args:

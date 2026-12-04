@@ -31,7 +31,7 @@ _c4_hz = 440 * 2 ** (3 / 12 - 1)
 _c4_cent = 4800
 
 
-def hz_to_cent_based_c4(hz):
+def hz_to_cent_based_c4(hz: np.ndarray) -> np.ndarray:
     """Convert Hz to cent based on C4
 
     Args:
@@ -49,7 +49,7 @@ def hz_to_cent_based_c4(hz):
     return out
 
 
-def cent_to_hz_based_c4(cent):
+def cent_to_hz_based_c4(cent: np.ndarray) -> np.ndarray:
     """Convert cent to Hz based on C4
 
     Args:
@@ -67,7 +67,7 @@ def cent_to_hz_based_c4(cent):
     return out
 
 
-def nonzero_segments(f0):
+def nonzero_segments(f0: np.ndarray | torch.Tensor) -> list[tuple[int, int]]:
     """Find nonzero segments
 
     Args:
@@ -98,7 +98,7 @@ def nonzero_segments(f0):
     return segments
 
 
-def note_segments(lf0_score_denorm):
+def note_segments(lf0_score_denorm: torch.Tensor) -> list[tuple[int, int]]:
     """Compute note segments (start and end indices) from log-F0
 
     Note that unvoiced frames must be set to 0 in advance.
@@ -136,12 +136,12 @@ def note_segments(lf0_score_denorm):
 
 
 def compute_f0_correction_ratio(
-    f0,
-    f0_score,
-    edges_to_be_excluded=50,
-    out_of_tune_threshold=200,
-    correction_threshold=100,
-):
+    f0: np.ndarray,
+    f0_score: np.ndarray,
+    edges_to_be_excluded: int = 50,
+    out_of_tune_threshold: float = 200,
+    correction_threshold: float = 100,
+) -> float:
     """Compute f0 correction ratio
 
     Args:
@@ -196,7 +196,12 @@ It is likely that manual pitch corrections are preferable."""
     return global_offset
 
 
-def extract_vibrato_parameters_impl(pitch_seg, sr):
+def extract_vibrato_parameters_impl(
+    pitch_seg: np.ndarray, sr: int
+) -> (
+    tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    | tuple[None, None, None, None]
+):
     """Extract vibrato parameters for a single pitch segment
 
     Nakano et al, "An Automatic Singing Skill Evaluation Method
@@ -256,7 +261,7 @@ def extract_vibrato_parameters_impl(pitch_seg, sr):
     return R, E, m_a, m_f
 
 
-def compute_extent(pitch_seg):
+def compute_extent(pitch_seg: np.ndarray) -> np.ndarray:
     """Compute extent of a pitch segment
 
     Args:
@@ -294,7 +299,7 @@ def compute_extent(pitch_seg):
     return E
 
 
-def extract_smoothed_f0(f0, sr, cutoff=8):
+def extract_smoothed_f0(f0: np.ndarray, sr: int, cutoff: float = 8) -> np.ndarray:
     """Extract smoothed f0 by low-pass filtering
 
     Note that the low-pass filter is only applied to voiced segments.
@@ -317,7 +322,9 @@ def extract_smoothed_f0(f0, sr, cutoff=8):
     return f0_smooth
 
 
-def extract_smoothed_continuous_f0(f0, sr, cutoff=20):
+def extract_smoothed_continuous_f0(
+    f0: np.ndarray, sr: int, cutoff: float = 20
+) -> np.ndarray:
     """Extract smoothed continuous f0 by low-pass filtering
 
     Note that the input must be continuous F0 or log-F0.
@@ -349,8 +356,13 @@ def extract_smoothed_continuous_f0(f0, sr, cutoff=20):
 
 
 def extract_vibrato_likelihood(
-    f0_smooth, sr, win_length=32, n_fft=128, min_freq=3, max_freq=8
-):
+    f0_smooth: np.ndarray,
+    sr: int,
+    win_length: int = 32,
+    n_fft: int = 128,
+    min_freq: float = 3,
+    max_freq: float = 8,
+) -> np.ndarray:
     """Extract vibrato likelihood
 
     Args:
@@ -389,7 +401,7 @@ def extract_vibrato_likelihood(
     return vibrato_likelihood
 
 
-def interp_vibrato(m_f):
+def interp_vibrato(m_f: np.ndarray) -> np.ndarray:
     """Interpolate a sequence of vibrato parameter by linear interpolation
 
     Args:
@@ -400,24 +412,24 @@ def interp_vibrato(m_f):
 
     """
     nonzero_indices = np.where(m_f > 0)[0]
-    nonzero_indices = [0] + list(nonzero_indices) + [len(m_f) - 1]
+    nonzero_indices = [0, *nonzero_indices, len(m_f) - 1]
     out = np.interp(np.arange(len(m_f)), nonzero_indices, m_f[nonzero_indices])
     return out
 
 
 def extract_vibrato_parameters(
-    pitch,
-    vibrato_likelihood,
-    sr=100,
-    threshold=0.12,
-    min_cross_count=5,
-    min_extent=30,
-    max_extent=150,
-    interp_params=True,
-    smooth_params=False,
-    smooth_width=15,
-    clip_extent=True,
-):
+    pitch: np.ndarray,
+    vibrato_likelihood: np.ndarray,
+    sr: int = 100,
+    threshold: float = 0.12,
+    min_cross_count: int = 5,
+    min_extent: float = 30,
+    max_extent: float = 150,
+    interp_params: bool = True,
+    smooth_params: bool = False,
+    smooth_width: int = 15,
+    clip_extent: bool = True,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Extract vibrato parameters
 
     Args:
@@ -513,7 +525,7 @@ def extract_vibrato_parameters(
                 # Find the start_index so that the vibrato section has more than 5 crossing
                 E = compute_extent(f0_seg)
                 extent = 0.5 * E.mean()
-                having_large_deviation = (max_extent * 2 < (0.5 * E)).any()
+                having_large_deviation = np.any(max_extent * 2 < (0.5 * E))
                 if (
                     cross_count >= min_cross_count
                     and cross_count >= rate
@@ -528,10 +540,10 @@ def extract_vibrato_parameters(
             start_index = estimate_start_index
 
             if rate >= min_cross_count:
-                R, E, m_a_seg, m_f_seg = extract_vibrato_parameters_impl(
+                _R, E, m_a_seg, m_f_seg = extract_vibrato_parameters_impl(
                     pitch[start_index - 1 : end_index + 2], sr
                 )
-                if m_a_seg is None:
+                if m_a_seg is None or m_f_seg is None:
                     found = False
                     break
                 found = True
@@ -562,7 +574,9 @@ def extract_vibrato_parameters(
     return vibrato_flags, m_a, m_f
 
 
-def gen_sine_vibrato(f0, sr, m_a, m_f, scale=1.0):
+def gen_sine_vibrato(
+    f0: np.ndarray, sr: int, m_a: np.ndarray, m_f: np.ndarray, scale: float = 1.0
+) -> np.ndarray:
     """Generate F0 with sine-based vibrato
 
     Args:

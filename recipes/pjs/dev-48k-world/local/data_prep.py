@@ -13,7 +13,7 @@ from nnmnkwii.io import hts
 from nnsvs.io.hts import get_note_indices
 
 
-def _is_silence(label):
+def _is_silence(label: str) -> bool:
     is_full_context = "@" in label
     if is_full_context:
         is_silence = "-sil" in label or "-pau" in label
@@ -22,7 +22,8 @@ def _is_silence(label):
     return is_silence
 
 
-def remove_sil_and_pau(lab):
+def remove_sil_and_pau(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
+
     newlab = hts.HTSLabelFile()
     for label in lab:
         if "-sil" not in label[-1] and "-pau" not in label[-1]:
@@ -31,7 +32,7 @@ def remove_sil_and_pau(lab):
     return newlab
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Data preparation for PJS",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -67,7 +68,7 @@ assert sinsy.setLanguages("j", pysinsy.get_default_dic_dir())
 mono_lab_files = sorted(glob(join(args.pjs_root, "**/*.lab")))
 muxicxml_files = sorted(glob(join(args.pjs_root, "**/*.musicxml")))
 assert len(mono_lab_files) == len(muxicxml_files)
-for mono_path, xml_path in zip(mono_lab_files, muxicxml_files):
+for mono_path, xml_path in zip(mono_lab_files, muxicxml_files, strict=False):
     align_mono_lab = hts.load(mono_path)
     name = basename(mono_path)
 
@@ -109,7 +110,7 @@ for mono_path, xml_path in zip(mono_lab_files, muxicxml_files):
                 align_full_lab.append((b, e, label.split()[-1]), strict=True)
             except BaseException:
                 # TODO
-                import ipdb
+                import ipdb  # ty: ignore[import-not-found]  # optional dependency
 
                 ipdb.set_trace()
             b, e, c = label.split()
@@ -136,7 +137,9 @@ for d in [lab_align_dst_dir, lab_score_dst_dir]:
 print("Prepare data for time-lag models")
 full_lab_align_files = sorted(glob(join(full_align_dir, "*.lab")))
 full_lab_score_files = sorted(glob(join(full_score_dir, "*.lab")))
-for lab_align_path, lab_score_path in zip(full_lab_align_files, full_lab_score_files):
+for lab_align_path, lab_score_path in zip(
+    full_lab_align_files, full_lab_score_files, strict=False
+):
     name = basename(lab_align_path)
 
     lab_align = hts.load(lab_align_path)
@@ -165,7 +168,7 @@ for lab_align_path, lab_score_path in zip(full_lab_align_files, full_lab_score_f
 
     # Exclude large diff parts (probably a bug of musicxml or alignment though)
     valid_note_indices = []
-    for idx, (a, b) in enumerate(zip(onset_align, onset_score)):
+    for idx, (a, b) in enumerate(zip(onset_align, onset_score, strict=False)):
         note_idx = note_indices[idx]
         lag = np.abs(a - b) / 50000
         if _is_silence(lab_score.contexts[note_idx]):
@@ -229,7 +232,9 @@ for d in [wav_dst_dir, lab_align_dst_dir, lab_score_dst_dir]:
 print("Prepare data for acoustic models")
 full_lab_align_files = sorted(glob(join(full_align_dir, "*.lab")))
 full_lab_score_files = sorted(glob(join(full_score_dir, "*.lab")))
-for lab_align_path, lab_score_path in zip(full_lab_align_files, full_lab_score_files):
+for lab_align_path, lab_score_path in zip(
+    full_lab_align_files, full_lab_score_files, strict=False
+):
     name = splitext(basename(lab_align_path))[0]
     wav_path = join(args.pjs_root, name, f"{name}_song.wav")
     assert wav_path
@@ -245,7 +250,7 @@ for lab_align_path, lab_score_path in zip(full_lab_align_files, full_lab_score_f
     # Save caudio
     wav_dst_path = join(wav_dst_dir, name + ".wav")
     # TODO: consider explicit subtype
-    sf.write(wav_dst_path, wav, sr)
+    sf.write(wav_dst_path, wav, int(sr))
 
     # Save label
     lab_align_dst_path = join(lab_align_dst_dir, name + ".lab")

@@ -2,13 +2,13 @@ import importlib
 import random
 from os.path import dirname, join
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pyworld
 import torch
 from hydra.utils import instantiate
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 from torch import nn
 
 from nnsvs.multistream import get_static_features, get_static_stream_sizes
@@ -29,7 +29,9 @@ EXAMPLE_DIR = "_example_data"
 
 
 # Adapted from https://github.com/junyanz/pytorch-CycleGAN-and-pix2pix
-def init_weights(net, init_type="normal", init_gain=0.02):
+def init_weights(
+    net: nn.Module, init_type: str = "normal", init_gain: float = 0.02
+) -> None:
     """Initialize network weights.
 
     Args:
@@ -42,7 +44,7 @@ def init_weights(net, init_type="normal", init_gain=0.02):
     if init_type == "none":
         return
 
-    def init_func(m):
+    def init_func(m: Any) -> None:  # noqa: ANN401  # attributes are checked dynamically
         classname = m.__class__.__name__
         if hasattr(m, "weight") and (
             classname.find("Conv") != -1 or classname.find("Linear") != -1
@@ -57,7 +59,7 @@ def init_weights(net, init_type="normal", init_gain=0.02):
                 nn.init.orthogonal_(m.weight.data, gain=init_gain)
             else:
                 raise NotImplementedError(
-                    "initialization method [%s] is not implemented" % init_type
+                    f"initialization method [{init_type}] is not implemented"
                 )
             if hasattr(m, "bias") and m.bias is not None:
                 nn.init.constant_(m.bias.data, 0.0)
@@ -76,7 +78,7 @@ def get_world_stream_info(
     vibrato_mode: str = "none",
     use_mcep_aperiodicity: bool = False,
     mcep_aperiodicity_order: int = 24,
-):
+) -> list[int]:
     """Get stream sizes for WORLD-based acoustic features
 
     Args:
@@ -94,7 +96,7 @@ def get_world_stream_info(
         (mgc_order + 1) * num_windows,
         num_windows,
         1,
-        pyworld.get_num_aperiodicities(sr) * num_windows
+        pyworld.get_num_aperiodicities(sr) * num_windows  # ty: ignore[missing-attribute]  # untyped C extension
         if not use_mcep_aperiodicity
         else mcep_aperiodicity_order + 1,
     ]
@@ -113,7 +115,7 @@ def get_world_stream_info(
     return stream_sizes
 
 
-def load_utt_list(utt_list):
+def load_utt_list(utt_list: str | Path) -> list[str]:
     """Load a list of utterances.
 
     Args:
@@ -130,7 +132,7 @@ def load_utt_list(utt_list):
     return list(utt_ids)
 
 
-def example_xml_file(key="haruga_kita"):
+def example_xml_file(key: str = "haruga_kita") -> str:
     """Get the path to an included xml file.
 
     Args:
@@ -146,7 +148,7 @@ def example_xml_file(key="haruga_kita"):
     return join(dirname(__file__), EXAMPLE_DIR, f"{key}.xml")
 
 
-def init_seed(seed):
+def init_seed(seed: int) -> None:
     """Initialize random seed.
 
     Args:
@@ -160,7 +162,7 @@ def init_seed(seed):
         torch.cuda.manual_seed_all(seed)
 
 
-def dynamic_import(name: str) -> Any:
+def dynamic_import(name: str) -> Any:  # noqa: ANN401  # returns an arbitrary attribute
     """Dynamic import
 
     Args:
@@ -175,7 +177,7 @@ def dynamic_import(name: str) -> Any:
     return getattr(mod, class_name)
 
 
-def pad_2d(x, max_len, constant_values=0):
+def pad_2d(x: np.ndarray, max_len: int, constant_values: float = 0) -> np.ndarray:
     """Pad a 2d-tensor.
 
     Args:
@@ -196,7 +198,12 @@ def pad_2d(x, max_len, constant_values=0):
     return x
 
 
-def make_pad_mask(lengths, xs=None, length_dim=-1, maxlen=None):
+def make_pad_mask(
+    lengths: torch.Tensor | list[int],
+    xs: torch.Tensor | None = None,
+    length_dim: int = -1,
+    maxlen: int | None = None,
+) -> torch.Tensor:
     """Make mask tensor containing indices of padded part.
 
     Args:
@@ -218,10 +225,7 @@ def make_pad_mask(lengths, xs=None, length_dim=-1, maxlen=None):
         lengths = lengths.tolist()
     bs = len(lengths)
     if maxlen is None:
-        if xs is None:
-            maxlen = int(max(lengths))
-        else:
-            maxlen = xs.size(length_dim)
+        maxlen = int(max(lengths)) if xs is None else xs.size(length_dim)
 
     seq_range = torch.arange(0, maxlen, dtype=torch.int64)
     seq_range_expand = seq_range.unsqueeze(0).expand(bs, maxlen)
@@ -241,7 +245,12 @@ def make_pad_mask(lengths, xs=None, length_dim=-1, maxlen=None):
     return mask
 
 
-def make_non_pad_mask(lengths, xs=None, length_dim=-1, maxlen=None):
+def make_non_pad_mask(
+    lengths: torch.Tensor | list[int],
+    xs: torch.Tensor | None = None,
+    length_dim: int = -1,
+    maxlen: int | None = None,
+) -> torch.Tensor:
     """Make mask tensor containing indices of non-padded part.
 
     Args:
@@ -268,15 +277,15 @@ class PyTorchStandardScaler(nn.Module):
 
     """
 
-    def __init__(self, mean, scale):
+    def __init__(self, mean: torch.Tensor, scale: torch.Tensor) -> None:
         super().__init__()
         self.mean_ = nn.Parameter(mean, requires_grad=False)
         self.scale_ = nn.Parameter(scale, requires_grad=False)
 
-    def transform(self, x):
+    def transform(self, x: torch.Tensor) -> torch.Tensor:
         return (x - self.mean_) / self.scale_
 
-    def inverse_transform(self, x):
+    def inverse_transform(self, x: torch.Tensor) -> torch.Tensor:
         return x * self.scale_ + self.mean_
 
 
@@ -291,16 +300,16 @@ class StandardScaler:
 
     """
 
-    def __init__(self, mean, var, scale):
+    def __init__(self, mean: np.ndarray, var: np.ndarray, scale: np.ndarray) -> None:
         self.mean_ = mean
         self.var_ = var
         # NOTE: scale may not exactly same as np.sqrt(var)
         self.scale_ = scale
 
-    def transform(self, x):
+    def transform(self, x: np.ndarray) -> np.ndarray:
         return (x - self.mean_) / self.scale_
 
-    def inverse_transform(self, x):
+    def inverse_transform(self, x: np.ndarray) -> np.ndarray:
         return x * self.scale_ + self.mean_
 
 
@@ -317,21 +326,30 @@ class MinMaxScaler:
 
     """
 
-    def __init__(self, min, scale, data_min=None, data_max=None, feature_range=(0, 1)):
+    def __init__(
+        self,
+        min: np.ndarray,
+        scale: np.ndarray,
+        data_min: np.ndarray | None = None,
+        data_max: np.ndarray | None = None,
+        feature_range: tuple[float, float] = (0, 1),
+    ) -> None:
         self.min_ = min
         self.scale_ = scale
         self.data_min_ = data_min
         self.data_max_ = data_max
         self.feature_range = feature_range
 
-    def transform(self, x):
+    def transform(self, x: np.ndarray) -> np.ndarray:
         return self.scale_ * x + self.min_
 
-    def inverse_transform(self, x):
+    def inverse_transform(self, x: np.ndarray) -> np.ndarray:
         return (x - self.min_) / self.scale_
 
 
-def extract_static_scaler(out_scaler, model_config):
+def extract_static_scaler(
+    out_scaler: StandardScaler, model_config: DictConfig
+) -> StandardScaler:
     """Extract scaler for static features
 
     Args:
@@ -367,7 +385,9 @@ def extract_static_scaler(out_scaler, model_config):
     return static_scaler
 
 
-def load_vocoder(path, device, acoustic_config):
+def load_vocoder(
+    path: str | Path, device: str | torch.device, acoustic_config: DictConfig
+) -> tuple[nn.Module, StandardScaler, DictConfig]:
     """Load vocoder model from a given checkpoint path
 
     Note that the path needs to be a checkpoint of PWG, USFGAN or Wavehax.
@@ -387,15 +407,20 @@ def load_vocoder(path, device, acoustic_config):
         )
     path = Path(path) if isinstance(path, str) else path
     model_dir = path.parent
+    if model_dir.name == "checkpoints" and not (model_dir / "config.yaml").exists():
+        model_dir = model_dir.parent
+
     if (model_dir / "vocoder_model.yaml").exists():
         # packed model
-        vocoder_config = OmegaConf.load(model_dir / "vocoder_model.yaml")
+        vocoder_config = cast(
+            DictConfig, OmegaConf.load(model_dir / "vocoder_model.yaml")
+        )
     elif (model_dir / "config.yml").exists():
         # PWG checkpoint
-        vocoder_config = OmegaConf.load(model_dir / "config.yml")
+        vocoder_config = cast(DictConfig, OmegaConf.load(model_dir / "config.yml"))
     else:
         # usfgan or wavehax
-        vocoder_config = OmegaConf.load(model_dir / "config.yaml")
+        vocoder_config = cast(DictConfig, OmegaConf.load(model_dir / "config.yaml"))
 
     if (
         "generator" in vocoder_config
@@ -403,7 +428,9 @@ def load_vocoder(path, device, acoustic_config):
         and str(vocoder_config.generator.get("_target_", "")).startswith("wavehax.")
     ):
         # Wavehax
-        from wavehax.modules import remove_weight_norm
+        from wavehax.modules import (
+            remove_weight_norm,
+        )
 
         checkpoint = torch.load(
             path,

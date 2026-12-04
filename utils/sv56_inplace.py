@@ -26,7 +26,7 @@ import soundfile as sf
 from tqdm.auto import tqdm
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Normalize audio gain with sv56",
     )
@@ -36,7 +36,7 @@ def get_parser():
     return parser
 
 
-def sv56(x, sr, ndb):
+def sv56(x: np.ndarray, sr: int, ndb: int) -> np.ndarray:
     """Run sv56 gain normalization
 
     Args:
@@ -65,11 +65,13 @@ def sv56(x, sr, ndb):
         return x_norm
 
 
-def __process(in_file, out_file, ndb):
+def __process(in_file: str, out_file: str, ndb: int) -> None:
+
     x, sr = sf.read(in_file)
 
     if sr != 24000:
-        y = librosa.resample(x.astype(np.float64), sr, 24000)
+        y = librosa.resample(x.astype(np.float64), orig_sr=sr, target_sr=24000)
+
         sr = 24000
     else:
         y = x

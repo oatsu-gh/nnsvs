@@ -1,20 +1,27 @@
 from collections import deque
+from collections.abc import Callable
 from functools import partial
 
 import numpy as np
 import torch
+from torch import nn
 from tqdm import tqdm
 
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 
 
-def extract(a, t, x_shape):
+def extract(a: torch.Tensor, t: torch.Tensor, x_shape: tuple[int, ...]) -> torch.Tensor:
     b, *_ = t.shape
     out = a.gather(-1, t)
     return out.reshape(b, *((1,) * (len(x_shape) - 1)))
 
 
-def noise_like(shape, noise_fn, device, repeat=False):
+def noise_like(
+    shape: tuple[int, ...],
+    noise_fn: Callable[..., torch.Tensor],
+    device: torch.device,
+    repeat: bool = False,
+) -> torch.Tensor:
     if repeat:
         resid = [1] * (len(shape) - 1)
         shape_one = (1, *shape[1:])
@@ -25,13 +32,15 @@ def noise_like(shape, noise_fn, device, repeat=False):
         return noise_fn(*shape, device=device)
 
 
-def linear_beta_schedule(timesteps, min_beta=1e-4, max_beta=0.06):
+def linear_beta_schedule(
+    timesteps: int, min_beta: float = 1e-4, max_beta: float = 0.06
+) -> np.ndarray:
     """Linear schedule"""
     betas = np.linspace(min_beta, max_beta, timesteps)
     return betas
 
 
-def cosine_beta_schedule(timesteps, s=0.008):
+def cosine_beta_schedule(timesteps: int, s: float = 0.008) -> np.ndarray:
     """Cosine schedule
     as proposed in https://openreview.net/forum?id=-NEXDKk8gZ
     """
@@ -50,19 +59,33 @@ beta_schedule = {
 
 
 class GaussianDiffusion(BaseModel):
+    # buffers registered in __init__
+    betas: torch.Tensor
+    alphas_cumprod: torch.Tensor
+    alphas_cumprod_prev: torch.Tensor
+    sqrt_alphas_cumprod: torch.Tensor
+    sqrt_one_minus_alphas_cumprod: torch.Tensor
+    log_one_minus_alphas_cumprod: torch.Tensor
+    sqrt_recip_alphas_cumprod: torch.Tensor
+    sqrt_recipm1_alphas_cumprod: torch.Tensor
+    posterior_variance: torch.Tensor
+    posterior_log_variance_clipped: torch.Tensor
+    posterior_mean_coef1: torch.Tensor
+    posterior_mean_coef2: torch.Tensor
+
     def __init__(
         self,
-        in_dim,
-        out_dim,
-        denoise_fn,
-        encoder=None,
-        K_step=100,
-        betas=None,
-        schedule_type="linear",
-        scheduler_params=None,
-        norm_scale=10,
-        pndm_speedup=None,
-    ):
+        in_dim: int,
+        out_dim: int,
+        denoise_fn: nn.Module,
+        encoder: nn.Module | None = None,
+        K_step: int = 100,
+        betas: np.ndarray | torch.Tensor | None = None,
+        schedule_type: str = "linear",
+        scheduler_params: dict[str, float] | None = None,
+        norm_scale: float = 10,
+        pndm_speedup: int | None = None,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -91,7 +114,7 @@ class GaussianDiffusion(BaseModel):
                 else betas
             )
         else:
-            betas = beta_schedule[schedule_type](K_step, **scheduler_params)
+            betas = beta_schedule[schedule_type](K_step, **(scheduler_params or {}))
 
         alphas = 1.0 - betas
         alphas_cumprod = np.cumprod(alphas, axis=0)
@@ -144,28 +167,34 @@ class GaussianDiffusion(BaseModel):
 
     # NOTE: since the original impl. assume the data is distributed in [-1, 1]
     # let us (roughly) convert N(0,1) noramlized to data to [-1, 1]
-    def _norm(self, x, a_max=10):
+    def _norm(self, x: torch.Tensor, a_max: float = 10) -> torch.Tensor:
         return x / a_max
 
-    def _denorm(self, x, a_max=10):
+    def _denorm(self, x: torch.Tensor, a_max: float = 10) -> torch.Tensor:
         return x * a_max
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.DIFFUSION
 
-    def q_mean_variance(self, x_start, t):
+    def q_mean_variance(
+        self, x_start: torch.Tensor, t: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         mean = extract(self.sqrt_alphas_cumprod, t, x_start.shape) * x_start
         variance = extract(1.0 - self.alphas_cumprod, t, x_start.shape)
         log_variance = extract(self.log_one_minus_alphas_cumprod, t, x_start.shape)
         return mean, variance, log_variance
 
-    def predict_start_from_noise(self, x_t, t, noise):
+    def predict_start_from_noise(
+        self, x_t: torch.Tensor, t: torch.Tensor, noise: torch.Tensor
+    ) -> torch.Tensor:
         return (
             extract(self.sqrt_recip_alphas_cumprod, t, x_t.shape) * x_t
             - extract(self.sqrt_recipm1_alphas_cumprod, t, x_t.shape) * noise
         )
 
-    def q_posterior(self, x_start, x_t, t):
+    def q_posterior(
+        self, x_start: torch.Tensor, x_t: torch.Tensor, t: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         posterior_mean = (
             extract(self.posterior_mean_coef1, t, x_t.shape) * x_start
             + extract(self.posterior_mean_coef2, t, x_t.shape) * x_t
@@ -176,7 +205,9 @@ class GaussianDiffusion(BaseModel):
         )
         return posterior_mean, posterior_variance, posterior_log_variance_clipped
 
-    def p_mean_variance(self, x, t, cond, clip_denoised: bool):
+    def p_mean_variance(
+        self, x: torch.Tensor, t: torch.Tensor, cond: torch.Tensor, clip_denoised: bool
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         noise_pred = self.denoise_fn(x, t, cond=cond)
         x_recon = self.predict_start_from_noise(x, t=t, noise=noise_pred)
 
@@ -190,8 +221,14 @@ class GaussianDiffusion(BaseModel):
 
     @torch.no_grad()
     def p_sample(
-        self, x, t, cond, noise_fn=torch.randn, clip_denoised=True, repeat_noise=False
-    ):
+        self,
+        x: torch.Tensor,
+        t: torch.Tensor,
+        cond: torch.Tensor,
+        noise_fn: Callable[..., torch.Tensor] = torch.randn,
+        clip_denoised: bool = True,
+        repeat_noise: bool = False,
+    ) -> torch.Tensor:
         b, *_, device = *x.shape, x.device
         model_mean, _, model_log_variance = self.p_mean_variance(
             x=x, t=t, cond=cond, clip_denoised=clip_denoised
@@ -202,12 +239,16 @@ class GaussianDiffusion(BaseModel):
         return model_mean + nonzero_mask * (0.5 * model_log_variance).exp() * noise
 
     @torch.no_grad()
-    def p_sample_plms(self, x, t, interval, cond):
+    def p_sample_plms(
+        self, x: torch.Tensor, t: torch.Tensor, interval: int, cond: torch.Tensor
+    ) -> torch.Tensor:
         """Use the PLMS method from Pseudo Numerical Methods for Diffusion Models on Manifolds
         https://arxiv.org/abs/2202.09778.
         """
 
-        def get_x_pred(x, noise_t, t):
+        def get_x_pred(
+            x: torch.Tensor, noise_t: torch.Tensor, t: torch.Tensor
+        ) -> torch.Tensor:
             a_t = extract(self.alphas_cumprod, t, x.shape)
             a_prev = extract(
                 self.alphas_cumprod,
@@ -255,7 +296,9 @@ class GaussianDiffusion(BaseModel):
 
         return x_prev
 
-    def q_sample(self, x_start, t, noise=None):
+    def q_sample(
+        self, x_start: torch.Tensor, t: torch.Tensor, noise: torch.Tensor | None = None
+    ) -> torch.Tensor:
         if noise is None:
             noise = torch.randn_like(x_start)
         return (
@@ -263,7 +306,12 @@ class GaussianDiffusion(BaseModel):
             + extract(self.sqrt_one_minus_alphas_cumprod, t, x_start.shape) * noise
         )
 
-    def forward(self, cond, lengths=None, y=None):
+    def forward(
+        self,
+        cond: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward step
 
         Args:
@@ -284,6 +332,7 @@ class GaussianDiffusion(BaseModel):
         # (B, M, T)
         cond = cond.transpose(1, 2)
 
+        assert y is not None, "y is required for training"
         t = torch.randint(0, self.K_step, (B,), device=device).long()
         x = self._norm(y, self.norm_scale)
         x = x.transpose(1, 2)[:, None, :, :]  # [B, 1, M, T]
@@ -297,7 +346,9 @@ class GaussianDiffusion(BaseModel):
 
         return noise, x_recon
 
-    def inference(self, cond, lengths=None):
+    def inference(
+        self, cond: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
         B = cond.shape[0]
         device = cond.device
 

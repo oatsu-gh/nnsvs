@@ -1,11 +1,12 @@
 from os.path import isdir, isfile, join
+from typing import Literal, overload
 
-import jaconv
+import jaconv  # ty: ignore[import-not-found]  # optional dependency
 import numpy as np
 from nnmnkwii.io import hts
 
 
-def merge_sil(lab):
+def merge_sil(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
     N = len(lab)
     f = hts.HTSLabelFile()
     f.append(lab[0], strict=False)
@@ -21,7 +22,7 @@ def merge_sil(lab):
     return f
 
 
-def _is_silence(label):
+def _is_silence(label: str) -> bool:
     is_full_context = "@" in label
     if is_full_context:
         is_silence = "-sil" in label or "-pau" in label
@@ -30,7 +31,17 @@ def _is_silence(label):
     return is_silence
 
 
-def trim_long_sil_and_pau(lab, return_indices=False, threshold=10.0):
+@overload
+def trim_long_sil_and_pau(
+    lab: hts.HTSLabelFile, return_indices: Literal[False] = ..., threshold: float = ...
+) -> hts.HTSLabelFile: ...
+@overload
+def trim_long_sil_and_pau(
+    lab: hts.HTSLabelFile, return_indices: Literal[True], threshold: float = ...
+) -> tuple[hts.HTSLabelFile, int, int]: ...
+def trim_long_sil_and_pau(
+    lab: hts.HTSLabelFile, return_indices: bool = False, threshold: float = 10.0
+) -> hts.HTSLabelFile | tuple[hts.HTSLabelFile, int, int]:
     forward = 0
     while True:
         d = (lab.end_times[forward] - lab.start_times[forward]) * 1e-7
@@ -53,7 +64,7 @@ def trim_long_sil_and_pau(lab, return_indices=False, threshold=10.0):
         return lab[forward : backward + 1]
 
 
-def compute_nosil_duration(lab, threshold=5.0):
+def compute_nosil_duration(lab: hts.HTSLabelFile, threshold: float = 5.0) -> float:
     is_full_context = "@" in lab[0][-1]
     sum_d = 0
     for s, e, label in lab:
@@ -70,8 +81,12 @@ def compute_nosil_duration(lab, threshold=5.0):
 
 
 def segment_labels(
-    lab, strict=True, threshold=1.0, min_duration=5.0, force_split_threshold=10.0
-):
+    lab: hts.HTSLabelFile,
+    strict: bool = True,
+    threshold: float = 1.0,
+    min_duration: float = 5.0,
+    force_split_threshold: float = 10.0,
+) -> tuple[list[hts.HTSLabelFile], list[int], list[int]]:
     """Segment labels based on sil/pau
 
     Example:
@@ -87,15 +102,12 @@ def segment_labels(
     si = 0
     large_silence_detected = False
 
-    for idx, (s, e, label) in enumerate(lab):
+    for idx, (s, e, label) in enumerate(lab):  # ty: ignore[invalid-argument-type]  # iterable via __getitem__
         d = (e - s) * 1e-7
         is_silence = _is_silence(label)
 
-        if len(seg) > 0:
-            # Compute duration except for long silences
-            seg_d = compute_nosil_duration(seg)
-        else:
-            seg_d = 0
+        # Compute duration except for long silences
+        seg_d = compute_nosil_duration(seg) if len(seg) > 0 else 0
 
         # let's try to split
         # if we find large silence, force split regardless min_duration
@@ -105,10 +117,7 @@ def segment_labels(
             if idx == len(lab) - 1:
                 continue
             elif len(seg) > 0:
-                if d > force_split_threshold:
-                    large_silence_detected = True
-                else:
-                    large_silence_detected = False
+                large_silence_detected = d > force_split_threshold
                 start_indices.append(si)
                 si = 0
                 end_indices.append(idx - 1)
@@ -132,7 +141,7 @@ def segment_labels(
     #  Trim large sil for each segment
     segments2 = []
     start_indices_new, end_indices_new = [], []
-    for s, e in zip(start_indices, end_indices):
+    for s, e in zip(start_indices, end_indices, strict=False):
         seg = lab[s : e + 1]
 
         # ignore "sil" or "pau" only segment
@@ -148,7 +157,7 @@ def segment_labels(
     return segments2, start_indices_new, end_indices_new
 
 
-def prep_ph2num(dic_path):
+def prep_ph2num(dic_path: str) -> dict[str, int]:
     if isdir(dic_path):
         _dic_path = join(dic_path, "japanese.utf_8.table")
     elif isfile(dic_path):
@@ -166,7 +175,7 @@ def prep_ph2num(dic_path):
     for p in ["sil", "pau", "br"]:
         ph2num[p] = counter
         counter += 1
-    for _, v in phone_mapping.items():
+    for v in phone_mapping.values():
         for p in v:
             if p not in ph2num:
                 ph2num[p] = counter
@@ -177,18 +186,29 @@ def prep_ph2num(dic_path):
     return ph2num
 
 
-def ph2numeric(contexts, ph2num):
+def ph2numeric(contexts: list[str], ph2num: dict[str, int]) -> list[int]:
     return [ph2num[k] for k in contexts]
 
 
-def fix_offset(lab):
+def fix_offset(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
     offset = lab.start_times[0]
     lab.start_times = np.asarray(lab.start_times) - offset
     lab.end_times = np.asarray(lab.end_times) - offset
     return lab
 
 
-def trim_sil_and_pau(lab, return_indices=False):
+@overload
+def trim_sil_and_pau(
+    lab: hts.HTSLabelFile, return_indices: Literal[False] = ...
+) -> hts.HTSLabelFile: ...
+@overload
+def trim_sil_and_pau(
+    lab: hts.HTSLabelFile, return_indices: Literal[True]
+) -> tuple[hts.HTSLabelFile, int, int]: ...
+def trim_sil_and_pau(
+    lab: hts.HTSLabelFile, return_indices: bool = False
+) -> hts.HTSLabelFile | tuple[hts.HTSLabelFile, int, int]:
+
     forward = 0
     while "-sil" in lab.contexts[forward] or "-pau" in lab.contexts[forward]:
         forward += 1
@@ -203,7 +223,7 @@ def trim_sil_and_pau(lab, return_indices=False):
         return lab[forward : backward + 1]
 
 
-def get_note_indices(lab):
+def get_note_indices(lab: hts.HTSLabelFile) -> list[int]:
     note_indices = [0]
     last_start_time = lab.start_times[0]
     for idx in range(1, len(lab)):
@@ -215,19 +235,21 @@ def get_note_indices(lab):
     return note_indices
 
 
-def fix_mono_lab_before_align(lab, spk):
+def fix_mono_lab_before_align(lab: hts.HTSLabelFile, spk: str) -> hts.HTSLabelFile:
     # There is nothing to do
     return lab
 
 
-def fix_mono_lab_after_align(lab, spk):
+def fix_mono_lab_after_align(lab: hts.HTSLabelFile, spk: str) -> hts.HTSLabelFile:
     if spk == "natsumeyuuri":
         return _fix_mono_lab_after_align_natsume_singing(lab)
     else:
         return _fix_mono_lab_after_align_default(lab)
 
 
-def _fix_mono_lab_after_align_natsume_singing(lab):
+def _fix_mono_lab_after_align_natsume_singing(
+    lab: hts.HTSLabelFile,
+) -> hts.HTSLabelFile:
     f = hts.HTSLabelFile()
     f.append(lab[0])
     for i in range(1, len(lab)):
@@ -268,7 +290,8 @@ def _fix_mono_lab_after_align_natsume_singing(lab):
     return f
 
 
-def _fix_mono_lab_after_align_default(lab):
+def _fix_mono_lab_after_align_default(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
+
     f = hts.HTSLabelFile()
     f.append(lab[0])
     for i in range(1, len(lab)):

@@ -3,11 +3,12 @@ from pathlib import Path
 import hydra
 import pytest
 import torch
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
 import nnsvs.bin.train
 import nnsvs.bin.train_acoustic
 import nnsvs.bin.train_postfilter
+from nnsvs.base import BaseModel
 from nnsvs.util import init_seed
 
 from .util import _test_model_impl
@@ -15,7 +16,9 @@ from .util import _test_model_impl
 RECIPE_DIR = Path(__file__).parent.parent / "recipes"
 
 
-def _test_postfilter_impl(model, model_config):
+def _test_postfilter_impl(
+    model: BaseModel, model_config: DictConfig | ListConfig
+) -> None:
     B = 4
     T = 100
     init_seed(B * T)
@@ -34,17 +37,17 @@ def _test_postfilter_impl(model, model_config):
 
 
 @pytest.mark.parametrize(
-    "model_config",
+    "config_path",
     (Path(nnsvs.bin.train.__file__).parent / "conf" / "train" / "model").glob("*.yaml"),
 )
-def test_model_config(model_config):
-    model_config = OmegaConf.load(model_config)
+def test_model_config(config_path: Path) -> None:
+    model_config = OmegaConf.load(config_path)
     model = hydra.utils.instantiate(model_config.netG)
     _test_model_impl(model, model_config.netG.in_dim, model_config.netG.out_dim)
 
 
 @pytest.mark.parametrize(
-    "model_config",
+    "config_path",
     (
         Path(nnsvs.bin.train_acoustic.__file__).parent
         / "conf"
@@ -52,9 +55,9 @@ def test_model_config(model_config):
         / "model"
     ).glob("*.yaml"),
 )
-def test_acoustic_model_config(model_config):
-    print(model_config)
-    model_config = OmegaConf.load(model_config)
+def test_acoustic_model_config(config_path: Path) -> None:
+    print(config_path)
+    model_config = OmegaConf.load(config_path)
 
     # Dummy
     model_config.netG.in_lf0_idx = 10
@@ -70,7 +73,7 @@ def test_acoustic_model_config(model_config):
 
 
 @pytest.mark.parametrize(
-    "model_config",
+    "config_path",
     (
         Path(nnsvs.bin.train_postfilter.__file__).parent
         / "conf"
@@ -78,8 +81,8 @@ def test_acoustic_model_config(model_config):
         / "model"
     ).glob("*.yaml"),
 )
-def test_postfilter_model_config(model_config):
-    model_config = OmegaConf.load(model_config)
+def test_postfilter_model_config(config_path: Path) -> None:
+    model_config = OmegaConf.load(config_path)
     if "stream_sizes" in model_config.netG:
         model_config.netG.stream_sizes = model_config.stream_sizes
     # Post-filter config should have netD
@@ -89,29 +92,29 @@ def test_postfilter_model_config(model_config):
 
 
 @pytest.mark.parametrize(
-    "model_config", RECIPE_DIR.glob("**/_common/conf/**/train/timelag/model/*.yaml")
+    "config_path", RECIPE_DIR.glob("**/_common/conf/**/train/timelag/model/*.yaml")
 )
-def test_timelag_model_config_recipes(model_config):
-    model_config = OmegaConf.load(model_config)
+def test_timelag_model_config_recipes(config_path: Path) -> None:
+    model_config = OmegaConf.load(config_path)
     model = hydra.utils.instantiate(model_config.netG)
     _test_model_impl(model, model_config.netG.in_dim, model_config.netG.out_dim)
 
 
 @pytest.mark.parametrize(
-    "model_config", RECIPE_DIR.glob("**/_common/conf/**/train/duration/model/*.yaml")
+    "config_path", RECIPE_DIR.glob("**/_common/conf/**/train/duration/model/*.yaml")
 )
-def test_duration_model_config_recipes(model_config):
-    model_config = OmegaConf.load(model_config)
+def test_duration_model_config_recipes(config_path: Path) -> None:
+    model_config = OmegaConf.load(config_path)
     model = hydra.utils.instantiate(model_config.netG)
     _test_model_impl(model, model_config.netG.in_dim, model_config.netG.out_dim)
 
 
 @pytest.mark.parametrize(
-    "model_config", RECIPE_DIR.glob("**/_common/conf/**/train_acoustic/model/*.yaml")
+    "config_path", RECIPE_DIR.glob("**/_common/conf/**/train_acoustic/model/*.yaml")
 )
-def test_train_acoustic_model_config_recipes(model_config):
-    print(model_config)
-    model_config = OmegaConf.load(model_config)
+def test_train_acoustic_model_config_recipes(config_path: Path) -> None:
+    print(config_path)
+    model_config = OmegaConf.load(config_path)
 
     # Dummy
     model_config.netG.in_lf0_idx = 10
@@ -145,11 +148,11 @@ def test_train_acoustic_model_config_recipes(model_config):
 
 
 @pytest.mark.parametrize(
-    "model_config",
+    "config_path",
     RECIPE_DIR.glob("**/icassp2023-24k-world/conf/train_acoustic/model/*.yaml"),
 )
-def test_train_acoustic_model_config_recipes_icassp2023(model_config):
-    model_config = OmegaConf.load(model_config)
+def test_train_acoustic_model_config_recipes_icassp2023(config_path: Path) -> None:
+    model_config = OmegaConf.load(config_path)
 
     # Dummy
     model_config.netG.in_lf0_idx = 10
@@ -175,10 +178,10 @@ def test_train_acoustic_model_config_recipes_icassp2023(model_config):
 
 
 @pytest.mark.parametrize(
-    "model_config", RECIPE_DIR.glob("**/_common/conf/**/train_postfilter/model/*.yaml")
+    "config_path", RECIPE_DIR.glob("**/_common/conf/**/train_postfilter/model/*.yaml")
 )
-def test_postfilter_config_recipes(model_config):
-    model_config = OmegaConf.load(model_config)
+def test_postfilter_config_recipes(config_path: Path) -> None:
+    model_config = OmegaConf.load(config_path)
     if "stream_sizes" in model_config.netG:
         model_config.netG.stream_sizes = model_config.stream_sizes
     # Post-filter config should have netD

@@ -1,20 +1,26 @@
 import math
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import nn
 
+from nnsvs.base import Lengths
+
+if TYPE_CHECKING:
+    from torch.nn.init import _NonlinearityType
+
 
 def denorm_f0(
-    f0,
-    uv,
-    pitch_padding=None,
-    min=None,
-    max=None,
-    pitch_norm="log",
-    use_uv=True,
-    f0_std=1.0,
-    f0_mean=0.0,
-):
+    f0: torch.Tensor,
+    uv: torch.Tensor | None,
+    pitch_padding: torch.Tensor | None = None,
+    min: float | None = None,
+    max: float | None = None,
+    pitch_norm: str = "log",
+    use_uv: bool = True,
+    f0_std: float = 1.0,
+    f0_mean: float = 0.0,
+) -> torch.Tensor:
     assert use_uv
 
     if pitch_norm == "standard":
@@ -33,10 +39,17 @@ def denorm_f0(
     return f0
 
 
-def LayerNorm(normalized_shape, eps=1e-5, elementwise_affine=True, export=False):
+def LayerNorm(
+    normalized_shape: int,
+    eps: float = 1e-5,
+    elementwise_affine: bool = True,
+    export: bool = False,
+) -> nn.Module:
     if not export and torch.cuda.is_available():
         try:
-            from apex.normalization import FusedLayerNorm
+            from apex.normalization import (  # ty: ignore[import-not-found]  # optional
+                FusedLayerNorm,
+            )
 
             return FusedLayerNorm(normalized_shape, eps, elementwise_affine)
         except ImportError:
@@ -47,15 +60,15 @@ def LayerNorm(normalized_shape, eps=1e-5, elementwise_affine=True, export=False)
 class ConvNorm(torch.nn.Module):
     def __init__(
         self,
-        in_channels,
-        out_channels,
-        kernel_size=1,
-        stride=1,
-        padding=None,
-        dilation=1,
-        bias=True,
-        w_init_gain="linear",
-    ):
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int = 1,
+        stride: int = 1,
+        padding: int | None = None,
+        dilation: int = 1,
+        bias: bool = True,
+        w_init_gain: _NonlinearityType = "linear",
+    ) -> None:
         super().__init__()
         if padding is None:
             assert kernel_size % 2 == 1
@@ -75,12 +88,12 @@ class ConvNorm(torch.nn.Module):
             self.conv.weight, gain=torch.nn.init.calculate_gain(w_init_gain)
         )
 
-    def forward(self, signal):
+    def forward(self, signal: torch.Tensor) -> torch.Tensor:
         conv_signal = self.conv(signal)
         return conv_signal
 
 
-def Linear(in_features, out_features, bias=True):
+def Linear(in_features: int, out_features: int, bias: bool = True) -> nn.Linear:
     m = nn.Linear(in_features, out_features, bias)
     nn.init.xavier_uniform_(m.weight)
     if bias:
@@ -88,7 +101,7 @@ def Linear(in_features, out_features, bias=True):
     return m
 
 
-def make_positions(tensor, padding_idx):
+def make_positions(tensor: torch.Tensor, padding_idx: int) -> torch.Tensor:
     """Replace non-padding symbols with their position numbers.
 
     Position numbers begin at padding_idx+1. Padding symbols are ignored.
@@ -107,7 +120,11 @@ class SinusoidalPositionalEmbedding(nn.Module):
     Padding symbols are ignored.
     """
 
-    def __init__(self, embedding_dim, padding_idx, init_size=1024):
+    _float_tensor: torch.Tensor
+
+    def __init__(
+        self, embedding_dim: int, padding_idx: int, init_size: int = 1024
+    ) -> None:
         super().__init__()
         self.embedding_dim = embedding_dim
         self.padding_idx = padding_idx
@@ -119,7 +136,9 @@ class SinusoidalPositionalEmbedding(nn.Module):
         self.register_buffer("_float_tensor", torch.FloatTensor(1))
 
     @staticmethod
-    def get_embedding(num_embeddings, embedding_dim, padding_idx=None):
+    def get_embedding(
+        num_embeddings: int, embedding_dim: int, padding_idx: int | None = None
+    ) -> torch.Tensor:
         """Build sinusoidal embeddings.
 
         This matches the implementation in tensor2tensor, but differs slightly
@@ -142,8 +161,13 @@ class SinusoidalPositionalEmbedding(nn.Module):
         return emb
 
     def forward(
-        self, input, incremental_state=None, timestep=None, positions=None, **kwargs
-    ):
+        self,
+        input: torch.Tensor,
+        incremental_state: dict | None = None,
+        timestep: torch.Tensor | None = None,
+        positions: torch.Tensor | None = None,
+        **kwargs: Any,  # noqa: ANN401  # unused
+    ) -> torch.Tensor:
         """Input is expected to be of size [bsz x seqlen]."""
         bsz, seq_len = input.shape[:2]
         max_pos = self.padding_idx + 1 + seq_len
@@ -170,7 +194,7 @@ class SinusoidalPositionalEmbedding(nn.Module):
             .detach()
         )
 
-    def max_positions(self):
+    def max_positions(self) -> int:
         """Maximum number of supported positions."""
         return int(1e5)  # an arbitrary large number
 
@@ -181,12 +205,14 @@ class FSLayerNorm(torch.nn.LayerNorm):
     :param int dim: dimension to be normalized
     """
 
-    def __init__(self, nout, dim=-1):
+    def __init__(self, nout: int, dim: int = -1) -> None:
         """Construct an LayerNorm object."""
         super().__init__(nout, eps=1e-12)
         self.dim = dim
 
-    def forward(self, x):
+    def forward(  # ty: ignore[lost-keyword-for-regular-parameter]  # upstream name
+        self, x: torch.Tensor
+    ) -> torch.Tensor:
         """Apply layer normalization.
         :param torch.Tensor x: input tensor
         :return: layer normalized tensor
@@ -200,14 +226,14 @@ class FSLayerNorm(torch.nn.LayerNorm):
 class PitchPredictor(torch.nn.Module):
     def __init__(
         self,
-        idim,
-        n_layers=5,
-        n_chans=384,
-        odim=2,
-        kernel_size=5,
-        dropout_rate=0.1,
-        padding="SAME",
-    ):
+        idim: int,
+        n_layers: int = 5,
+        n_chans: int = 384,
+        odim: int = 2,
+        kernel_size: int = 5,
+        dropout_rate: float = 0.1,
+        padding: str = "SAME",
+    ) -> None:
         """Initialize pitch predictor module.
 
         Args:
@@ -244,7 +270,7 @@ class PitchPredictor(torch.nn.Module):
         self.embed_positions = SinusoidalPositionalEmbedding(idim, 0, init_size=4096)
         self.pos_embed_alpha = nn.Parameter(torch.Tensor([1]))
 
-    def forward(self, xs):
+    def forward(self, xs: torch.Tensor) -> torch.Tensor:
         """:param xs: [B, T, H]
         :return: [B, T, H]
         """
@@ -259,7 +285,14 @@ class PitchPredictor(torch.nn.Module):
 
 
 class Prenet(nn.Module):
-    def __init__(self, in_dim=80, out_dim=256, kernel=5, n_layers=3, strides=None):
+    def __init__(
+        self,
+        in_dim: int = 80,
+        out_dim: int = 256,
+        kernel: int = 5,
+        n_layers: int = 3,
+        strides: list[int] | None = None,
+    ) -> None:
         super().__init__()
         padding = kernel // 2
         self.layers = []
@@ -282,7 +315,7 @@ class Prenet(nn.Module):
         self.layers = nn.ModuleList(self.layers)
         self.out_proj = nn.Linear(out_dim, out_dim)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """:param x: [B, T, 80]
         :return: [L, B, T, H], [B, T, H]
         """
@@ -290,9 +323,9 @@ class Prenet(nn.Module):
         nonpadding_mask_TB = 1 - padding_mask.float()[:, None, :]  # [B, 1, T]
         x = x.transpose(1, 2)
         hiddens = []
-        for i, l in enumerate(self.layers):
+        for i, layer in enumerate(self.layers):
             nonpadding_mask_TB = nonpadding_mask_TB[:, :, :: self.strides[i]]
-            x = l(x) * nonpadding_mask_TB
+            x = layer(x) * nonpadding_mask_TB
         hiddens.append(x)
         hiddens = torch.stack(hiddens, 0)  # [L, B, H, T]
         hiddens = hiddens.transpose(2, 3)  # [L, B, T, H]
@@ -303,8 +336,14 @@ class Prenet(nn.Module):
 
 class ConvBlock(nn.Module):
     def __init__(
-        self, idim=80, n_chans=256, kernel_size=3, stride=1, norm="gn", dropout=0
-    ):
+        self,
+        idim: int = 80,
+        n_chans: int = 256,
+        kernel_size: int = 3,
+        stride: int = 1,
+        norm: str = "gn",
+        dropout: float = 0,
+    ) -> None:
         super().__init__()
         self.conv = ConvNorm(idim, n_chans, kernel_size, stride=stride)
         self.norm = norm
@@ -321,7 +360,7 @@ class ConvBlock(nn.Module):
         self.dropout = nn.Dropout(dropout)
         self.relu = nn.ReLU()
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """:param x: [B, C, T]
         :return: [B, C, T]
         """
@@ -341,16 +380,16 @@ class ConvBlock(nn.Module):
 class ConvStacks(nn.Module):
     def __init__(
         self,
-        idim=80,
-        n_layers=5,
-        n_chans=256,
-        odim=32,
-        kernel_size=5,
-        norm="gn",
-        dropout=0,
-        strides=None,
-        res=True,
-    ):
+        idim: int = 80,
+        n_layers: int = 5,
+        n_chans: int = 256,
+        odim: int = 32,
+        kernel_size: int = 5,
+        norm: str = "gn",
+        dropout: float = 0,
+        strides: list[int] | None = None,
+        res: bool = True,
+    ) -> None:
         super().__init__()
         self.conv = torch.nn.ModuleList()
         self.kernel_size = kernel_size
@@ -373,7 +412,9 @@ class ConvStacks(nn.Module):
             )
         self.out_proj = Linear(n_chans, odim)
 
-    def forward(self, x, return_hiddens=False):
+    def forward(
+        self, x: torch.Tensor, return_hiddens: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """:param x: [B, T, H]
         :return: [B, T, H]
         """
@@ -395,15 +436,15 @@ class ConvStacks(nn.Module):
 class PitchExtractor(nn.Module):
     def __init__(
         self,
-        n_mel_bins=80,
-        conv_layers=2,
-        hidden_size=256,
-        predictor_hidden=-1,
-        ffn_padding="SAME",
-        predictor_kernel=5,
-        pitch_type="frame",
-        use_uv=True,
-    ):
+        n_mel_bins: int = 80,
+        conv_layers: int = 2,
+        hidden_size: int = 256,
+        predictor_hidden: int = -1,
+        ffn_padding: str = "SAME",
+        predictor_kernel: int = 5,
+        pitch_type: str = "frame",
+        use_uv: bool = True,
+    ) -> None:
         super().__init__()
         self.hidden_size = hidden_size
         self.pitch_type = pitch_type
@@ -432,7 +473,8 @@ class PitchExtractor(nn.Module):
             kernel_size=predictor_kernel,
         )
 
-    def forward(self, mel_input=None):
+    def forward(self, mel_input: torch.Tensor | None = None) -> torch.Tensor:
+        assert mel_input is not None
         mel_hidden = self.mel_prenet(mel_input)[1]
         if self.conv_layers > 0:
             mel_hidden = self.mel_encoder(mel_hidden)
@@ -453,9 +495,15 @@ class PitchExtractor(nn.Module):
 
 
 class PitchExtractorWrapper(nn.Module):
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401  # PitchExtractor args
         super().__init__()
         self.model = PitchExtractor(**kwargs)
 
-    def forward(self, x, lengths=None, y=None):
-        return self.pitch_extractor(x)
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        # FIXME(upstream): ``self.pitch_extractor`` does not exist (``self.model``?)
+        return self.pitch_extractor(x)  # ty: ignore[not-callable]

@@ -3,6 +3,7 @@ import shutil
 import tarfile
 from os.path import join
 from pathlib import Path
+from typing import Any
 from urllib.request import urlretrieve
 
 from tqdm.auto import tqdm
@@ -25,7 +26,7 @@ model_registry = {
 }
 
 
-def create_svs_engine(name, *args, **kwargs):
+def create_svs_engine(name: str, *args: object, **kwargs: object) -> Any:  # noqa: ANN401  # class is resolved dynamically from the registry
     """Create SVS engine from pretrained models.
 
     Args:
@@ -56,7 +57,7 @@ Available models:
     return dynamic_import(model_registry[name]["_target_"])(model_dir, *args, **kwargs)
 
 
-def get_available_model_ids():
+def get_available_model_ids() -> list[str]:
     """Get available pretrained model names.
 
     Returns:
@@ -68,20 +69,22 @@ def get_available_model_ids():
 
 # https://github.com/tqdm/tqdm#hooks-and-callbacks
 class _TqdmUpTo(tqdm):  # type: ignore
-    def update_to(self, b=1, bsize=1, tsize=None):
+    def update_to(
+        self, b: int = 1, bsize: int = 1, tsize: int | None = None
+    ) -> bool | None:
         if tsize is not None:
             self.total = tsize
         return self.update(b * bsize - self.n)
 
 
-def is_pretrained_model_ready(name):
+def is_pretrained_model_ready(name: str) -> bool:
     out_dir = Path(CACHE_DIR) / name
     if out_dir.exists() and len(list(out_dir.glob("*.pth"))) == 0:
         return False
     return out_dir.exists()
 
 
-def retrieve_pretrained_model(name):
+def retrieve_pretrained_model(name: str) -> Path:
     """Retrieve pretrained model from local cache or download from GitHub.
 
     Args:

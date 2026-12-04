@@ -1,14 +1,16 @@
+import numpy as np
 import torch
+from omegaconf import DictConfig
 from torch import nn
 
 
 class WavehaxWrapper(nn.Module):
-    def __init__(self, config, generator):
+    def __init__(self, config: DictConfig, generator: nn.Module) -> None:
         super().__init__()
         self.generator = generator
         self.config = config
 
-    def inference(self, f0, aux_feats):
+    def inference(self, f0: np.ndarray, aux_feats: torch.Tensor) -> torch.Tensor:
         """Inference for Wavehax
 
         Unlike USFGANWrapper, Wavehax needs no external excitation signal
@@ -23,6 +25,7 @@ class WavehaxWrapper(nn.Module):
         device = aux_feats.device
 
         cond = aux_feats.unsqueeze(0).transpose(2, 1).to(device)
-        f0 = torch.FloatTensor(f0).unsqueeze(0).transpose(2, 1).to(device)
+        f0_t = torch.FloatTensor(f0).unsqueeze(0).transpose(2, 1).to(device)
 
-        return self.generator.inference(cond, f0)
+        # generator is a wavehax Generator; nn.Module attributes are untyped
+        return self.generator.inference(cond, f0_t)  # ty: ignore[not-callable]

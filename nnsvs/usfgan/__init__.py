@@ -1,17 +1,18 @@
 import numpy as np
 import torch
+from omegaconf import DictConfig
 from torch import nn
 
 from nnsvs.usfgan.utils import SignalGenerator, dilated_factor
 
 
 class USFGANWrapper(nn.Module):
-    def __init__(self, config, generator):
+    def __init__(self, config: DictConfig, generator: nn.Module) -> None:
         super().__init__()
         self.generator = generator
         self.config = config
 
-    def inference(self, f0, aux_feats):
+    def inference(self, f0: np.ndarray, aux_feats: torch.Tensor) -> torch.Tensor:
         """Inference for USFGAN
 
         Args:
@@ -37,6 +38,7 @@ class USFGANWrapper(nn.Module):
             for df, us in zip(
                 self.config.data.dense_factors,
                 np.cumprod(self.config.generator.upsample_scales),
+                strict=False,
             ):
                 dfs += [
                     np.repeat(
@@ -58,9 +60,9 @@ class USFGANWrapper(nn.Module):
             c = pad_fn(aux_feats.unsqueeze(0).transpose(2, 1)).to(device)
             df = torch.FloatTensor(df).view(1, 1, -1).to(device)
 
-        f0 = torch.FloatTensor(f0).unsqueeze(0).transpose(2, 1).to(device)
+        f0_t = torch.FloatTensor(f0).unsqueeze(0).transpose(2, 1).to(device)
 
-        in_signal = signal_generator(f0)
+        in_signal = signal_generator(f0_t)
         y = self.generator(in_signal, c, df)[0]
 
         return y

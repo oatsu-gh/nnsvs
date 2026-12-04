@@ -3,7 +3,7 @@ import tempfile
 import numpy as np
 import pysinsy
 import soundfile as sf
-import streamlit as st
+import streamlit as st  # ty: ignore[import-not-found]  # optional dependency
 from nnmnkwii.io import hts
 
 from nnsvs.pretrained import create_svs_engine

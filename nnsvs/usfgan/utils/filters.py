@@ -13,7 +13,7 @@ from scipy.signal import firwin, lfilter
 NUMTAPS = 255
 
 
-def low_cut_filter(x, fs, cutoff=70):
+def low_cut_filter(x: np.ndarray, fs: int, cutoff: float = 70) -> np.ndarray:
     """Low-cut filter
 
     Args:
@@ -34,7 +34,7 @@ def low_cut_filter(x, fs, cutoff=70):
     return lcf_x
 
 
-def low_pass_filter(x, fs, cutoff=70):
+def low_pass_filter(x: np.ndarray, fs: int, cutoff: float = 70) -> np.ndarray:
     """Low-pass filter
 
     Args:

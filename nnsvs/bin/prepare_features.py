@@ -22,8 +22,8 @@ logger = None
 
 
 def _prepare_timelag_feature(
-    in_timelag_root,
-    out_timelag_root,
+    in_timelag_root: str,
+    out_timelag_root: str,
     in_timelag: FileSourceDataset,
     out_timelag: FileSourceDataset,
     idx: int,
@@ -38,8 +38,8 @@ def _prepare_timelag_feature(
 
 
 def _prepare_duration_feature(
-    in_duration_root,
-    out_duration_root,
+    in_duration_root: str,
+    out_duration_root: str,
     in_duration: FileSourceDataset,
     out_duration: FileSourceDataset,
     idx: int,
@@ -54,9 +54,9 @@ def _prepare_duration_feature(
 
 
 def _prepare_acoustic_feature(
-    in_acoustic_root,
-    out_acoustic_root,
-    out_postfilter_root,
+    in_acoustic_root: str,
+    out_acoustic_root: str,
+    out_postfilter_root: str,
     in_acoustic: FileSourceDataset,
     out_acoustic: FileSourceDataset,
     idx: int,
@@ -291,7 +291,7 @@ def my_app(config: DictConfig) -> None:
                 future.result()
 
 
-def entry():
+def entry() -> None:
     my_app()  # pylint: disable=no-value-for-parameter
 
 

@@ -11,17 +11,17 @@ References:
 
 import copy
 from logging import getLogger
-from tkinter import W
-
-# A logger for this file
-logger = getLogger(__name__)
+from typing import Any
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchaudio.functional import spectrogram
 
-from nnsvs.usfgan.layers import Conv1d, Conv2d
+from nnsvs.usfgan.layers import Conv1d
+
+# A logger for this file
+logger = getLogger(__name__)
 
 
 class PWGDiscriminator(nn.Module):
@@ -29,17 +29,17 @@ class PWGDiscriminator(nn.Module):
 
     def __init__(
         self,
-        in_channels=1,
-        out_channels=1,
-        kernel_size=3,
-        layers=10,
-        conv_channels=64,
-        dilation_factor=1,
-        nonlinear_activation="LeakyReLU",
-        nonlinear_activation_params={"negative_slope": 0.2},
-        bias=True,
-        use_weight_norm=True,
-    ):
+        in_channels: int = 1,
+        out_channels: int = 1,
+        kernel_size: int = 3,
+        layers: int = 10,
+        conv_channels: int = 64,
+        dilation_factor: int = 1,
+        nonlinear_activation: str = "LeakyReLU",
+        nonlinear_activation_params: dict[str, Any] | None = None,
+        bias: bool = True,
+        use_weight_norm: bool = True,
+    ) -> None:
         """Initialize Parallel WaveGAN Discriminator module.
 
         Args:
@@ -58,6 +58,8 @@ class PWGDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if nonlinear_activation_params is None:
+            nonlinear_activation_params = {"negative_slope": 0.2}
         assert (kernel_size - 1) % 2 == 0, "Not support even number kernel size."
         assert dilation_factor > 0, "Dilation factor must be > 0."
         self.conv_layers = nn.ModuleList()
@@ -97,7 +99,9 @@ class PWGDiscriminator(nn.Module):
         if use_weight_norm:
             self.apply_weight_norm()
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -119,20 +123,20 @@ class PWGDiscriminator(nn.Module):
         else:
             return [x]
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
-            if isinstance(m, nn.Conv1d) or isinstance(m, nn.Conv2d):
+        def _apply_weight_norm(m: nn.Module) -> None:
+            if isinstance(m, (nn.Conv1d, nn.Conv2d)):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
 
         self.apply(_apply_weight_norm)
 
-    def remove_weight_norm(self):
+    def remove_weight_norm(self) -> None:
         """Remove weight normalization module from all of the layers."""
 
-        def _remove_weight_norm(m):
+        def _remove_weight_norm(m: nn.Module) -> None:
             try:
                 logger.debug(f"Weight norm is removed from {m}.")
                 nn.utils.remove_weight_norm(m)
@@ -147,19 +151,19 @@ class HiFiGANPeriodDiscriminator(nn.Module):
 
     def __init__(
         self,
-        in_channels=1,
-        out_channels=1,
-        period=3,
-        kernel_sizes=[5, 3],
-        channels=32,
-        downsample_scales=[3, 3, 3, 3, 1],
-        max_downsample_channels=1024,
-        bias=True,
-        nonlinear_activation="LeakyReLU",
-        nonlinear_activation_params={"negative_slope": 0.1},
-        use_weight_norm=True,
-        use_spectral_norm=False,
-    ):
+        in_channels: int = 1,
+        out_channels: int = 1,
+        period: int = 3,
+        kernel_sizes: list[int] | None = None,
+        channels: int = 32,
+        downsample_scales: list[int] | None = None,
+        max_downsample_channels: int = 1024,
+        bias: bool = True,
+        nonlinear_activation: str = "LeakyReLU",
+        nonlinear_activation_params: dict[str, Any] | None = None,
+        use_weight_norm: bool = True,
+        use_spectral_norm: bool = False,
+    ) -> None:
         """Initialize HiFiGANPeriodDiscriminator module.
 
         Args:
@@ -181,6 +185,12 @@ class HiFiGANPeriodDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if kernel_sizes is None:
+            kernel_sizes = [5, 3]
+        if downsample_scales is None:
+            downsample_scales = [3, 3, 3, 3, 1]
+        if nonlinear_activation_params is None:
+            nonlinear_activation_params = {"negative_slope": 0.1}
         assert len(kernel_sizes) == 2
         assert kernel_sizes[0] % 2 == 1, "Kernel size must be odd number."
         assert kernel_sizes[1] % 2 == 1, "Kernel size must be odd number."
@@ -224,7 +234,9 @@ class HiFiGANPeriodDiscriminator(nn.Module):
         if use_spectral_norm:
             self.apply_spectral_norm()
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -257,20 +269,20 @@ class HiFiGANPeriodDiscriminator(nn.Module):
         else:
             return out
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
+        def _apply_weight_norm(m: nn.Module) -> None:
             if isinstance(m, nn.Conv2d):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
 
         self.apply(_apply_weight_norm)
 
-    def apply_spectral_norm(self):
+    def apply_spectral_norm(self) -> None:
         """Apply spectral normalization module from all of the layers."""
 
-        def _apply_spectral_norm(m):
+        def _apply_spectral_norm(m: nn.Module) -> None:
             if isinstance(m, nn.Conv2d):
                 nn.utils.spectral_norm(m)
                 logger.debug(f"Spectral norm is applied to {m}.")
@@ -283,21 +295,9 @@ class HiFiGANMultiPeriodDiscriminator(nn.Module):
 
     def __init__(
         self,
-        periods=[2, 3, 5, 7, 11],
-        discriminator_params={
-            "in_channels": 1,
-            "out_channels": 1,
-            "kernel_sizes": [5, 3],
-            "channels": 32,
-            "downsample_scales": [3, 3, 3, 3, 1],
-            "max_downsample_channels": 1024,
-            "bias": True,
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.1},
-            "use_weight_norm": True,
-            "use_spectral_norm": False,
-        },
-    ):
+        periods: list[int] | None = None,
+        discriminator_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize HiFiGANMultiPeriodDiscriminator module.
 
         Args:
@@ -307,13 +307,31 @@ class HiFiGANMultiPeriodDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if periods is None:
+            periods = [2, 3, 5, 7, 11]
+        if discriminator_params is None:
+            discriminator_params = {
+                "in_channels": 1,
+                "out_channels": 1,
+                "kernel_sizes": [5, 3],
+                "channels": 32,
+                "downsample_scales": [3, 3, 3, 3, 1],
+                "max_downsample_channels": 1024,
+                "bias": True,
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.1},
+                "use_weight_norm": True,
+                "use_spectral_norm": False,
+            }
         self.discriminators = nn.ModuleList()
         for period in periods:
             params = copy.deepcopy(discriminator_params)
             params["period"] = period
             self.discriminators += [HiFiGANPeriodDiscriminator(**params)]
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -344,19 +362,19 @@ class HiFiGANScaleDiscriminator(nn.Module):
 
     def __init__(
         self,
-        in_channels=1,
-        out_channels=1,
-        kernel_sizes=[15, 41, 5, 3],
-        channels=128,
-        max_downsample_channels=1024,
-        max_groups=16,
-        bias=True,
-        downsample_scales=[2, 2, 4, 4, 1],
-        nonlinear_activation="LeakyReLU",
-        nonlinear_activation_params={"negative_slope": 0.1},
-        use_weight_norm=True,
-        use_spectral_norm=False,
-    ):
+        in_channels: int = 1,
+        out_channels: int = 1,
+        kernel_sizes: list[int] | None = None,
+        channels: int = 128,
+        max_downsample_channels: int = 1024,
+        max_groups: int = 16,
+        bias: bool = True,
+        downsample_scales: list[int] | None = None,
+        nonlinear_activation: str = "LeakyReLU",
+        nonlinear_activation_params: dict[str, Any] | None = None,
+        use_weight_norm: bool = True,
+        use_spectral_norm: bool = False,
+    ) -> None:
         """Initialize HiFiGAN scale discriminator module.
 
         Args:
@@ -377,6 +395,12 @@ class HiFiGANScaleDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if kernel_sizes is None:
+            kernel_sizes = [15, 41, 5, 3]
+        if downsample_scales is None:
+            downsample_scales = [2, 2, 4, 4, 1]
+        if nonlinear_activation_params is None:
+            nonlinear_activation_params = {"negative_slope": 0.1}
         self.layers = nn.ModuleList()
 
         # check kernel size is valid
@@ -460,7 +484,9 @@ class HiFiGANScaleDiscriminator(nn.Module):
         if use_spectral_norm:
             self.apply_spectral_norm()
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -483,20 +509,20 @@ class HiFiGANScaleDiscriminator(nn.Module):
         else:
             return out
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
+        def _apply_weight_norm(m: nn.Module) -> None:
             if isinstance(m, nn.Conv2d):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
 
         self.apply(_apply_weight_norm)
 
-    def apply_spectral_norm(self):
+    def apply_spectral_norm(self) -> None:
         """Apply spectral normalization module from all of the layers."""
 
-        def _apply_spectral_norm(m):
+        def _apply_spectral_norm(m: nn.Module) -> None:
             if isinstance(m, nn.Conv2d):
                 nn.utils.spectral_norm(m)
                 logger.debug(f"Spectral norm is applied to {m}.")
@@ -509,28 +535,13 @@ class HiFiGANMultiScaleDiscriminator(nn.Module):
 
     def __init__(
         self,
-        scales=3,
-        downsample_pooling="AvgPool1d",
+        scales: int = 3,
+        downsample_pooling: str = "AvgPool1d",
         # follow the official implementation setting
-        downsample_pooling_params={
-            "kernel_size": 4,
-            "stride": 2,
-            "padding": 2,
-        },
-        discriminator_params={
-            "in_channels": 1,
-            "out_channels": 1,
-            "kernel_sizes": [15, 41, 5, 3],
-            "channels": 128,
-            "max_downsample_channels": 1024,
-            "max_groups": 16,
-            "bias": True,
-            "downsample_scales": [2, 2, 4, 4, 1],
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.1},
-        },
-        follow_official_norm=False,
-    ):
+        downsample_pooling_params: dict[str, Any] | None = None,
+        discriminator_params: dict[str, Any] | None = None,
+        follow_official_norm: bool = False,
+    ) -> None:
         """Initialize HiFiGAN multi-scale discriminator module.
 
         Args:
@@ -544,6 +555,25 @@ class HiFiGANMultiScaleDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if downsample_pooling_params is None:
+            downsample_pooling_params = {
+                "kernel_size": 4,
+                "stride": 2,
+                "padding": 2,
+            }
+        if discriminator_params is None:
+            discriminator_params = {
+                "in_channels": 1,
+                "out_channels": 1,
+                "kernel_sizes": [15, 41, 5, 3],
+                "channels": 128,
+                "max_downsample_channels": 1024,
+                "max_groups": 16,
+                "bias": True,
+                "downsample_scales": [2, 2, 4, 4, 1],
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.1},
+            }
         self.discriminators = nn.ModuleList()
 
         # add discriminators
@@ -559,7 +589,9 @@ class HiFiGANMultiScaleDiscriminator(nn.Module):
             self.discriminators += [HiFiGANScaleDiscriminator(**params)]
         self.pooling = getattr(nn, downsample_pooling)(**downsample_pooling_params)
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -592,42 +624,15 @@ class HiFiGANMultiScaleMultiPeriodDiscriminator(nn.Module):
     def __init__(
         self,
         # Multi-scale discriminator related
-        scales=3,
-        scale_downsample_pooling="AvgPool1d",
-        scale_downsample_pooling_params={
-            "kernel_size": 4,
-            "stride": 2,
-            "padding": 2,
-        },
-        scale_discriminator_params={
-            "in_channels": 1,
-            "out_channels": 1,
-            "kernel_sizes": [15, 41, 5, 3],
-            "channels": 128,
-            "max_downsample_channels": 1024,
-            "max_groups": 16,
-            "bias": True,
-            "downsample_scales": [2, 2, 4, 4, 1],
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.1},
-        },
-        follow_official_norm=True,
+        scales: int = 3,
+        scale_downsample_pooling: str = "AvgPool1d",
+        scale_downsample_pooling_params: dict[str, Any] | None = None,
+        scale_discriminator_params: dict[str, Any] | None = None,
+        follow_official_norm: bool = True,
         # Multi-period discriminator related
-        periods=[2, 3, 5, 7, 11],
-        period_discriminator_params={
-            "in_channels": 1,
-            "out_channels": 1,
-            "kernel_sizes": [5, 3],
-            "channels": 32,
-            "downsample_scales": [3, 3, 3, 3, 1],
-            "max_downsample_channels": 1024,
-            "bias": True,
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.1},
-            "use_weight_norm": True,
-            "use_spectral_norm": False,
-        },
-    ):
+        periods: list[int] | None = None,
+        period_discriminator_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize HiFiGAN multi-scale + multi-period discriminator module.
 
         Args:
@@ -644,6 +649,41 @@ class HiFiGANMultiScaleMultiPeriodDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if scale_downsample_pooling_params is None:
+            scale_downsample_pooling_params = {
+                "kernel_size": 4,
+                "stride": 2,
+                "padding": 2,
+            }
+        if scale_discriminator_params is None:
+            scale_discriminator_params = {
+                "in_channels": 1,
+                "out_channels": 1,
+                "kernel_sizes": [15, 41, 5, 3],
+                "channels": 128,
+                "max_downsample_channels": 1024,
+                "max_groups": 16,
+                "bias": True,
+                "downsample_scales": [2, 2, 4, 4, 1],
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.1},
+            }
+        if periods is None:
+            periods = [2, 3, 5, 7, 11]
+        if period_discriminator_params is None:
+            period_discriminator_params = {
+                "in_channels": 1,
+                "out_channels": 1,
+                "kernel_sizes": [5, 3],
+                "channels": 32,
+                "downsample_scales": [3, 3, 3, 3, 1],
+                "max_downsample_channels": 1024,
+                "bias": True,
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.1},
+                "use_weight_norm": True,
+                "use_spectral_norm": False,
+            }
         self.msd = HiFiGANMultiScaleDiscriminator(
             scales=scales,
             downsample_pooling=scale_downsample_pooling,
@@ -656,7 +696,9 @@ class HiFiGANMultiScaleMultiPeriodDiscriminator(nn.Module):
             discriminator_params=period_discriminator_params,
         )
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -685,20 +727,22 @@ class HiFiGANMultiScaleMultiPeriodDiscriminator(nn.Module):
 class UnivNetSpectralDiscriminator(nn.Module):
     """UnivNet spectral discriminator module."""
 
+    window: torch.Tensor
+
     def __init__(
         self,
-        fft_size,
-        hop_size,
-        win_length,
-        window="hann_window",
-        kernel_sizes=[(3, 9), (3, 9), (3, 9), (3, 9), (3, 3), (3, 3)],
-        strides=[(1, 1), (1, 2), (1, 2), (1, 2), (1, 1), (1, 1)],
-        channels=32,
-        bias=True,
-        nonlinear_activation="LeakyReLU",
-        nonlinear_activation_params={"negative_slope": 0.2},
-        use_weight_norm=True,
-    ):
+        fft_size: int,
+        hop_size: int,
+        win_length: int,
+        window: str = "hann_window",
+        kernel_sizes: list[tuple[int, int]] | None = None,
+        strides: list[tuple[int, int]] | None = None,
+        channels: int = 32,
+        bias: bool = True,
+        nonlinear_activation: str = "LeakyReLU",
+        nonlinear_activation_params: dict[str, Any] | None = None,
+        use_weight_norm: bool = True,
+    ) -> None:
         """Initialize HiFiGAN scale discriminator module.
 
         Args:
@@ -714,6 +758,12 @@ class UnivNetSpectralDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if kernel_sizes is None:
+            kernel_sizes = [(3, 9), (3, 9), (3, 9), (3, 9), (3, 3), (3, 3)]
+        if strides is None:
+            strides = [(1, 1), (1, 2), (1, 2), (1, 2), (1, 1), (1, 1)]
+        if nonlinear_activation_params is None:
+            nonlinear_activation_params = {"negative_slope": 0.2}
 
         self.fft_size = fft_size
         self.hop_size = hop_size
@@ -780,7 +830,9 @@ class UnivNetSpectralDiscriminator(nn.Module):
         if use_weight_norm:
             self.apply_weight_norm()
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -813,10 +865,10 @@ class UnivNetSpectralDiscriminator(nn.Module):
         else:
             return x
 
-    def apply_weight_norm(self):
+    def apply_weight_norm(self) -> None:
         """Apply weight normalization module from all of the layers."""
 
-        def _apply_weight_norm(m):
+        def _apply_weight_norm(m: nn.Module) -> None:
             if isinstance(m, nn.Conv2d):
                 nn.utils.weight_norm(m)
                 logger.debug(f"Weight norm is applied to {m}.")
@@ -829,19 +881,12 @@ class UnivNetMultiResolutionSpectralDiscriminator(nn.Module):
 
     def __init__(
         self,
-        fft_sizes=[1024, 2048, 512],
-        hop_sizes=[120, 240, 50],
-        win_lengths=[600, 1200, 240],
-        window="hann_window",
-        discriminator_params={
-            "channels": 32,
-            "kernel_sizes": [(3, 9), (3, 9), (3, 9), (3, 9), (3, 3), (3, 3)],
-            "strides": [(1, 1), (1, 2), (1, 2), (1, 2), (1, 1), (1, 1)],
-            "bias": True,
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.2},
-        },
-    ):
+        fft_sizes: list[int] | None = None,
+        hop_sizes: list[int] | None = None,
+        win_lengths: list[int] | None = None,
+        window: str = "hann_window",
+        discriminator_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize UnivNetMultiResolutionSpectralDiscriminator module.
 
         Args:
@@ -855,6 +900,21 @@ class UnivNetMultiResolutionSpectralDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if fft_sizes is None:
+            fft_sizes = [1024, 2048, 512]
+        if hop_sizes is None:
+            hop_sizes = [120, 240, 50]
+        if win_lengths is None:
+            win_lengths = [600, 1200, 240]
+        if discriminator_params is None:
+            discriminator_params = {
+                "channels": 32,
+                "kernel_sizes": [(3, 9), (3, 9), (3, 9), (3, 9), (3, 3), (3, 3)],
+                "strides": [(1, 1), (1, 2), (1, 2), (1, 2), (1, 1), (1, 1)],
+                "bias": True,
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.2},
+            }
         assert len(fft_sizes) == len(hop_sizes) == len(win_lengths)
         self.discriminators = nn.ModuleList()
 
@@ -871,7 +931,9 @@ class UnivNetMultiResolutionSpectralDiscriminator(nn.Module):
                 )
             ]
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:
@@ -903,34 +965,15 @@ class UnivNetMultiResolutionMultiPeriodDiscriminator(nn.Module):
     def __init__(
         self,
         # Multi-resolution discriminator related
-        fft_sizes=[1024, 2048, 512],
-        hop_sizes=[120, 240, 50],
-        win_lengths=[600, 1200, 240],
-        window="hann_window",
-        spectral_discriminator_params={
-            "channels": 32,
-            "kernel_sizes": [(3, 9), (3, 9), (3, 9), (3, 9), (3, 3), (3, 3)],
-            "strides": [(1, 1), (1, 2), (1, 2), (1, 2), (1, 1), (1, 1)],
-            "bias": True,
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.2},
-        },
+        fft_sizes: list[int] | None = None,
+        hop_sizes: list[int] | None = None,
+        win_lengths: list[int] | None = None,
+        window: str = "hann_window",
+        spectral_discriminator_params: dict[str, Any] | None = None,
         # Multi-period discriminator related
-        periods=[2, 3, 5, 7, 11],
-        period_discriminator_params={
-            "in_channels": 1,
-            "out_channels": 1,
-            "kernel_sizes": [5, 3],
-            "channels": 32,
-            "downsample_scales": [3, 3, 3, 3, 1],
-            "max_downsample_channels": 1024,
-            "bias": True,
-            "nonlinear_activation": "LeakyReLU",
-            "nonlinear_activation_params": {"negative_slope": 0.1},
-            "use_weight_norm": True,
-            "use_spectral_norm": False,
-        },
-    ):
+        periods: list[int] | None = None,
+        period_discriminator_params: dict[str, Any] | None = None,
+    ) -> None:
         """Initialize UnivNetMultiResolutionMultiPeriodDiscriminator module.
 
         Args:
@@ -941,6 +984,37 @@ class UnivNetMultiResolutionMultiPeriodDiscriminator(nn.Module):
 
         """
         super().__init__()
+        if fft_sizes is None:
+            fft_sizes = [1024, 2048, 512]
+        if hop_sizes is None:
+            hop_sizes = [120, 240, 50]
+        if win_lengths is None:
+            win_lengths = [600, 1200, 240]
+        if spectral_discriminator_params is None:
+            spectral_discriminator_params = {
+                "channels": 32,
+                "kernel_sizes": [(3, 9), (3, 9), (3, 9), (3, 9), (3, 3), (3, 3)],
+                "strides": [(1, 1), (1, 2), (1, 2), (1, 2), (1, 1), (1, 1)],
+                "bias": True,
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.2},
+            }
+        if periods is None:
+            periods = [2, 3, 5, 7, 11]
+        if period_discriminator_params is None:
+            period_discriminator_params = {
+                "in_channels": 1,
+                "out_channels": 1,
+                "kernel_sizes": [5, 3],
+                "channels": 32,
+                "downsample_scales": [3, 3, 3, 3, 1],
+                "max_downsample_channels": 1024,
+                "bias": True,
+                "nonlinear_activation": "LeakyReLU",
+                "nonlinear_activation_params": {"negative_slope": 0.1},
+                "use_weight_norm": True,
+                "use_spectral_norm": False,
+            }
         self.mrd = UnivNetMultiResolutionSpectralDiscriminator(
             fft_sizes=fft_sizes,
             hop_sizes=hop_sizes,
@@ -953,7 +1027,9 @@ class UnivNetMultiResolutionMultiPeriodDiscriminator(nn.Module):
             discriminator_params=period_discriminator_params,
         )
 
-    def forward(self, x, return_fmaps=False):
+    def forward(
+        self, x: torch.Tensor, return_fmaps: bool = False
+    ) -> list[torch.Tensor] | tuple[list[torch.Tensor], list[torch.Tensor]]:
         """Calculate forward propagation.
 
         Args:

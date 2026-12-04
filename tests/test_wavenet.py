@@ -3,7 +3,7 @@ import torch
 from nnsvs.wavenet import WaveNet
 
 
-def test_wavenet():
+def test_wavenet() -> None:
     x = torch.rand(16, 200, 206)
     c = torch.rand(16, 200, 300)
 

@@ -5,14 +5,16 @@ import glob
 import os
 import re
 import sys
+from collections.abc import Iterable
 from os.path import basename, expanduser, join
+from typing import Any
 
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 
 
-def process_log(f):
+def process_log(f: Iterable[str]) -> dict[str, Any]:
     log_re = re.compile(
         ".* \\- \\[(?P<dataset>[\\w_]+)\\] \\[Epoch (?P<epoch>\\d+)\\]: loss (?P<loss>[\\-\\d.]+)"
     )
@@ -47,7 +49,7 @@ def process_log(f):
     return ret
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Make graphs of learning curves from NNSVS outputs",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -60,10 +62,7 @@ def get_parser():
 args = get_parser().parse_args(sys.argv[1:])
 recipe_root = expanduser(args.recipe_root)
 
-if args.output_dir is not None:
-    output_dir = expanduser(args.output_dir)
-else:
-    output_dir = recipe_root
+output_dir = expanduser(args.output_dir) if args.output_dir is not None else recipe_root
 
 log_path_re = join(recipe_root, "outputs", "**", "train.log")
 
@@ -88,6 +87,8 @@ for log_path in glob.iglob(log_path_re, recursive=True):
             df[df["dataset"] == dataset].plot(x="epoch", y="loss", label=dataset, ax=ax)
 
         os.makedirs(output_dir, exist_ok=True)
+        assert match is not None
+
         output_filename = join(
             output_dir, f"{match['date']}_{match['time']}_{ret['training_type']}.png"
         )

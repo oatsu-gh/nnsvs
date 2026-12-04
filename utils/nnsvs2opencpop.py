@@ -15,21 +15,21 @@ from nnmnkwii.io import hts
 from tqdm.auto import tqdm
 
 
-def note_by_regex(regex, s):
+def note_by_regex(regex: str, s: str) -> int:
     match = re.search(regex, s)
     if match is None:
         return 0
     return librosa.note_to_midi(match.group(1))
 
 
-def numeric_feature_by_regex(regex, s):
+def numeric_feature_by_regex(regex: str, s: str) -> int:
     match = re.search(regex, s)
     if match is None:
         return 0
     return int(match.group(1))
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert NNSVS's segmented data to Opencpop's structure",
     )
@@ -61,7 +61,7 @@ if __name__ == "__main__":
         label_align = hts.load(label_align_dir / f"{utt_id}.lab")
 
         ph = [
-            re.search(r"\-(.*?)\+", context).group(1)
+            re.search(r"\-(.*?)\+", context).group(1)  # ty: ignore[missing-union-attribute]  # full-context labels always match
             for context in label_score.contexts
         ]
         note = [

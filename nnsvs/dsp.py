@@ -1,3 +1,4 @@
+import numpy as np
 import torch
 from scipy import signal
 from torch import nn
@@ -7,7 +8,7 @@ from torch.nn import functional as F
 # https://github.com/nii-yamagishilab/project-NN-Pytorch-scripts
 
 
-def lowpass_filter(x, fs, cutoff=5, N=5):
+def lowpass_filter(x: np.ndarray, fs: int, cutoff: float = 5, N: int = 5) -> np.ndarray:
     """Lowpass filter
 
     Args:
@@ -34,7 +35,7 @@ def lowpass_filter(x, fs, cutoff=5, N=5):
     return y
 
 
-def bandpass_filter(x, sr, cutoff=70):
+def bandpass_filter(x: np.ndarray, sr: int, cutoff: float = 70) -> np.ndarray:
     """Band-pass filter
 
     Args:
@@ -67,26 +68,34 @@ class TimeInvFIRFilter(nn.Conv1d):
 
     """
 
-    def __init__(self, channels, filt_coef, causal=True, requires_grad=False):
+    def __init__(
+        self,
+        channels: int,
+        filt_coef: torch.Tensor,
+        causal: bool = True,
+        requires_grad: bool = False,
+    ) -> None:
         # assuming 1-D filter coef vector and odd num taps
         assert len(filt_coef.shape) == 1
         # assert len(filt_coef) % 2 == 1
         kernel_size = len(filt_coef)
         self.causal = causal
-        if causal:
-            padding = (kernel_size - 1) * 1
-        else:
-            padding = (kernel_size - 1) // 2 * 1
+        padding = (kernel_size - 1) * 1 if causal else (kernel_size - 1) // 2 * 1
         # channel-wise filtering (groups=channels)
         super().__init__(
-            channels, channels, kernel_size, padding=padding, groups=channels, bias=None
+            channels,
+            channels,
+            kernel_size,
+            padding=padding,
+            groups=channels,
+            bias=False,
         )
         self.weight.data[:, :, :] = filt_coef.flip(-1)
         self.weight.requires_grad = requires_grad
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # ty: ignore[lost-keyword-for-regular-parameter]  # base names it `input`
         out = super().forward(x)
-        out = out[:, :, : -self.padding[0]] if self.causal else out
+        out = out[:, :, : -int(self.padding[0])] if self.causal else out
         return out
 
 
@@ -106,26 +115,35 @@ class TrTimeInvFIRFilter(nn.Conv1d):
 
     """
 
-    def __init__(self, channels, filt_dim, causal=True, tanh=True, fixed_0th=True):
+    def __init__(
+        self,
+        channels: int,
+        filt_dim: int,
+        causal: bool = True,
+        tanh: bool = True,
+        fixed_0th: bool = True,
+    ) -> None:
         # Initialize filt coef with small random values
         init_filt_coef = torch.randn(filt_dim) * (1 / filt_dim)
         # assert len(filt_coef) % 2 == 1
         kernel_size = len(init_filt_coef)
         self.causal = causal
-        if causal:
-            padding = (kernel_size - 1) * 1
-        else:
-            padding = (kernel_size - 1) // 2 * 1
+        padding = (kernel_size - 1) * 1 if causal else (kernel_size - 1) // 2 * 1
         # channel-wise filtering (groups=channels)
         super().__init__(
-            channels, channels, kernel_size, padding=padding, groups=channels, bias=None
+            channels,
+            channels,
+            kernel_size,
+            padding=padding,
+            groups=channels,
+            bias=False,
         )
         self.weight.data[:, :, :] = init_filt_coef.flip(-1)
         self.weight.requires_grad = True
         self.tanh = tanh
         self.fixed_0th = fixed_0th
 
-    def get_filt_coefs(self):
+    def get_filt_coefs(self) -> torch.Tensor:
         # apply tanh for filtter stability
         b = torch.tanh(self.weight) if self.tanh else self.weight
         b = b.clone()
@@ -133,11 +151,13 @@ class TrTimeInvFIRFilter(nn.Conv1d):
             b[:, :, -1] = 1
         return b
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # ty: ignore[lost-keyword-for-regular-parameter]  # base names it `input`
         b = self.get_filt_coefs()
         out = F.conv1d(
             x, b, self.bias, self.stride, self.padding, self.dilation, self.groups
         )
-        if self.padding[0] > 0:
-            out = out[:, :, : -self.padding[0]] if self.causal else out
+        pad = int(self.padding[0])
+        if pad > 0:
+            out = out[:, :, :-pad] if self.causal else out
+
         return out

@@ -6,7 +6,7 @@ from os.path import basename, expanduser, join, splitext
 import yaml
 from nnmnkwii.io import hts
 from tqdm import tqdm
-from utaupy.utils import ust2hts
+from utaupy.utils import ust2hts  # ty: ignore[import-not-found]  # optional dependency
 from util import fix_mono_lab_before_align, merge_sil
 
 if len(sys.argv) != 2:

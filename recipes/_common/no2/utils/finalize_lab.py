@@ -26,12 +26,13 @@ full_align_dir = join(config["out_dir"], "full_dtw_seg")
 full_score_dir = join(config["out_dir"], "generated_full_round_seg")
 
 
-def sanity_check_lab(lab):
+def sanity_check_lab(lab: hts.HTSLabelFile) -> None:
     for b, e, _ in lab:
         assert e - b > 0
 
 
-def remove_sil_and_pau(lab):
+def remove_sil_and_pau(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
+
     newlab = hts.HTSLabelFile()
     for l_inner in lab:
         if "-sil" not in l_inner[-1] and "-pau" not in l_inner[-1]:
@@ -127,7 +128,7 @@ for base in tqdm(base_files):
 
         # Exclude large diff parts (probably a bug of musicxml or alignment though)
         valid_note_indices = []
-        for idx, (a, b) in enumerate(zip(onset_align, onset_score)):
+        for idx, (a, b) in enumerate(zip(onset_align, onset_score, strict=False)):
             note_idx = note_indices[idx]
             lag = np.abs(a - b) / 50000
             if _is_silence(lab_score.contexts[note_idx]):
@@ -259,7 +260,7 @@ for base in tqdm(base_files):
         wav_silce = wav[b:e]
         wav_slice_path = join(wav_dst_dir, f"{name}.wav")
         # TODO: consider explicit subtype
-        sf.write(wav_slice_path, wav_silce, sr)
+        sf.write(wav_slice_path, wav_silce, int(sr))
 
         # Set the beginning time to be zero for convenience
         lab_align = fix_offset(lab_align)

@@ -3,7 +3,8 @@ from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from nnsvs.acoustic_models.util import pad_inference
-from nnsvs.base import BaseModel
+from nnsvs.base import BaseModel, Lengths, PredictionType
+from nnsvs.model import MDNOutput
 from nnsvs.tacotron.decoder import MDNNonAttentiveDecoder
 from nnsvs.tacotron.decoder import NonAttentiveDecoder as TacotronNonAttentiveDecoder
 from nnsvs.tacotron.postnet import Postnet as TacotronPostnet
@@ -53,25 +54,25 @@ class NonAttentiveDecoder(TacotronNonAttentiveDecoder):
 
     def __init__(
         self,
-        in_dim=512,
-        out_dim=80,
-        layers=2,
-        hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        postnet_layers=0,
-        postnet_channels=512,
-        postnet_kernel_size=5,
-        postnet_dropout=0.0,
-        init_type="none",
-        eval_dropout=True,
-        prenet_noise_std=0.0,
-        initial_value=0.0,
-    ):
+        in_dim: int = 512,
+        out_dim: int = 80,
+        layers: int = 2,
+        hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        postnet_layers: int = 0,
+        postnet_channels: int = 512,
+        postnet_kernel_size: int = 5,
+        postnet_dropout: float = 0.0,
+        init_type: str = "none",
+        eval_dropout: bool = True,
+        prenet_noise_std: float = 0.0,
+        initial_value: float = 0.0,
+    ) -> None:
         super().__init__(
             in_dim=in_dim,
             out_dim=out_dim,
@@ -99,7 +100,12 @@ class NonAttentiveDecoder(TacotronNonAttentiveDecoder):
             self.postnet = None
         init_weights(self, init_type)
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(  # ty: ignore[incompatible-method-override]  # adds postnet output
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor | list[torch.Tensor]:
         outs = super().forward(x, lengths, y)
 
         if self.postnet is not None:
@@ -111,7 +117,9 @@ class NonAttentiveDecoder(TacotronNonAttentiveDecoder):
         else:
             return outs
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self, x=x, lengths=lengths, reduction_factor=self.reduction_factor
         )
@@ -152,32 +160,32 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        ff_hidden_dim=2048,
-        conv_hidden_dim=1024,
-        lstm_hidden_dim=256,
-        num_lstm_layers=2,
-        out_dim=80,
-        decoder_layers=2,
-        decoder_hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        postnet_layers=0,
-        postnet_channels=512,
-        postnet_kernel_size=5,
-        postnet_dropout=0.0,
+        in_dim: int = 512,
+        ff_hidden_dim: int = 2048,
+        conv_hidden_dim: int = 1024,
+        lstm_hidden_dim: int = 256,
+        num_lstm_layers: int = 2,
+        out_dim: int = 80,
+        decoder_layers: int = 2,
+        decoder_hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        postnet_layers: int = 0,
+        postnet_channels: int = 512,
+        postnet_kernel_size: int = 5,
+        postnet_dropout: float = 0.0,
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        init_type="none",
-        eval_dropout=True,
-        prenet_noise_std=0.0,
-        initial_value=0.0,
-    ):
+        embed_dim: int | None = None,
+        init_type: str = "none",
+        eval_dropout: bool = True,
+        prenet_noise_std: float = 0.0,
+        initial_value: float = 0.0,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -187,7 +195,7 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
         self.embed_dim = embed_dim
         self.reduction_factor = reduction_factor
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -261,10 +269,15 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
             self.postnet = None
         init_weights(self, init_type)
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return self.decoder.is_autoregressive()
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor | list[torch.Tensor]:
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
 
@@ -285,7 +298,12 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
 
         out = self.ff(x)
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
-        sequence = pack_padded_sequence(out, lengths, batch_first=True)
+        assert lengths is not None
+        sequence = pack_padded_sequence(
+            out,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+        )
         out, _ = self.lstm(sequence)
         out, _ = pad_packed_sequence(out, batch_first=True)
         outs = self.decoder(out, lengths, y)
@@ -299,7 +317,9 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
         else:
             return outs
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self, x=x, lengths=lengths, reduction_factor=self.reduction_factor
         )
@@ -342,30 +362,30 @@ class BiLSTMMDNNonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        ff_hidden_dim=2048,
-        conv_hidden_dim=1024,
-        lstm_hidden_dim=256,
-        num_lstm_layers=2,
-        out_dim=80,
-        decoder_layers=2,
-        decoder_hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        num_gaussians=8,
-        sampling_mode="mean",
+        in_dim: int = 512,
+        ff_hidden_dim: int = 2048,
+        conv_hidden_dim: int = 1024,
+        lstm_hidden_dim: int = 256,
+        num_lstm_layers: int = 2,
+        out_dim: int = 80,
+        decoder_layers: int = 2,
+        decoder_hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        num_gaussians: int = 8,
+        sampling_mode: str = "mean",
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        init_type="none",
-        eval_dropout=True,
-        prenet_noise_std=0,
-        initial_value=0.0,
-    ):
+        embed_dim: int | None = None,
+        init_type: str = "none",
+        eval_dropout: bool = True,
+        prenet_noise_std: float = 0,
+        initial_value: float = 0.0,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -375,7 +395,7 @@ class BiLSTMMDNNonAttentiveDecoder(BaseModel):
         self.embed_dim = embed_dim
         self.reduction_factor = reduction_factor
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -440,13 +460,18 @@ class BiLSTMMDNNonAttentiveDecoder(BaseModel):
         )
         init_weights(self, init_type)
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return self.decoder.is_autoregressive()
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return self.decoder.prediction_type()
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> MDNOutput | tuple[torch.Tensor, torch.Tensor]:
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
 
@@ -467,14 +492,21 @@ class BiLSTMMDNNonAttentiveDecoder(BaseModel):
 
         out = self.ff(x)
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
-        sequence = pack_padded_sequence(out, lengths, batch_first=True)
+        assert lengths is not None
+        sequence = pack_padded_sequence(
+            out,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+        )
         out, _ = self.lstm(sequence)
         out, _ = pad_packed_sequence(out, batch_first=True)
         outs = self.decoder(out, lengths, y)
 
         return outs
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self,
             x=x,

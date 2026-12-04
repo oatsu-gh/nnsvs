@@ -10,7 +10,7 @@ import joblib
 import numpy as np
 from hydra.utils import to_absolute_path
 from omegaconf import DictConfig, OmegaConf
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from tqdm import tqdm
 
 from nnsvs.logger import getLogger
@@ -18,13 +18,18 @@ from nnsvs.logger import getLogger
 logger = None
 
 
-def get_paths_by_glob(in_dir, filt):
+def get_paths_by_glob(in_dir: str, filt: str) -> list[str]:
     return glob(join(in_dir, filt))
 
 
 def _process_utterance(
-    out_dir, audio_path, feat_path, scaler, inverse, clipping_threshold
-):
+    out_dir: str,
+    audio_path: str | None,
+    feat_path: str,
+    scaler: StandardScaler | MinMaxScaler,
+    inverse: bool,
+    clipping_threshold: float,
+) -> None:
     # [Optional] copy audio with the same name if exists
     if audio_path is not None and exists(audio_path):
         name = splitext(basename(audio_path))[0]
@@ -33,10 +38,7 @@ def _process_utterance(
     # [Required] apply normalization for features
     assert exists(feat_path)
     x = np.load(feat_path)
-    if inverse:
-        y = scaler.inverse_transform(x)
-    else:
-        y = scaler.transform(x)
+    y = scaler.inverse_transform(x) if inverse else scaler.transform(x)
 
     # NOTE: workaround for outliers
     # may need to adjust the clipping value
@@ -49,8 +51,13 @@ def _process_utterance(
 
 
 def apply_normalization_dir2dir(
-    in_dir, out_dir, scaler, inverse, num_workers, clipping_threshold
-):
+    in_dir: str,
+    out_dir: str,
+    scaler: StandardScaler | MinMaxScaler,
+    inverse: bool,
+    num_workers: int,
+    clipping_threshold: float,
+) -> None:
     # NOTE: at this point, audio_paths can be empty
     audio_paths = get_paths_by_glob(in_dir, "*-wave.npy")
     feature_paths = get_paths_by_glob(in_dir, "*-feats.npy")
@@ -94,7 +101,7 @@ def my_app(config: DictConfig) -> None:
     )
 
 
-def entry():
+def entry() -> None:
     my_app()
 
 

@@ -1,22 +1,24 @@
 """Convert ENUNU's packed model to NNSVS's style"""
 
 import argparse
+import logging
 import os
 import shutil
 import sys
 from pathlib import Path
+from typing import cast
 
 import joblib
 import numpy as np
 import torch
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nnsvs.logger import getLogger
 from nnsvs.util import StandardScaler as NNSVSStandardScaler
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert ENUNU's packed model to NNSVS's style",
     )
@@ -26,9 +28,9 @@ def get_parser():
     return parser
 
 
-def _scaler2numpy(input_file, out_dir, logger):
+def _scaler2numpy(input_file: Path, out_dir: Path, logger: logging.Logger) -> None:
     scaler = joblib.load(input_file)
-    if isinstance(scaler, StandardScaler) or isinstance(scaler, NNSVSStandardScaler):
+    if isinstance(scaler, (StandardScaler, NNSVSStandardScaler)):
         logger.info(f"Converting {input_file} mean/scale npy files")
         mean_path = out_dir / (input_file.stem + "_mean.npy")
         scale_path = out_dir / (input_file.stem + "_scale.npy")
@@ -48,7 +50,9 @@ def _scaler2numpy(input_file, out_dir, logger):
         raise ValueError(f"Unknown scaler type: {type(scaler)}")
 
 
-def _save_checkpoint(input_file, output_file, logger):
+def _save_checkpoint(
+    input_file: Path, output_file: Path, logger: logging.Logger
+) -> None:
     checkpoint = torch.load(
         input_file,
         map_location=torch.device("cpu"),  # pylint: disable='no-member'
@@ -57,12 +61,12 @@ def _save_checkpoint(input_file, output_file, logger):
     logger.info(f"Processisng: {input_file}")
     logger.info(f"File size (before): {size / 1024 / 1024:.3f} MB")
     for k in ["optimizer_state", "lr_scheduler_state"]:
-        if k in checkpoint.keys():
+        if k in checkpoint:
             del checkpoint[k]
 
     # For https://github.com/kan-bayashi/ParallelWaveGAN
     for k in ["optimizer", "lr_scheduler"]:
-        if k in checkpoint.keys():
+        if k in checkpoint:
             del checkpoint[k]
     if "model" in checkpoint and "discriminator" in checkpoint["model"]:
         del checkpoint["model"]["discriminator"]
@@ -72,7 +76,7 @@ def _save_checkpoint(input_file, output_file, logger):
     logger.info(f"File size (after): {size / 1024 / 1024:.3f} MB")
 
 
-def main(enunu_dir, out_dir, verbose=100):
+def main(enunu_dir: str | Path, out_dir: str | Path, verbose: int = 100) -> None:
     """Run the main function
 
     NOTE: This function is used by https://github.com/oatsu-gh/SimpleEnunu.
@@ -84,7 +88,7 @@ def main(enunu_dir, out_dir, verbose=100):
     enunu_dir = Path(enunu_dir)
     out_dir = Path(out_dir)
     out_dir.mkdir(exist_ok=True, parents=True)
-    enuconfig = OmegaConf.load(enunu_dir / "enuconfig.yaml")
+    enuconfig = cast(DictConfig, OmegaConf.load(enunu_dir / "enuconfig.yaml"))
 
     # Hed
     qst_path = enunu_dir / enuconfig.question_path

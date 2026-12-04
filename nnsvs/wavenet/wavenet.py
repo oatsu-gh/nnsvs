@@ -1,7 +1,11 @@
+from collections.abc import Callable, Iterable
+from typing import cast
+
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+from nnsvs.wavenet.conv import Conv1d
 from nnsvs.wavenet.modules import Conv1d1x1, ResSkipBlock
 
 
@@ -22,15 +26,15 @@ class WaveNet(nn.Module):
 
     def __init__(
         self,
-        in_dim=334,
-        out_dim=206,
-        layers=10,
-        stacks=1,
-        residual_channels=64,
-        gate_channels=128,
-        skip_out_channels=64,
-        kernel_size=3,
-    ):
+        in_dim: int = 334,
+        out_dim: int = 206,
+        layers: int = 10,
+        stacks: int = 1,
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_out_channels: int = 64,
+        kernel_size: int = 3,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -59,7 +63,9 @@ class WaveNet(nn.Module):
             ]
         )
 
-    def forward(self, c, x, lengths=None):
+    def forward(
+        self, c: torch.Tensor, x: torch.Tensor, lengths: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """Forward step
 
         Args:
@@ -80,6 +86,7 @@ class WaveNet(nn.Module):
             x, h = f(x, c)
             skips += h
 
+        assert isinstance(skips, torch.Tensor)
         x = skips
         for f in self.last_conv_layers:
             x = f(x)
@@ -89,7 +96,12 @@ class WaveNet(nn.Module):
 
         return x
 
-    def inference(self, c, num_time_steps=100, tqdm=lambda x: x):
+    def inference(
+        self,
+        c: torch.Tensor,
+        num_time_steps: int = 100,
+        tqdm: Callable[[Iterable[int]], Iterable[int]] | None = lambda x: x,
+    ) -> torch.Tensor:
         """Inference step
 
         Args:
@@ -111,10 +123,7 @@ class WaveNet(nn.Module):
         # 自己回帰生成における初期値
         current_input = torch.zeros(B, 1, self.out_dim).to(c.device)
 
-        if tqdm is None:
-            ts = range(num_time_steps)
-        else:
-            ts = tqdm(range(num_time_steps))
+        ts = range(num_time_steps) if tqdm is None else tqdm(range(num_time_steps))
 
         # 逐次的に生成
         for t in ts:
@@ -128,15 +137,14 @@ class WaveNet(nn.Module):
             x = current_input
             x = self.first_conv.incremental_forward(x)
             skips = 0
-            for f in self.main_conv_layers:
+            for f in cast(Iterable[ResSkipBlock], self.main_conv_layers):
                 x, h = f.incremental_forward(x, ct)
                 skips += h
+            assert isinstance(skips, torch.Tensor)
             x = skips
             for f in self.last_conv_layers:
-                if hasattr(f, "incremental_forward"):
-                    x = f.incremental_forward(x)
-                else:
-                    x = f(x)
+                # only Conv1d has incremental_forward
+                x = f.incremental_forward(x) if isinstance(f, Conv1d) else f(x)
             # Softmax によって、出力をカテゴリカル分布のパラメータに変換
             x = F.softmax(x.view(B, -1), dim=1)
             # カテゴリカル分布からサンプリング
@@ -145,28 +153,26 @@ class WaveNet(nn.Module):
 
         # T x B x C
         # 各時刻における出力を結合
-        outputs = torch.stack(outputs)
+        output = torch.stack(outputs)
         # B x T x C
-        outputs = outputs.transpose(0, 1).contiguous()
+        output = output.transpose(0, 1).contiguous()
 
         self.clear_buffer()
-        return outputs
+        return output
 
-    def clear_buffer(self):
+    def clear_buffer(self) -> None:
         """Clear the internal buffer."""
         self.first_conv.clear_buffer()
-        for f in self.main_conv_layers:
+        for f in cast(Iterable[ResSkipBlock], self.main_conv_layers):
             f.clear_buffer()
         for f in self.last_conv_layers:
-            try:
+            if isinstance(f, Conv1d):  # only Conv1d has clear_buffer
                 f.clear_buffer()
-            except AttributeError:
-                pass
 
-    def remove_weight_norm_(self):
+    def remove_weight_norm_(self) -> None:
         """Remove weight normalization of the model"""
 
-        def _remove_weight_norm(m):
+        def _remove_weight_norm(m: nn.Module) -> None:
             try:
                 torch.nn.utils.remove_weight_norm(m)
             except ValueError:

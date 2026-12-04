@@ -26,7 +26,7 @@ import soundfile as sf
 from tqdm.auto import tqdm
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Normalize audio gain with sv56",
     )
@@ -37,7 +37,7 @@ def get_parser():
     return parser
 
 
-def sv56(x, sr, ndb):
+def sv56(x: np.ndarray, sr: int, ndb: int) -> np.ndarray:
     """Run sv56 gain normalization
 
     Args:
@@ -66,7 +66,8 @@ def sv56(x, sr, ndb):
         return x_norm
 
 
-def __process(in_file, out_file, ndb):
+def __process(in_file: str, out_file: str, ndb: int) -> None:
+
     x, sr = sf.read(in_file)
     print(x.dtype, x.min(), x.max())
     if x.dtype == np.float32 or x.dtype == np.float64:
@@ -88,7 +89,7 @@ if __name__ == "__main__":
     with ProcessPoolExecutor(args.n_jobs) as executor:
         futures = [
             executor.submit(__process, in_file, out_file, args.ndb)
-            for in_file, out_file in zip(in_files, out_files)
+            for in_file, out_file in zip(in_files, out_files, strict=False)
         ]
         for future in tqdm(futures):
             future.result()

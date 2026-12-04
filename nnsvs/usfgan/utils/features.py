@@ -8,7 +8,6 @@ References:
 
 """
 
-import sys
 from logging import getLogger
 
 import numpy as np
@@ -19,7 +18,9 @@ from torch.nn.functional import interpolate
 logger = getLogger(__name__)
 
 
-def validate_length(x, y, hop_size=None):
+def validate_length(
+    x: np.ndarray, y: np.ndarray, hop_size: int | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """Validate length
 
     Args:
@@ -51,7 +52,7 @@ def validate_length(x, y, hop_size=None):
     return x, y
 
 
-def dilated_factor(batch_f0, fs, dense_factor):
+def dilated_factor(batch_f0: np.ndarray, fs: int, dense_factor: float) -> np.ndarray:
     """Pitch-dependent dilated factor
 
     Args:
@@ -78,12 +79,12 @@ class SignalGenerator:
 
     def __init__(
         self,
-        sample_rate=24000,
-        hop_size=120,
-        sine_amp=0.1,
-        noise_amp=0.003,
-        signal_types=["sine", "noise"],
-    ):
+        sample_rate: int = 24000,
+        hop_size: int = 120,
+        sine_amp: float = 0.1,
+        noise_amp: float = 0.003,
+        signal_types: list[str] | None = None,
+    ) -> None:
         """Initialize WaveNetResidualBlock module.
 
         Args:
@@ -96,6 +97,8 @@ class SignalGenerator:
         """
         self.sample_rate = sample_rate
         self.hop_size = hop_size
+        if signal_types is None:
+            signal_types = ["sine", "noise"]
         self.signal_types = signal_types
         self.sine_amp = sine_amp
         self.noise_amp = noise_amp
@@ -107,7 +110,7 @@ class SignalGenerator:
         # logger.info(f"Use {signal_types} for generator input signals.")
 
     @torch.no_grad()
-    def __call__(self, f0):
+    def __call__(self, f0: torch.Tensor) -> torch.Tensor:
         signals = []
         for typ in self.signal_types:
             if typ == "noise":
@@ -119,12 +122,12 @@ class SignalGenerator:
 
         input_batch = signals[0]
         for signal in signals[1:]:
-            input_batch = torch.cat([input_batch, signal], axis=1)
+            input_batch = torch.cat([input_batch, signal], dim=1)
 
         return input_batch
 
     @torch.no_grad()
-    def random_noise(self, f0):
+    def random_noise(self, f0: torch.Tensor) -> torch.Tensor:
         """Calculate noise signals.
 
         Args:
@@ -140,7 +143,7 @@ class SignalGenerator:
         return noise
 
     @torch.no_grad()
-    def sinusoid(self, f0):
+    def sinusoid(self, f0: torch.Tensor) -> torch.Tensor:
         """Calculate sine signals.
 
         Args:
@@ -162,7 +165,7 @@ class SignalGenerator:
         return sine
 
     @torch.no_grad()
-    def vuv_binary(self, f0):
+    def vuv_binary(self, f0: torch.Tensor) -> torch.Tensor:
         """Calculate V/UV binary sequences.
 
         Args:

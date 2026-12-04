@@ -1,11 +1,16 @@
+from collections.abc import Callable
+
 from .wavenet import WaveNet
 
 __all__ = ["WaveNet", "receptive_field_size"]
 
 
 def receptive_field_size(
-    total_layers, num_cycles, kernel_size, dilation=lambda x: 2**x
-):
+    total_layers: int,
+    num_cycles: int,
+    kernel_size: int,
+    dilation: Callable[[int], int] = lambda x: 2**x,
+) -> int:
     """Compute receptive field size of WaveNet
 
     Args:

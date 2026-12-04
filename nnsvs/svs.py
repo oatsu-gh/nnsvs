@@ -1,14 +1,17 @@
 import json
+import logging
 import time
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import torch
 from hydra.utils import instantiate
 from nnmnkwii.io import hts
 from nnmnkwii.preprocessing.f0 import interp1d
-from omegaconf import OmegaConf
+from numpy.typing import DTypeLike
+from omegaconf import DictConfig, OmegaConf
 
 from nnsvs.gen import (
     postprocess_acoustic,
@@ -48,7 +51,12 @@ class BaseSVS:
     be implemented with an optional method.
     """
 
-    def svs(self, labels, *args, **kwargs):
+    def svs(
+        self,
+        labels: hts.HTSLabelFile,
+        *args: Any,  # noqa: ANN401  # engine-specific options
+        **kwargs: Any,  # noqa: ANN401  # engine-specific options
+    ) -> tuple[np.ndarray, int] | None:
         """Run SVS inference and returns the synthesized waveform
 
         Args:
@@ -112,7 +120,12 @@ class SPSVS(BaseSVS):
 
     """
 
-    def __init__(self, model_dir, device="cpu", verbose=0):
+    def __init__(
+        self,
+        model_dir: str | Path,
+        device: str | torch.device = "cpu",
+        verbose: int = 0,
+    ) -> None:
         self.device = device
 
         # NOTE: assuming that the logger is instantiated without hydra
@@ -124,7 +137,7 @@ class SPSVS(BaseSVS):
 
         # search for config.yaml
         assert model_dir / "config.yaml"
-        self.config = OmegaConf.load(model_dir / "config.yaml")
+        self.config = cast(DictConfig, OmegaConf.load(model_dir / "config.yaml"))
         self.feature_type = self.config.get("feature_type", "world")
         self.sample_rate = self.config.get("sample_rate", 48000)
 
@@ -137,7 +150,9 @@ class SPSVS(BaseSVS):
         self.pitch_indices = get_pitch_indices(self.binary_dict, self.numeric_dict)
 
         # Time-lag model
-        self.timelag_config = OmegaConf.load(model_dir / "timelag_model.yaml")
+        self.timelag_config = cast(
+            DictConfig, OmegaConf.load(model_dir / "timelag_model.yaml")
+        )
         self.timelag_model = instantiate(self.timelag_config.netG).to(device)
         checkpoint = torch.load(
             model_dir / "timelag_model.pth",
@@ -157,7 +172,9 @@ class SPSVS(BaseSVS):
         self.timelag_model.eval()
 
         # Duration model
-        self.duration_config = OmegaConf.load(model_dir / "duration_model.yaml")
+        self.duration_config = cast(
+            DictConfig, OmegaConf.load(model_dir / "duration_model.yaml")
+        )
         self.duration_model = instantiate(self.duration_config.netG).to(device)
         checkpoint = torch.load(
             model_dir / "duration_model.pth",
@@ -177,7 +194,9 @@ class SPSVS(BaseSVS):
         self.duration_model.eval()
 
         # Acoustic model
-        self.acoustic_config = OmegaConf.load(model_dir / "acoustic_model.yaml")
+        self.acoustic_config = cast(
+            DictConfig, OmegaConf.load(model_dir / "acoustic_model.yaml")
+        )
         self.acoustic_model = instantiate(self.acoustic_config.netG).to(device)
         checkpoint = torch.load(
             model_dir / "acoustic_model.pth",
@@ -212,7 +231,9 @@ class SPSVS(BaseSVS):
 
         # Post-filter
         if (model_dir / "postfilter_model.yaml").exists():
-            self.postfilter_config = OmegaConf.load(model_dir / "postfilter_model.yaml")
+            self.postfilter_config = cast(
+                DictConfig, OmegaConf.load(model_dir / "postfilter_model.yaml")
+            )
             self.postfilter_model = instantiate(self.postfilter_config.netG).to(device)
             checkpoint = torch.load(
                 model_dir / "postfilter_model.pth",
@@ -243,7 +264,7 @@ class SPSVS(BaseSVS):
             self.vocoder_config = None
             self.vocoder_in_scaler = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         timelag_str = json.dumps(
             OmegaConf.to_container(self.timelag_config.netG),
             sort_keys=False,
@@ -266,6 +287,7 @@ Duration model: {duration_str}
 Acoustic model: {acoustic_str}
 """
         if self.postfilter_model is not None:
+            assert self.postfilter_config is not None
             postfilter_str = json.dumps(
                 OmegaConf.to_container(self.postfilter_config.netG),
                 sort_keys=False,
@@ -276,6 +298,7 @@ Acoustic model: {acoustic_str}
             repr += "Post-filter model: None\n"
 
         if self.vocoder is not None:
+            assert self.vocoder_config is not None
             if (
                 "generator" in self.vocoder_config
                 and "discriminator" in self.vocoder_config
@@ -288,7 +311,7 @@ Acoustic model: {acoustic_str}
                 vocoder_params = {
                     "generator_type": self.vocoder_config.get(
                         "generator_type",
-                        "ParallelWaveGANGenerator",  # type: ignore
+                        "ParallelWaveGANGenerator",
                     ),
                     "generator_params": OmegaConf.to_container(
                         self.vocoder_config.generator_params
@@ -305,7 +328,7 @@ Acoustic model: {acoustic_str}
 
         return repr
 
-    def set_device(self, device):
+    def set_device(self, device: str | torch.device) -> None:
         """Set device for the SVS model
 
         Args:
@@ -320,7 +343,7 @@ Acoustic model: {acoustic_str}
         self.postfilter_model.to(device) if self.postfilter_model is not None else None
         self.vocoder.to(device) if self.vocoder is not None else None
 
-    def predict_timelag(self, labels):
+    def predict_timelag(self, labels: hts.HTSLabelFile) -> np.ndarray:
         """Predict time-ag from HTS labels
 
         Args:
@@ -352,7 +375,9 @@ Acoustic model: {acoustic_str}
         )
         return lag
 
-    def predict_duration(self, labels):
+    def predict_duration(
+        self, labels: hts.HTSLabelFile
+    ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
         """Predict durations from HTS labels
 
         Args:
@@ -382,7 +407,12 @@ Acoustic model: {acoustic_str}
         )
         return durations
 
-    def postprocess_duration(self, labels, pred_durations, lag):
+    def postprocess_duration(
+        self,
+        labels: hts.HTSLabelFile,
+        pred_durations: np.ndarray | tuple[np.ndarray, np.ndarray],
+        lag: np.ndarray,
+    ) -> hts.HTSLabelFile:
         """Post-process durations
 
         Args:
@@ -403,7 +433,7 @@ Acoustic model: {acoustic_str}
         )
         return duration_modified_labels
 
-    def predict_timing(self, labels):
+    def predict_timing(self, labels: hts.HTSLabelFile) -> hts.HTSLabelFile:
         """Predict timing from HTS labels
 
         Args:
@@ -420,7 +450,9 @@ Acoustic model: {acoustic_str}
         )
         return duration_modified_full_labels
 
-    def predict_acoustic(self, duration_modified_labels, f0_shift_in_cent=0):
+    def predict_acoustic(
+        self, duration_modified_labels: hts.HTSLabelFile, f0_shift_in_cent: float = 0
+    ) -> np.ndarray:
         """Predict acoustic features from HTS labels
 
         Args:
@@ -464,17 +496,17 @@ Acoustic model: {acoustic_str}
 
     def postprocess_acoustic(
         self,
-        duration_modified_labels,
-        acoustic_features,
-        post_filter_type="gv",
-        trajectory_smoothing=True,
-        trajectory_smoothing_cutoff=50,
-        trajectory_smoothing_cutoff_f0=20,
-        vuv_threshold=0.5,
-        force_fix_vuv=False,
-        fill_silence_to_rest=False,
-        f0_shift_in_cent=0,
-    ):
+        duration_modified_labels: hts.HTSLabelFile,
+        acoustic_features: np.ndarray,
+        post_filter_type: str = "gv",
+        trajectory_smoothing: bool = True,
+        trajectory_smoothing_cutoff: float = 50,
+        trajectory_smoothing_cutoff_f0: float = 20,
+        vuv_threshold: float = 0.5,
+        force_fix_vuv: bool = False,
+        fill_silence_to_rest: bool = False,
+        f0_shift_in_cent: float = 0,
+    ) -> tuple[np.ndarray, ...]:
         """Post-process acoustic features
 
         The function converts acoustic features in single ndarray to tuple of
@@ -538,10 +570,10 @@ Acoustic model: {acoustic_str}
 
     def predict_waveform(
         self,
-        multistream_features,
-        vocoder_type="world",
-        vuv_threshold=0.5,
-    ):
+        multistream_features: tuple[np.ndarray, ...],
+        vocoder_type: str = "world",
+        vuv_threshold: float = 0.5,
+    ) -> np.ndarray:
         """Predict waveform from acoustic features
 
         Args:
@@ -602,12 +634,12 @@ WORLD is only supported for waveform generation"""
 
     def postprocess_waveform(
         self,
-        wav,
-        dtype=np.int16,
-        peak_norm=False,
-        loudness_norm=False,
-        target_loudness=-20,
-    ):
+        wav: np.ndarray,
+        dtype: DTypeLike = np.int16,
+        peak_norm: bool = False,
+        loudness_norm: bool = False,
+        target_loudness: float = -20,
+    ) -> np.ndarray:
         """Post-process waveform
 
         Args:
@@ -637,22 +669,22 @@ WORLD is only supported for waveform generation"""
 
     def svs(
         self,
-        labels,
-        vocoder_type="world",
-        post_filter_type="gv",
-        trajectory_smoothing=True,
-        trajectory_smoothing_cutoff=50,
-        trajectory_smoothing_cutoff_f0=20,
-        vuv_threshold=0.5,
-        style_shift=0,
-        force_fix_vuv=False,
-        fill_silence_to_rest=False,
-        dtype=np.int16,
-        peak_norm=False,
-        loudness_norm=False,
-        target_loudness=-20,
-        segmented_synthesis=False,
-    ):
+        labels: hts.HTSLabelFile,
+        vocoder_type: str = "world",
+        post_filter_type: str = "gv",
+        trajectory_smoothing: bool = True,
+        trajectory_smoothing_cutoff: float = 50,
+        trajectory_smoothing_cutoff_f0: float = 20,
+        vuv_threshold: float = 0.5,
+        style_shift: int = 0,
+        force_fix_vuv: bool = False,
+        fill_silence_to_rest: bool = False,
+        dtype: DTypeLike = np.int16,
+        peak_norm: bool = False,
+        loudness_norm: bool = False,
+        target_loudness: float = -20,
+        segmented_synthesis: bool = False,
+    ) -> tuple[np.ndarray, int]:
         """Synthesize waveform from HTS labels.
 
         Args:
@@ -705,7 +737,7 @@ WORLD is only supported for waveform generation"""
         else:
             duration_modified_labels_segs = [duration_modified_labels]
 
-            def tqdm(x, **kwargs):
+            def tqdm(x: list, **kwargs: object) -> list:
                 return x
 
         # Run acoustic model and vocoder
@@ -767,7 +799,7 @@ WORLD is only supported for waveform generation"""
         return wav, self.sample_rate
 
 
-def _warn_if_model_is_old(logger):
+def _warn_if_model_is_old(logger: logging.Logger) -> None:
     logger.warning(
         """It is likely you have trained you model with old NNSVS.
 It is recommended to retrain your model with the latest version of NNSVS."""
@@ -784,7 +816,12 @@ class NEUTRINO(SPSVS):
 
     """
 
-    def __init__(self, model_dir, device="cpu", verbose=0):
+    def __init__(
+        self,
+        model_dir: str | Path,
+        device: str | torch.device = "cpu",
+        verbose: int = 0,
+    ) -> None:
         super().__init__(model_dir, device=device, verbose=verbose)
 
         if self.feature_type != "world":
@@ -796,7 +833,9 @@ class NEUTRINO(SPSVS):
             _warn_if_model_is_old(self.logger)
 
     @classmethod
-    def musicxml2label(cls, input_file):
+    def musicxml2label(
+        cls, input_file: str
+    ) -> tuple[hts.HTSLabelFile, hts.HTSLabelFile]:
         """Convert musicXML to full and mono HTS labels
 
         Args:
@@ -811,7 +850,7 @@ class NEUTRINO(SPSVS):
 
         return full_labels, mono_labels
 
-    def get_num_phrases(self, labels):
+    def get_num_phrases(self, labels: hts.HTSLabelFile) -> int:
         """Get number of phrases
 
         Args:
@@ -824,7 +863,9 @@ class NEUTRINO(SPSVS):
         phrases = label2phrases(labels)
         return len(phrases)
 
-    def get_phraselist(self, full_labels, timing_labels):
+    def get_phraselist(
+        self, full_labels: hts.HTSLabelFile, timing_labels: hts.HTSLabelFile
+    ) -> str:
         """Get phraselit from full and timing HTS labels
 
         Args:
@@ -839,19 +880,19 @@ class NEUTRINO(SPSVS):
         phraselist = label2phrases_str(timing_labels, note_indices)
         return phraselist
 
-    def predict_acoustic(
+    def predict_acoustic(  # ty: ignore[incompatible-method-override]  # NEUTRINO-style API differs from SPSVS by design
         self,
-        full_labels,
-        timing_labels=None,
-        style_shift=0,
-        phrase_num=-1,
-        trajectory_smoothing=True,
-        trajectory_smoothing_cutoff=50,
-        trajectory_smoothing_cutoff_f0=20,
-        vuv_threshold=0.5,
-        force_fix_vuv=False,
-        fill_silence_to_rest=False,
-    ):
+        full_labels: hts.HTSLabelFile,
+        timing_labels: hts.HTSLabelFile | None = None,
+        style_shift: int = 0,
+        phrase_num: int = -1,
+        trajectory_smoothing: bool = True,
+        trajectory_smoothing_cutoff: float = 50,
+        trajectory_smoothing_cutoff_f0: float = 20,
+        vuv_threshold: float = 0.5,
+        force_fix_vuv: bool = False,
+        fill_silence_to_rest: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Main inference of timing and acoustic predictions
 
         Args:
@@ -941,18 +982,18 @@ class NEUTRINO(SPSVS):
         bap = np.ascontiguousarray(bap).astype(np.float64)
         return f0, mgc, bap
 
-    def predict_waveform(
+    def predict_waveform(  # ty: ignore[incompatible-method-override]  # NEUTRINO-style API differs from SPSVS by design
         self,
-        f0,
-        mgc,
-        bap,
-        vocoder_type="world",
-        vuv_threshold=0.5,
-        dtype=np.int16,
-        peak_norm=False,
-        loudness_norm=False,
-        target_loudness=-20,
-    ):
+        f0: np.ndarray,
+        mgc: np.ndarray,
+        bap: np.ndarray,
+        vocoder_type: str = "world",
+        vuv_threshold: float = 0.5,
+        dtype: DTypeLike = np.int16,
+        peak_norm: bool = False,
+        loudness_norm: bool = False,
+        target_loudness: float = -20,
+    ) -> np.ndarray:
         """Generate waveform from acoustic features
 
         Args:
@@ -992,7 +1033,9 @@ class NEUTRINO(SPSVS):
         )
         return wav
 
-    def svs(self, labels):
+    def svs(  # ty: ignore[incompatible-method-override]  # NEUTRINO-style API differs from SPSVS by design
+        self, labels: hts.HTSLabelFile
+    ) -> tuple[np.ndarray, int]:
         """Synthesize wavefrom from HTS labels
 
         Args:

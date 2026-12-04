@@ -8,7 +8,7 @@ from nnsvs.model import MDN
 
 
 # https://github.com/r9y9/nnsvs/pull/114#issuecomment-1156631058
-def test_mdn_compat():
+def test_mdn_compat() -> None:
     config = OmegaConf.load(join(dirname(__file__), "data", "mdn_test.yaml"))
     model = hydra.utils.instantiate(config.netG)
     checkpoint = torch.load(join(dirname(__file__), "data", "mdn_test.pth"))

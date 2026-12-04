@@ -15,7 +15,7 @@ from nnsvs.io.hts import (
 )
 
 
-def test_full_to_mono():
+def test_full_to_mono() -> None:
     full_labels = hts.load(
         join(dirname(__file__), "data", "neutrino", "sample1_full.lab")
     )
@@ -27,7 +27,7 @@ def test_full_to_mono():
 
 
 @pytest.mark.parametrize("filename", ["sample1", "sample2", "sample3", "meltdown_main"])
-def test_get_note_indices(filename):
+def test_get_note_indices(filename: str) -> None:
     mono_labels = hts.load(
         join(dirname(__file__), "data", "neutrino", f"{filename}_mono.lab")
     )
@@ -42,7 +42,7 @@ def test_get_note_indices(filename):
 
 
 @pytest.mark.parametrize("filename", ["sample1", "sample2", "sample3", "meltdown_main"])
-def test_label2phrases_str(filename):
+def test_label2phrases_str(filename: str) -> None:
     mono_labels = hts.load(
         join(dirname(__file__), "data", "neutrino", f"{filename}_mono.lab")
     )
@@ -63,7 +63,7 @@ def test_label2phrases_str(filename):
 
 @pytest.mark.parametrize("filename", ["sample1", "sample2", "sample3", "meltdown_main"])
 @pytest.mark.parametrize("fix_offset", [True, False])
-def test_label2phrases(filename, fix_offset):
+def test_label2phrases(filename: str, fix_offset: bool) -> None:
     timing_labels = hts.load(
         join(dirname(__file__), "data", "neutrino", f"{filename}_timing.lab")
     )
@@ -81,7 +81,7 @@ def test_label2phrases(filename, fix_offset):
 @pytest.mark.parametrize(
     "filename", ["sample1", "sample2", "sample3", "meltdown_main", "sample4"]
 )
-def test_segment_label(filename):
+def test_segment_label(filename: str) -> None:
     timing_labels = hts.load(
         join(dirname(__file__), "data", "neutrino", f"{filename}_timing.lab")
     )
@@ -97,7 +97,7 @@ def test_segment_label(filename):
     assert len(timing_labels) == sum(len(phrase) for phrase in phrases)
 
 
-def test_overwrite_phoneme_flags():
+def test_overwrite_phoneme_flags() -> None:
     labels = hts.HTSLabelFile()
     labels.append((0, 50000, "v@xx^pau-o+r=e_xx%xx^xx_xx~xx-1!1[xx$xx]xx/A:"))
     overwrite_phoneme_flags_(labels, "soft")

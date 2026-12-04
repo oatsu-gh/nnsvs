@@ -1,3 +1,4 @@
+from typing import Any, Protocol
 from warnings import warn
 
 import librosa
@@ -11,9 +12,11 @@ from nnmnkwii.frontend import merlin as fe
 from nnmnkwii.io import hts
 from nnmnkwii.postfilters import merlin_post_filter
 from nnmnkwii.preprocessing.f0 import interp1d
+from numpy.typing import DTypeLike
+from omegaconf import DictConfig
 from sklearn.preprocessing import MinMaxScaler
 
-from nnsvs.base import PredictionType
+from nnsvs.base import BaseModel, PredictionType
 from nnsvs.dsp import bandpass_filter
 from nnsvs.io.hts import (
     get_note_frame_indices,
@@ -31,7 +34,23 @@ from nnsvs.pitch import gen_sine_vibrato, lowpass_filter
 from nnsvs.postfilters import variance_scaling
 
 
-def _midi_to_hz(x, idx, log_f0=False):
+class InScaler(Protocol):
+    """Input scaler: sklearn's or nnsvs.util's MinMaxScaler"""
+
+    def transform(self, x: np.ndarray) -> np.ndarray: ...
+
+
+class OutScaler(Protocol):
+    """Output scaler: sklearn's or nnsvs.util's StandardScaler"""
+
+    var_: np.ndarray
+
+    def transform(self, x: np.ndarray) -> np.ndarray: ...
+
+    def inverse_transform(self, x: np.ndarray) -> np.ndarray: ...
+
+
+def _midi_to_hz(x: np.ndarray, idx: int, log_f0: bool = False) -> np.ndarray:
     z = np.zeros(len(x))
     indices = x[:, idx] > 0
     z[indices] = librosa.midi_to_hz(x[indices, idx])
@@ -40,7 +59,7 @@ def _midi_to_hz(x, idx, log_f0=False):
     return z
 
 
-def _is_silence(label):
+def _is_silence(label: str) -> bool:
     is_full_context = "@" in label
     if is_full_context:
         is_silence = "-sil" in label or "-pau" in label
@@ -51,21 +70,21 @@ def _is_silence(label):
 
 @torch.no_grad()
 def predict_timelag(
-    device,
-    labels,
-    timelag_model,
-    timelag_config,
-    timelag_in_scaler,
-    timelag_out_scaler,
-    binary_dict,
-    numeric_dict,
-    pitch_indices=None,
-    log_f0_conditioning=True,
-    allowed_range=None,
-    allowed_range_rest=None,
-    force_clip_input_features=False,
-    frame_period=5,
-):
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    timelag_model: BaseModel,
+    timelag_config: DictConfig,
+    timelag_in_scaler: InScaler,
+    timelag_out_scaler: OutScaler,
+    binary_dict: dict,
+    numeric_dict: dict,
+    pitch_indices: list[int] | None = None,
+    log_f0_conditioning: bool = True,
+    allowed_range: list[int] | None = None,
+    allowed_range_rest: list[int] | None = None,
+    force_clip_input_features: bool = False,
+    frame_period: float = 5,
+) -> np.ndarray:
     """Predict time-lag from HTS labels
 
     Args:
@@ -210,19 +229,19 @@ def predict_timelag(
 
 @torch.no_grad()
 def predict_duration(
-    device,
-    labels,
-    duration_model,
-    duration_config,
-    duration_in_scaler,
-    duration_out_scaler,
-    binary_dict,
-    numeric_dict,
-    pitch_indices=None,
-    log_f0_conditioning=True,
-    force_clip_input_features=False,
-    frame_period=5,
-):
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    duration_model: BaseModel,
+    duration_config: DictConfig,
+    duration_in_scaler: InScaler,
+    duration_out_scaler: OutScaler,
+    binary_dict: dict,
+    numeric_dict: dict,
+    pitch_indices: list[int] | None = None,
+    log_f0_conditioning: bool = True,
+    force_clip_input_features: bool = False,
+    frame_period: float = 5,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Predict phoneme durations from HTS labels
 
     Args:
@@ -324,7 +343,12 @@ def predict_duration(
     return pred_durations
 
 
-def postprocess_duration(labels, pred_durations, lag, frame_period=5):
+def postprocess_duration(
+    labels: hts.HTSLabelFile,
+    pred_durations: np.ndarray | tuple[np.ndarray, np.ndarray],
+    lag: np.ndarray,
+    frame_period: float = 5,
+) -> hts.HTSLabelFile:
     """Post-process durations based on predicted time-lag
 
     Ref : https://arxiv.org/abs/2108.02776
@@ -424,24 +448,24 @@ def postprocess_duration(labels, pred_durations, lag, frame_period=5):
 
 @torch.no_grad()
 def predict_timing(
-    device,
-    labels,
-    binary_dict,
-    numeric_dict,
-    timelag_model,
-    timelag_config,
-    timelag_in_scaler,
-    timelag_out_scaler,
-    duration_model,
-    duration_config,
-    duration_in_scaler,
-    duration_out_scaler,
-    log_f0_conditioning=True,
-    allowed_range=None,
-    allowed_range_rest=None,
-    force_clip_input_features=True,
-    frame_period=5,
-):
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    binary_dict: dict,
+    numeric_dict: dict,
+    timelag_model: BaseModel,
+    timelag_config: DictConfig,
+    timelag_in_scaler: InScaler,
+    timelag_out_scaler: OutScaler,
+    duration_model: BaseModel,
+    duration_config: DictConfig,
+    duration_in_scaler: InScaler,
+    duration_out_scaler: OutScaler,
+    log_f0_conditioning: bool = True,
+    allowed_range: list[int] | None = None,
+    allowed_range_rest: list[int] | None = None,
+    force_clip_input_features: bool = True,
+    frame_period: float = 5,
+) -> hts.HTSLabelFile:
     """Predict timinigs from HTS labels
 
     This is equivalent to ``predict_timelag + predict_duration + postprocess_duration``.
@@ -515,21 +539,21 @@ def predict_timing(
 
 @torch.no_grad()
 def predict_acoustic(
-    device,
-    labels,
-    acoustic_model,
-    acoustic_config,
-    acoustic_in_scaler,
-    acoustic_out_scaler,
-    binary_dict,
-    numeric_dict,
-    subphone_features="coarse_coding",
-    pitch_indices=None,
-    log_f0_conditioning=True,
-    force_clip_input_features=False,
-    frame_period=5,
-    f0_shift_in_cent=0,
-):
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    acoustic_model: BaseModel,
+    acoustic_config: DictConfig,
+    acoustic_in_scaler: InScaler,
+    acoustic_out_scaler: OutScaler,
+    binary_dict: dict,
+    numeric_dict: dict,
+    subphone_features: str | None = "coarse_coding",
+    pitch_indices: list[int] | None = None,
+    log_f0_conditioning: bool = True,
+    force_clip_input_features: bool = False,
+    frame_period: float = 5,
+    f0_shift_in_cent: float = 0,
+) -> np.ndarray:
     """Predict acoustic features from HTS labels
 
     MLPG is applied to the predicted features if the output features have
@@ -650,30 +674,30 @@ def predict_acoustic(
 
 @torch.no_grad()
 def postprocess_acoustic(
-    device,
-    acoustic_features,
-    duration_modified_labels,
-    binary_dict,
-    numeric_dict,
-    acoustic_config,
-    acoustic_out_static_scaler,
-    postfilter_model=None,
-    postfilter_config=None,
-    postfilter_out_scaler=None,
-    sample_rate=48000,
-    frame_period=5,
-    relative_f0=False,
-    feature_type="world",
-    post_filter_type="gv",
-    trajectory_smoothing=True,
-    trajectory_smoothing_cutoff=50,
-    trajectory_smoothing_cutoff_f0=20,
-    vuv_threshold=0.5,
-    f0_shift_in_cent=0,
-    vibrato_scale=1.0,
-    force_fix_vuv=False,
-    fill_silence_to_rest=False,
-):
+    device: torch.device | str,
+    acoustic_features: np.ndarray,
+    duration_modified_labels: hts.HTSLabelFile,
+    binary_dict: dict,
+    numeric_dict: dict,
+    acoustic_config: DictConfig,
+    acoustic_out_static_scaler: OutScaler,
+    postfilter_model: BaseModel | None = None,
+    postfilter_config: DictConfig | None = None,
+    postfilter_out_scaler: OutScaler | None = None,
+    sample_rate: int = 48000,
+    frame_period: float = 5,
+    relative_f0: bool = False,
+    feature_type: str = "world",
+    post_filter_type: str = "gv",
+    trajectory_smoothing: bool = True,
+    trajectory_smoothing_cutoff: float = 50,
+    trajectory_smoothing_cutoff_f0: float = 20,
+    vuv_threshold: float = 0.5,
+    f0_shift_in_cent: float = 0,
+    vibrato_scale: float = 1.0,
+    force_fix_vuv: bool = False,
+    fill_silence_to_rest: bool = False,
+) -> tuple[np.ndarray, ...]:
     """Post-process acoustic features
 
     The function converts acoustic features in single ndarray to tuple of
@@ -745,7 +769,7 @@ def postprocess_acoustic(
                 n_mels=80, fmin=63, fmax=sample_rate // 2
             )
             # NOTE: the threshold could be tuned for better performance
-            offset = np.argmax(mel_freq > 1200)
+            offset = int(np.argmax(mel_freq > 1200))
 
         # NOTE: apply the post-filter for note frames only
         mgc_end_dim = static_stream_sizes[0]
@@ -758,6 +782,7 @@ def postprocess_acoustic(
 
     # Learned post-filter using nnsvs
     if post_filter_type == "nnsvs" and postfilter_model is not None:
+        assert postfilter_config is not None and postfilter_out_scaler is not None
         # (1) Raw spectrogram or (2) mgc
         rawsp_output = postfilter_config.stream_sizes[0] >= 128
 
@@ -766,19 +791,19 @@ def postprocess_acoustic(
             outs = split_streams(acoustic_features, static_stream_sizes)
             assert len(outs) == 4
             mgc, lf0, vuv, bap = outs
-            fft_size = pyworld.get_cheaptrick_fft_size(sample_rate)
-            sp = pyworld.decode_spectral_envelope(
+            fft_size = pyworld.get_cheaptrick_fft_size(sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
+            sp = pyworld.decode_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                 mgc.astype(np.float64), sample_rate, fft_size
             ).astype(np.float32)
             sp = np.log(sp)
             acoustic_features = np.concatenate([sp, lf0, vuv, bap], axis=-1)
 
         in_feats = torch.from_numpy(acoustic_features).float().unsqueeze(0)
-        in_feats = postfilter_out_scaler.transform(in_feats).float().to(device)
+        in_feats = postfilter_out_scaler.transform(in_feats).float().to(device)  # ty: ignore[invalid-argument-type, missing-attribute]  # ndarray scaler used on Tensor
         # Run inference
         out_feats = postfilter_model.inference(in_feats, [in_feats.shape[1]])
         acoustic_features = (
-            postfilter_out_scaler.inverse_transform(out_feats.cpu()).squeeze(0).numpy()
+            postfilter_out_scaler.inverse_transform(out_feats.cpu()).squeeze(0).numpy()  # ty: ignore[missing-attribute]  # ndarray scaler used on Tensor
         )
 
         # Convert log spectrogram to mgc
@@ -789,7 +814,7 @@ def postprocess_acoustic(
                 acoustic_features, postfilter_config.stream_sizes
             )
             sp = np.exp(sp)
-            mgc = pyworld.code_spectral_envelope(
+            mgc = pyworld.code_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                 sp.astype(np.float64), sample_rate, 60
             ).astype(np.float32)
             acoustic_features = np.concatenate([mgc, lf0, vuv, bap], axis=-1)
@@ -862,24 +887,24 @@ def postprocess_acoustic(
 
     if feature_type == "world":
         return mgc, lf0, vuv, bap
-    elif feature_type == "melf0":
-        return mel, lf0, vuv
+    # feature_type == "melf0" (otherwise ValueError above)
+    return mel, lf0, vuv
 
 
 @torch.no_grad()
 def predict_waveform(
-    device,
-    multistream_features,
-    vocoder=None,
-    vocoder_config=None,
-    vocoder_in_scaler=None,
-    sample_rate=48000,
-    frame_period=5,
-    use_world_codec=True,
-    feature_type="world",
-    vocoder_type="world",
-    vuv_threshold=0.5,
-):
+    device: torch.device | str,
+    multistream_features: tuple[np.ndarray, ...],
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_config: DictConfig | None = None,
+    vocoder_in_scaler: OutScaler | None = None,
+    sample_rate: int = 48000,
+    frame_period: float = 5,
+    use_world_codec: bool = True,
+    feature_type: str = "world",
+    vocoder_type: str = "world",
+    vuv_threshold: float = 0.5,
+) -> np.ndarray:
     """Predict waveform from multi-stream acoustic features
 
     Vocoders can be 1) WORLD, 2) PWG, 3) uSFGAN or 4) Wavehax.
@@ -944,7 +969,7 @@ def predict_waveform(
                 use_world_codec=use_world_codec,
             )
         # make sure to have float64 typed parameters
-        wav = pyworld.synthesize(
+        wav = pyworld.synthesize(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             f0.astype(np.float64),
             spectrogram.astype(np.float64),
             aperiodicity.astype(np.float64),
@@ -952,6 +977,7 @@ def predict_waveform(
             frame_period,
         )
     elif vocoder_type == "pwg":
+        assert vocoder_in_scaler is not None
         # NOTE: So far vocoder models are trained on binary V/UV features
         vuv = (vuv > vuv_threshold).astype(np.float32)
         if feature_type == "world":
@@ -976,8 +1002,9 @@ def predict_waveform(
             )
         wav = vocoder.inference(voc_inp).view(-1).to("cpu").numpy()
     elif vocoder_type == "usfgan":
+        assert vocoder_config is not None and vocoder_in_scaler is not None
         if feature_type in ["world", "neutrino"]:
-            fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)
+            fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             if use_mcep_aperiodicity:
                 # Convert mel-cepstrum-based aperiodicity to WORLD's aperiodicity
                 aperiodicity_order = bap.shape[-1] - 1
@@ -988,7 +1015,7 @@ def predict_waveform(
                     alpha=alpha,
                 )
             else:
-                aperiodicity = pyworld.decode_aperiodicity(
+                aperiodicity = pyworld.decode_aperiodicity(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.ascontiguousarray(bap).astype(np.float64),
                     sample_rate,
                     fftlen,
@@ -1006,7 +1033,7 @@ def predict_waveform(
                     alpha=alpha,
                 )
             else:
-                bap = pyworld.code_aperiodicity(aperiodicity, sample_rate).astype(
+                bap = pyworld.code_aperiodicity(aperiodicity, sample_rate).astype(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.float32
                 )
             aux_feats = [mgc, bap]
@@ -1034,8 +1061,9 @@ def predict_waveform(
         # so we don't need to normalize inputs here
         wav = vocoder.inference(f0_inp, aux_feats).view(-1).to("cpu").numpy()
     elif vocoder_type == "wavehax":
+        assert vocoder_in_scaler is not None
         if feature_type in ["world", "neutrino"]:
-            fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)
+            fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             if use_mcep_aperiodicity:
                 # Convert mel-cepstrum-based aperiodicity to WORLD's aperiodicity
                 aperiodicity_order = bap.shape[-1] - 1
@@ -1046,7 +1074,7 @@ def predict_waveform(
                     alpha=alpha,
                 )
             else:
-                aperiodicity = pyworld.decode_aperiodicity(
+                aperiodicity = pyworld.decode_aperiodicity(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.ascontiguousarray(bap).astype(np.float64),
                     sample_rate,
                     fftlen,
@@ -1064,7 +1092,7 @@ def predict_waveform(
                     alpha=alpha,
                 )
             else:
-                bap = pyworld.code_aperiodicity(aperiodicity, sample_rate).astype(
+                bap = pyworld.code_aperiodicity(aperiodicity, sample_rate).astype(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.float32
                 )
             aux_feats = [mgc, bap]
@@ -1093,13 +1121,13 @@ def predict_waveform(
 
 
 def postprocess_waveform(
-    wav,
-    sample_rate,
-    dtype=np.int16,
-    peak_norm=False,
-    loudness_norm=False,
-    target_loudness=-20.0,
-):
+    wav: np.ndarray,
+    sample_rate: int,
+    dtype: DTypeLike = np.int16,
+    peak_norm: bool = False,
+    loudness_norm: bool = False,
+    target_loudness: float = -20.0,
+) -> np.ndarray:
     """Perform post-processing for synthesized waveform
 
     Args:
@@ -1139,8 +1167,14 @@ def postprocess_waveform(
             wav = (wav * 32767.0).astype(np.int16)
         else:
             # may need to handle int32 data (if any)
-            warn(f"Unexpected waveform range: {np.min(wav)} - {np.max(wav)}")
-            warn("Failed to convert to int16. Returning waveform with floating point.")
+            warn(
+                f"Unexpected waveform range: {np.min(wav)} - {np.max(wav)}",
+                stacklevel=2,
+            )
+            warn(
+                "Failed to convert to int16. Returning waveform with floating point.",
+                stacklevel=2,
+            )
     elif dtype is None:
         pass
     else:
@@ -1150,12 +1184,12 @@ def postprocess_waveform(
 
 
 def _get_nonrest_frame_soft_mask(
-    binary_dict,
-    numeric_dict,
-    linguistic_features,
-    win_length=200,
-    duration_threshold=1.0,
-):
+    binary_dict: dict,
+    numeric_dict: dict,
+    linguistic_features: np.ndarray,
+    win_length: int = 200,
+    duration_threshold: float = 1.0,
+) -> np.ndarray:
     """Get mask for non-rest frames
 
     Args:
@@ -1185,6 +1219,7 @@ def _get_nonrest_frame_soft_mask(
         if "e7" in name:
             in_note_dur_idx = k
             break
+    assert in_note_dur_idx is not None
 
     dur = linguistic_features[:, len(binary_dict) + in_note_dur_idx]
     dur_in_sec = dur * 0.01
@@ -1205,7 +1240,13 @@ def _get_nonrest_frame_soft_mask(
     return mask.reshape(-1, 1)
 
 
-def _fill_silence_to_world_params(mgc, lf0, vuv, bap, mask):
+def _fill_silence_to_world_params(
+    mgc: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    bap: np.ndarray,
+    mask: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     mgc_sil = np.zeros((1, mgc.shape[1]))
 
     # NOTE: mgc_sil is a VERY ROUGH estimate of mgc for silence regions
@@ -1229,7 +1270,9 @@ def _fill_silence_to_world_params(mgc, lf0, vuv, bap, mask):
     return mgc, lf0, vuv, bap
 
 
-def _fill_silence_to_mel_params(mel, lf0, vuv, mask):
+def _fill_silence_to_mel_params(
+    mel: np.ndarray, lf0: np.ndarray, vuv: np.ndarray, mask: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     # NOTE: -5.5 is also a very rough estimate of log-melspectrogram
     # for silence regions
     mel_sil = np.zeros((1, mel.shape[1])) - 5.5
@@ -1237,7 +1280,9 @@ def _fill_silence_to_mel_params(mel, lf0, vuv, mask):
     return mel, lf0, vuv
 
 
-def correct_vuv_by_phone(vuv, binary_dict, linguistic_features):
+def correct_vuv_by_phone(
+    vuv: np.ndarray, binary_dict: dict, linguistic_features: np.ndarray
+) -> np.ndarray:
     """Correct V/UV by phone-related flags in a hed file
 
     This function allows us to control V/UV explicitly by ``C-VUV_Voiced``
@@ -1295,20 +1340,20 @@ def correct_vuv_by_phone(vuv, binary_dict, linguistic_features):
 
 
 def gen_spsvs_static_features(
-    labels,
-    acoustic_features,
-    binary_dict,
-    numeric_dict,
-    stream_sizes,
-    has_dynamic_features,
-    pitch_idx=None,
-    num_windows=3,
-    frame_period=5,
-    relative_f0=True,
-    vibrato_scale=1.0,
-    vuv_threshold=0.3,
-    force_fix_vuv=True,
-):
+    labels: hts.HTSLabelFile,
+    acoustic_features: np.ndarray,
+    binary_dict: dict,
+    numeric_dict: dict,
+    stream_sizes: list[int],
+    has_dynamic_features: list[bool],
+    pitch_idx: int | None = None,
+    num_windows: int = 3,
+    frame_period: float = 5,
+    relative_f0: bool = True,
+    vibrato_scale: float = 1.0,
+    vuv_threshold: float = 0.3,
+    force_fix_vuv: bool = True,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Generate static features from predicted acoustic features
 
     Args:
@@ -1419,14 +1464,14 @@ def gen_spsvs_static_features(
 
 
 def gen_world_params(
-    mgc,
-    lf0,
-    vuv,
-    bap,
-    sample_rate,
-    vuv_threshold=0.3,
-    use_world_codec=False,
-):
+    mgc: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    bap: np.ndarray,
+    sample_rate: int,
+    vuv_threshold: float = 0.3,
+    use_world_codec: bool = False,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Generate WORLD parameters from mgc, lf0, vuv and bap.
 
     Args:
@@ -1442,12 +1487,12 @@ def gen_world_params(
         tuple: tuple of f0, spectrogram and aperiodicity
 
     """
-    fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)
+    fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
     alpha = pysptk.util.mcepalpha(sample_rate)
     use_mcep_aperiodicity = bap.shape[-1] > 5
 
     if use_world_codec:
-        spectrogram = pyworld.decode_spectral_envelope(
+        spectrogram = pyworld.decode_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             np.ascontiguousarray(mgc).astype(np.float64), sample_rate, fftlen
         )
     else:
@@ -1460,7 +1505,7 @@ def gen_world_params(
             np.ascontiguousarray(bap), fftlen=fftlen, alpha=alpha
         )
     else:
-        aperiodicity = pyworld.decode_aperiodicity(
+        aperiodicity = pyworld.decode_aperiodicity(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             np.ascontiguousarray(bap).astype(np.float64), sample_rate, fftlen
         )
 

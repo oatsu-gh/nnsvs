@@ -1,4 +1,5 @@
 import math
+from typing import Any
 
 import torch
 from torch import nn
@@ -9,7 +10,7 @@ from nnsvs.base import BaseModel
 from nnsvs.util import make_pad_mask
 
 
-def softmax(x, dim):
+def softmax(x: torch.Tensor, dim: int) -> torch.Tensor:
     return F.softmax(x, dim=dim, dtype=torch.float32)
 
 
@@ -24,23 +25,28 @@ class PositionalEncoding(torch.nn.Module):
 
     """
 
-    def __init__(self, d_model, dropout_rate, max_len=5000, reverse=False):
+    def __init__(
+        self,
+        d_model: int,
+        dropout_rate: float,
+        max_len: int = 5000,
+        reverse: bool = False,
+    ) -> None:
         """Construct an PositionalEncoding object."""
         super().__init__()
         self.d_model = d_model
         self.reverse = reverse
         self.xscale = math.sqrt(self.d_model)
         self.dropout = torch.nn.Dropout(p=dropout_rate)
-        self.pe = None
+        self.pe: torch.Tensor | None = None
         self.extend_pe(torch.tensor(0.0).expand(1, max_len))
 
-    def extend_pe(self, x):
+    def extend_pe(self, x: torch.Tensor) -> None:
         """Reset the positional encodings."""
-        if self.pe is not None:
-            if self.pe.size(1) >= x.size(1):
-                if self.pe.dtype != x.dtype or self.pe.device != x.device:
-                    self.pe = self.pe.to(dtype=x.dtype, device=x.device)
-                return
+        if self.pe is not None and self.pe.size(1) >= x.size(1):
+            if self.pe.dtype != x.dtype or self.pe.device != x.device:
+                self.pe = self.pe.to(dtype=x.dtype, device=x.device)
+            return
         pe = torch.zeros(x.size(1), self.d_model)
         if self.reverse:
             position = torch.arange(
@@ -57,7 +63,7 @@ class PositionalEncoding(torch.nn.Module):
         pe = pe.unsqueeze(0)
         self.pe = pe.to(device=x.device, dtype=x.dtype)
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Add positional encoding.
 
         Args:
@@ -68,6 +74,7 @@ class PositionalEncoding(torch.nn.Module):
 
         """
         self.extend_pe(x)
+        assert self.pe is not None
         x = x * self.xscale + self.pe[:, : x.size(1)]
         return self.dropout(x)
 
@@ -81,11 +88,11 @@ class RelPositionalEncoding(PositionalEncoding):
         max_len (int): Maximum input length.
     """
 
-    def __init__(self, d_model, dropout_rate, max_len=5000):
+    def __init__(self, d_model: int, dropout_rate: float, max_len: int = 5000) -> None:
         """Initialize class."""
         super().__init__(d_model, dropout_rate, max_len, reverse=True)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Compute positional encoding.
 
         Args:
@@ -97,6 +104,7 @@ class RelPositionalEncoding(PositionalEncoding):
 
         """
         self.extend_pe(x)
+        assert self.pe is not None
         x = x * self.xscale
         pos_emb = self.pe[:, : x.size(1)]
         return self.dropout(x) + self.dropout(pos_emb)
@@ -105,17 +113,17 @@ class RelPositionalEncoding(PositionalEncoding):
 class MultiheadAttention(nn.Module):
     def __init__(
         self,
-        embed_dim,
-        num_heads,
-        kdim=None,
-        vdim=None,
-        dropout=0.0,
-        bias=True,
-        add_bias_kv=False,
-        add_zero_attn=False,
-        self_attention=False,
-        encoder_decoder_attention=False,
-    ):
+        embed_dim: int,
+        num_heads: int,
+        kdim: int | None = None,
+        vdim: int | None = None,
+        dropout: float = 0.0,
+        bias: bool = True,
+        add_bias_kv: bool = False,
+        add_zero_attn: bool = False,
+        self_attention: bool = False,
+        encoder_decoder_attention: bool = False,
+    ) -> None:
         super().__init__()
         self.embed_dim = embed_dim
         self.kdim = kdim if kdim is not None else embed_dim
@@ -166,9 +174,9 @@ class MultiheadAttention(nn.Module):
             self.enable_torch_version = True
         else:
             self.enable_torch_version = False
-        self.last_attn_probs = None
+        self.last_attn_probs: torch.Tensor | None = None
 
-    def reset_parameters(self):
+    def reset_parameters(self) -> None:
         if self.qkv_same_dim:
             nn.init.xavier_uniform_(self.in_proj_weight)
         else:
@@ -187,19 +195,19 @@ class MultiheadAttention(nn.Module):
 
     def forward(
         self,
-        query,
-        key,
-        value,
-        key_padding_mask=None,
-        incremental_state=None,
-        need_weights=True,
-        static_kv=False,
-        attn_mask=None,
-        before_softmax=False,
-        need_head_weights=False,
-        enc_dec_attn_constraint_mask=None,
-        reset_attn_weight=None,
-    ):
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        key_padding_mask: torch.Tensor | None = None,
+        incremental_state: dict | None = None,
+        need_weights: bool = True,
+        static_kv: bool = False,
+        attn_mask: torch.Tensor | None = None,
+        before_softmax: bool = False,
+        need_head_weights: bool = False,
+        enc_dec_attn_constraint_mask: torch.Tensor | None = None,
+        reset_attn_weight: bool | None = None,
+    ) -> tuple[torch.Tensor, Any]:
         """Input shape: Time x Batch x Channel
 
         Args:
@@ -298,6 +306,8 @@ class MultiheadAttention(nn.Module):
             q = self.in_proj_q(query)
             k = self.in_proj_k(key)
             v = self.in_proj_v(value)
+        # NOTE: key=None is not supported below (k.size(1) etc.)
+        assert k is not None and v is not None
         q *= self.scaling
 
         if self.bias_k is not None:
@@ -351,8 +361,8 @@ class MultiheadAttention(nn.Module):
 
         if self.add_zero_attn:
             src_len += 1
-            k = torch.cat([k, k.new_zeros((k.size(0), 1) + k.size()[2:])], dim=1)
-            v = torch.cat([v, v.new_zeros((v.size(0), 1) + v.size()[2:])], dim=1)
+            k = torch.cat([k, k.new_zeros((k.size(0), 1, *k.size()[2:]))], dim=1)
+            v = torch.cat([v, v.new_zeros((v.size(0), 1, *v.size()[2:]))], dim=1)
             if attn_mask is not None:
                 attn_mask = torch.cat(
                     [attn_mask, attn_mask.new_zeros(attn_mask.size(0), 1)], dim=1
@@ -437,10 +447,10 @@ class MultiheadAttention(nn.Module):
 
         return attn, (attn_weights, attn_logits)
 
-    def in_proj_qkv(self, query):
+    def in_proj_qkv(self, query: torch.Tensor) -> tuple[torch.Tensor, ...]:
         return self._in_proj(query).chunk(3, dim=-1)
 
-    def in_proj_q(self, query):
+    def in_proj_q(self, query: torch.Tensor) -> torch.Tensor:
         if self.qkv_same_dim:
             return self._in_proj(query, end=self.embed_dim)
         else:
@@ -449,7 +459,7 @@ class MultiheadAttention(nn.Module):
                 bias = bias[: self.embed_dim]
             return F.linear(query, self.q_proj_weight, bias)
 
-    def in_proj_k(self, key):
+    def in_proj_k(self, key: torch.Tensor) -> torch.Tensor:
         if self.qkv_same_dim:
             return self._in_proj(key, start=self.embed_dim, end=2 * self.embed_dim)
         else:
@@ -459,7 +469,7 @@ class MultiheadAttention(nn.Module):
                 bias = bias[self.embed_dim : 2 * self.embed_dim]
             return F.linear(key, weight, bias)
 
-    def in_proj_v(self, value):
+    def in_proj_v(self, value: torch.Tensor) -> torch.Tensor:
         if self.qkv_same_dim:
             return self._in_proj(value, start=2 * self.embed_dim)
         else:
@@ -469,7 +479,9 @@ class MultiheadAttention(nn.Module):
                 bias = bias[2 * self.embed_dim :]
             return F.linear(value, weight, bias)
 
-    def _in_proj(self, input, start=0, end=None):
+    def _in_proj(
+        self, input: torch.Tensor, start: int = 0, end: int | None = None
+    ) -> torch.Tensor:
         weight = self.in_proj_weight
         bias = self.in_proj_bias
         weight = weight[start:end, :]
@@ -477,20 +489,24 @@ class MultiheadAttention(nn.Module):
             bias = bias[start:end]
         return F.linear(input, weight, bias)
 
-    def apply_sparse_mask(self, attn_weights, tgt_len, src_len, bsz):
+    def apply_sparse_mask(
+        self, attn_weights: torch.Tensor, tgt_len: int, src_len: int, bsz: int
+    ) -> torch.Tensor:
         return attn_weights
 
 
-def LayerNorm(normalized_shape, eps=1e-5, elementwise_affine=True):
+def LayerNorm(
+    normalized_shape: int, eps: float = 1e-5, elementwise_affine: bool = True
+) -> nn.LayerNorm:
     return torch.nn.LayerNorm(normalized_shape, eps, elementwise_affine)
 
 
 class BatchNorm1dTBC(nn.Module):
-    def __init__(self, c):
+    def __init__(self, c: int) -> None:
         super().__init__()
         self.bn = nn.BatchNorm1d(c)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """:param x: [T, B, C]
         :return: [T, B, C]
         """
@@ -500,7 +516,7 @@ class BatchNorm1dTBC(nn.Module):
         return x
 
 
-def Linear(in_features, out_features, bias=True):
+def Linear(in_features: int, out_features: int, bias: bool = True) -> nn.Linear:
     m = nn.Linear(in_features, out_features, bias)
     nn.init.xavier_uniform_(m.weight)
     if bias:
@@ -510,33 +526,36 @@ def Linear(in_features, out_features, bias=True):
 
 class Swish(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, i):
+    def forward(ctx: Any, i: torch.Tensor) -> torch.Tensor:  # noqa: ANN401
         result = i * torch.sigmoid(i)
         ctx.save_for_backward(i)
         return result
 
     @staticmethod
-    def backward(ctx, grad_output):
+    def backward(  # ty: ignore[incompatible-method-override]  # single grad output
+        ctx: Any,  # noqa: ANN401
+        grad_output: torch.Tensor,
+    ) -> torch.Tensor:
         i = ctx.saved_variables[0]
         sigmoid_i = torch.sigmoid(i)
         return grad_output * (sigmoid_i * (1 + i * (1 - sigmoid_i)))
 
 
 class CustomSwish(nn.Module):
-    def forward(self, input_tensor):
+    def forward(self, input_tensor: torch.Tensor) -> torch.Tensor:
         return Swish.apply(input_tensor)
 
 
 class TransformerFFNLayer(nn.Module):
     def __init__(
         self,
-        hidden_size,
-        filter_size,
-        padding="SAME",
-        kernel_size=1,
-        dropout=0.0,
-        act="gelu",
-    ):
+        hidden_size: int,
+        filter_size: int,
+        padding: str = "SAME",
+        kernel_size: int = 1,
+        dropout: float = 0.0,
+        act: str = "gelu",
+    ) -> None:
         super().__init__()
         self.kernel_size = kernel_size
         self.dropout = dropout
@@ -554,7 +573,9 @@ class TransformerFFNLayer(nn.Module):
         if self.act == "swish":
             self.swish_fn = CustomSwish()
 
-    def forward(self, x, incremental_state=None):
+    def forward(
+        self, x: torch.Tensor, incremental_state: dict | None = None
+    ) -> torch.Tensor:
         # x: T x B x C
         if incremental_state is not None:
             assert incremental_state is None, "Nar-generation does not allow this."
@@ -578,16 +599,16 @@ class TransformerFFNLayer(nn.Module):
 class EncSALayer(nn.Module):
     def __init__(
         self,
-        c,
-        num_heads,
-        dropout,
-        attention_dropout=0.1,
-        relu_dropout=0.1,
-        kernel_size=9,
-        padding="SAME",
-        norm="ln",
-        act="gelu",
-    ):
+        c: int,
+        num_heads: int,
+        dropout: float,
+        attention_dropout: float = 0.1,
+        relu_dropout: float = 0.1,
+        kernel_size: int = 9,
+        padding: str = "SAME",
+        norm: str = "ln",
+        act: str = "gelu",
+    ) -> None:
         super().__init__()
         self.c = c
         self.dropout = dropout
@@ -617,7 +638,14 @@ class EncSALayer(nn.Module):
             act=act,
         )
 
-    def forward(self, x, encoder_padding_mask=None, **kwargs):
+    def forward(
+        self,
+        x: torch.Tensor,
+        encoder_padding_mask: torch.Tensor | None = None,
+        **kwargs: bool,
+    ) -> torch.Tensor:
+        # NOTE: the mask is used unconditionally below
+        assert encoder_padding_mask is not None
         layer_norm_training = kwargs.get("layer_norm_training")
         if layer_norm_training is not None:
             self.layer_norm1.training = layer_norm_training
@@ -647,14 +675,14 @@ class EncSALayer(nn.Module):
 class TransformerEncoderLayer(nn.Module):
     def __init__(
         self,
-        hidden_size,
-        dropout,
-        kernel_size=None,
-        num_heads=2,
-        norm="ln",
-        padding="SAME",
-        act="gelu",
-    ):
+        hidden_size: int,
+        dropout: float,
+        kernel_size: int | None = None,
+        num_heads: int = 2,
+        norm: str = "ln",
+        padding: str = "SAME",
+        act: str = "gelu",
+    ) -> None:
         super().__init__()
         self.hidden_size = hidden_size
         self.dropout = dropout
@@ -665,29 +693,34 @@ class TransformerEncoderLayer(nn.Module):
             dropout=dropout,
             attention_dropout=0.0,
             relu_dropout=dropout,
-            kernel_size=kernel_size,
+            # NOTE: the None default would fail in TransformerFFNLayer
+            kernel_size=kernel_size,  # ty: ignore[invalid-argument-type]
             padding=padding,
             norm=norm,
             act=act,
         )
 
-    def forward(self, x, **kwargs):
+    def forward(
+        self,
+        x: torch.Tensor,
+        **kwargs: Any,  # noqa: ANN401  # forwarded to EncSALayer.forward
+    ) -> torch.Tensor:
         return self.op(x, **kwargs)
 
 
 class FFTBlocks(nn.Module):
     def __init__(
         self,
-        hidden_size,
-        num_layers,
-        ffn_kernel_size=9,
-        dropout=0.1,
-        num_heads=2,
-        use_pos_embed=True,
-        use_last_norm=True,
-        norm="ln",
-        use_pos_embed_alpha=True,
-    ):
+        hidden_size: int,
+        num_layers: int,
+        ffn_kernel_size: int = 9,
+        dropout: float = 0.1,
+        num_heads: int = 2,
+        use_pos_embed: bool = True,
+        use_last_norm: bool = True,
+        norm: str = "ln",
+        use_pos_embed_alpha: bool = True,
+    ) -> None:
         super().__init__()
         self.num_layers = num_layers
         embed_dim = self.hidden_size = hidden_size
@@ -713,6 +746,7 @@ class FFTBlocks(nn.Module):
                 for _ in range(self.num_layers)
             ]
         )
+        self.layer_norm: nn.Module | None
         if self.use_last_norm:
             if norm == "ln":
                 self.layer_norm = nn.LayerNorm(embed_dim)
@@ -721,7 +755,12 @@ class FFTBlocks(nn.Module):
         else:
             self.layer_norm = None
 
-    def forward(self, x, lengths, padding_mask=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: torch.Tensor,
+        padding_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """:param x: [B, T, C]
         :param padding_mask: [B, T]
         :return: [B, T, C] or [L, B, T, C]
@@ -744,7 +783,8 @@ class FFTBlocks(nn.Module):
         for layer in self.layers:
             x = layer(x, encoder_padding_mask=padding_mask) * nonpadding_mask_TB
             hiddens.append(x)
-        if self.use_last_norm:
+        # NOTE: layer_norm is None iff use_last_norm is False
+        if self.layer_norm is not None:
             x = self.layer_norm(x) * nonpadding_mask_TB
         x = x.transpose(0, 1)  # [B, T, C]
         return x
@@ -753,23 +793,23 @@ class FFTBlocks(nn.Module):
 class FFTBlocksEncoder(BaseModel):
     def __init__(
         self,
-        in_dim,
-        out_dim,
-        hidden_dim,
-        num_layers=2,
-        ffn_kernel_size=9,
-        dropout=0.1,
-        num_heads=2,
-        use_pos_embed=True,
-        use_last_norm=True,
-        norm="ln",
-        use_pos_embed_alpha=True,
-        reduction_factor=1,
-        downsample_by_conv=True,
+        in_dim: int,
+        out_dim: int,
+        hidden_dim: int,
+        num_layers: int = 2,
+        ffn_kernel_size: int = 9,
+        dropout: float = 0.1,
+        num_heads: int = 2,
+        use_pos_embed: bool = True,
+        use_last_norm: bool = True,
+        norm: str = "ln",
+        use_pos_embed_alpha: bool = True,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = True,
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-    ):
+        embed_dim: int | None = None,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -779,7 +819,7 @@ class FFTBlocksEncoder(BaseModel):
         self.embed_dim = embed_dim
         self.reduction_factor = reduction_factor
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -813,7 +853,9 @@ class FFTBlocksEncoder(BaseModel):
         )
         self.fc_out = nn.Linear(hidden_dim, out_dim * reduction_factor)
 
-    def forward(self, x, lengths, y=None):
+    def forward(
+        self, x: torch.Tensor, lengths: torch.Tensor, y: torch.Tensor | None = None
+    ) -> torch.Tensor:
         if self.embed_dim is not None:
             x_first, x_ph_onehot, x_last = torch.split(
                 x,
@@ -827,6 +869,7 @@ class FFTBlocksEncoder(BaseModel):
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
             assert (x_ph_onehot.sum(-1) <= 1).all()
+            assert self.emb is not None and self.fc_in is not None
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         # Adjust lengths based on the reduction factor

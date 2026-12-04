@@ -10,7 +10,14 @@ from nnsvs.util import init_seed
 
 
 class MDN(nn.Module):
-    def __init__(self, in_dim, hidden_dim, out_dim, num_layers=1, num_gaussians=30):
+    def __init__(
+        self,
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 1,
+        num_gaussians: int = 30,
+    ) -> None:
         super().__init__()
         self.first_linear = nn.Linear(in_dim, hidden_dim)
         self.hidden_layers = nn.ModuleList(
@@ -19,7 +26,10 @@ class MDN(nn.Module):
         self.tanh = nn.Tanh()
         self.mdn = mdn.MDNLayer(hidden_dim, out_dim, num_gaussians=num_gaussians)
 
-    def forward(self, x, lengths=None):
+    def forward(
+        self, x: torch.Tensor, lengths: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+
         out = self.tanh(self.first_linear(x))
         for hl in self.hidden_layers:
             out = self.tanh(hl(out))
@@ -28,7 +38,7 @@ class MDN(nn.Module):
 
 class TestMDN(unittest.TestCase):
     @classmethod
-    def setUpClass(self):
+    def setUpClass(self) -> None:
         init_seed(42)
 
         # generate data
@@ -72,7 +82,7 @@ class TestMDN(unittest.TestCase):
         learning_rate = 0.008
         self.opt = optim.Adam(self.model.parameters(), lr=learning_rate)
 
-    def test_mdn_loss(self):
+    def test_mdn_loss(self) -> None:
         # wrap up the inverse data as Variables
         x = torch.from_numpy(
             self.x_train_inv.reshape(self.batch_size, -1, self.d_in)
@@ -89,7 +99,7 @@ class TestMDN(unittest.TestCase):
             loss.backward()
             self.opt.step()
 
-    def test_mdn_get_most_probable_sigma_and_mu(self):
+    def test_mdn_get_most_probable_sigma_and_mu(self) -> None:
         self.test_mdn_loss()
 
         pi, sigma, mu = self.model(
@@ -107,7 +117,7 @@ class TestMDN(unittest.TestCase):
                 f"sample: {sample}, lower_limit: {lower_limit}, upper_limit: {upper_limit}"
             )
 
-    def test_mdn_get_sample(self):
+    def test_mdn_get_sample(self) -> None:
         self.test_mdn_loss()
 
         pi, sigma, mu = self.model(

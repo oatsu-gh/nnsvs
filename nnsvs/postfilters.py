@@ -1,13 +1,23 @@
+from collections.abc import Sequence
+from typing import Literal
+
 import numpy as np
 import torch
 from torch import nn
 
-from nnsvs.base import BaseModel
+from nnsvs.base import BaseModel, Lengths
 from nnsvs.multistream import split_streams
 from nnsvs.util import init_weights
 
+PaddingMode = Literal["zeros", "reflect", "replicate", "circular"]
 
-def variance_scaling(gv, feats, offset=2, note_frame_indices=None):
+
+def variance_scaling(
+    gv: np.ndarray,
+    feats: np.ndarray,
+    offset: int = 2,
+    note_frame_indices: np.ndarray | None = None,
+) -> np.ndarray:
     """Variance scaling method to enhance synthetic speech quality
 
     Method proposed in :cite:t:`silen2012ways`.
@@ -59,7 +69,13 @@ class MovingAverage1d(nn.Conv1d):
 
     """
 
-    def __init__(self, in_channels, out_channels, kernel_size, padding_mode="reflect"):
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        padding_mode: PaddingMode = "reflect",
+    ) -> None:
         # NOTE: process each channel independently by setting groups=in_channels
         super().__init__(
             in_channels,
@@ -94,15 +110,15 @@ class Conv2dPostFilter(BaseModel):
 
     def __init__(
         self,
-        in_dim=None,
-        channels=128,
-        kernel_size=(5, 5),
-        init_type="kaiming_normal",
-        noise_scale=1.0,
-        noise_type="bin_wise",
-        padding_mode="zeros",
-        smoothing_width=-1,
-    ):
+        in_dim: int | None = None,
+        channels: int = 128,
+        kernel_size: Sequence[int] = (5, 5),
+        init_type: str = "kaiming_normal",
+        noise_scale: float = 1.0,
+        noise_type: str = "bin_wise",
+        padding_mode: PaddingMode = "zeros",
+        smoothing_width: int = -1,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.noise_type = noise_type
@@ -110,8 +126,8 @@ class Conv2dPostFilter(BaseModel):
         C = channels
         self.smoothing_width = smoothing_width
         assert len(kernel_size) == 2
-        ks = np.asarray(list(kernel_size))
-        padding = (ks - 1) // 2
+        ks = (int(kernel_size[0]), int(kernel_size[1]))
+        padding = ((ks[0] - 1) // 2, (ks[1] - 1) // 2)
         self.conv1 = nn.Sequential(
             nn.Conv2d(
                 2,
@@ -140,6 +156,7 @@ class Conv2dPostFilter(BaseModel):
 
         if self.noise_type == "frame_wise":
             # noise: (B, T, 1)
+            assert in_dim is not None
             self.fc = nn.Linear(1, in_dim)
         elif self.noise_type == "bin_wise":
             # noise: (B, T, C)
@@ -149,7 +166,13 @@ class Conv2dPostFilter(BaseModel):
 
         init_weights(self, init_type)
 
-    def forward(self, x, lengths=None, y=None, is_inference=False):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+        is_inference: bool = False,
+    ) -> torch.Tensor:
         """Forward step
 
         Args:
@@ -167,6 +190,7 @@ class Conv2dPostFilter(BaseModel):
             z = torch.randn_like(x).squeeze(1).transpose(1, 2) * self.noise_scale
             # Apply moving average filter at inference time only
             if is_inference and self.smoothing_width > 0:
+                assert self.in_dim is not None
                 ave_filt = MovingAverage1d(
                     self.in_dim, self.in_dim, self.smoothing_width
                 ).to(x.device)
@@ -183,6 +207,7 @@ class Conv2dPostFilter(BaseModel):
             # (B, 1, T, 1)
             z = z.unsqueeze(-1)
             # (B, 1, T, C)
+            assert self.fc is not None
             z = self.fc(z)
 
         x_syn = x
@@ -198,7 +223,9 @@ class Conv2dPostFilter(BaseModel):
 
         return out
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
         return self(x, lengths, is_inference=True)
 
 
@@ -220,13 +247,13 @@ class MultistreamPostFilter(BaseModel):
 
     def __init__(
         self,
-        mgc_postfilter: nn.Module,
-        bap_postfilter: nn.Module,
-        lf0_postfilter: nn.Module,
-        stream_sizes: list,
+        mgc_postfilter: BaseModel | None,
+        bap_postfilter: BaseModel | None,
+        lf0_postfilter: BaseModel | None,
+        stream_sizes: list[int],
         mgc_offset: int = 2,
         bap_offset: int = 0,
-    ):
+    ) -> None:
         super().__init__()
         self.mgc_postfilter = mgc_postfilter
         self.bap_postfilter = bap_postfilter
@@ -235,7 +262,13 @@ class MultistreamPostFilter(BaseModel):
         self.mgc_offset = mgc_offset
         self.bap_offset = bap_offset
 
-    def forward(self, x, lengths=None, y=None, is_inference=False):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+        is_inference: bool = False,
+    ) -> torch.Tensor:
         """Forward step
 
         Each feature stream is processed independently.
@@ -309,25 +342,33 @@ class MultistreamPostFilter(BaseModel):
 
         return out
 
-    def inference(self, x, lengths):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
         return self(x, lengths, is_inference=True)
 
 
 class MelF0MultistreamPostFilter(BaseModel):
     def __init__(
         self,
-        mel_postfilter: nn.Module,
-        lf0_postfilter: nn.Module,
-        stream_sizes: list,
+        mel_postfilter: BaseModel | None,
+        lf0_postfilter: BaseModel | None,
+        stream_sizes: list[int],
         mel_offset: int = 0,
-    ):
+    ) -> None:
         super().__init__()
         self.mel_postfilter = mel_postfilter
         self.lf0_postfilter = lf0_postfilter
         self.stream_sizes = stream_sizes
         self.mel_offset = mel_offset
 
-    def forward(self, x, lengths=None, y=None, is_inference=False):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+        is_inference: bool = False,
+    ) -> torch.Tensor:
         """Forward step
 
         Each feature stream is processed independently.
@@ -372,19 +413,21 @@ class MelF0MultistreamPostFilter(BaseModel):
 
         return out
 
-    def inference(self, x, lengths):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
         return self(x, lengths, is_inference=True)
 
 
 class _PadConv2dPostFilter(BaseModel):
     def __init__(
         self,
-        in_dim=None,
-        channels=128,
-        kernel_size=5,
-        init_type="kaiming_normal",
-        padding_side="left",
-    ):
+        in_dim: int | None = None,
+        channels: int = 128,
+        kernel_size: int = 5,
+        init_type: str = "kaiming_normal",
+        padding_side: str = "left",
+    ) -> None:
         super().__init__()
         assert not isinstance(kernel_size, list)
         C = channels
@@ -433,11 +476,14 @@ class _PadConv2dPostFilter(BaseModel):
             C + 1, 1, kernel_size=(ks, 1), padding=(padding, 0), padding_mode="reflect"
         )
 
+        assert in_dim is not None
         self.fc = nn.Linear(1, in_dim)
 
         init_weights(self, init_type)
 
-    def forward(self, x, z, lengths=None):
+    def forward(
+        self, x: torch.Tensor, z: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
         # (B, T, C) -> (B, 1, T, C):
         x = x.unsqueeze(1)
         z = z.unsqueeze(1)
@@ -474,13 +520,13 @@ class MultistreamConv2dPostFilter(nn.Module):
 
     def __init__(
         self,
-        in_dim=None,
-        channels=128,
-        kernel_size=5,
-        init_type="kaiming_normal",
-        noise_scale=1.0,
-        stream_sizes=(8, 20, 30),
-    ):
+        in_dim: int | None = None,
+        channels: int = 128,
+        kernel_size: int = 5,
+        init_type: str = "kaiming_normal",
+        noise_scale: float = 1.0,
+        stream_sizes: Sequence[int] = (8, 20, 30),
+    ) -> None:
         super().__init__()
         assert len(stream_sizes) == 3
         self.padding = (kernel_size - 1) // 2
@@ -509,7 +555,12 @@ class MultistreamConv2dPostFilter(nn.Module):
             padding_side="right",
         )
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         assert x.shape[-1] == sum(self.stream_sizes)
 
         # (B, T, C)

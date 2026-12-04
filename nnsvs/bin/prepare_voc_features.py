@@ -16,12 +16,12 @@ from nnsvs.util import get_world_stream_info, load_utt_list
 
 
 def _prepare_voc_features(
-    in_dir,
-    out_dir,
-    utt_id,
-    num_windows,
-    stream_sizes,
-    has_dynamic_features,
+    in_dir: str,
+    out_dir: str,
+    utt_id: str,
+    num_windows: int,
+    stream_sizes: list[int],
+    has_dynamic_features: list[bool],
 ) -> None:
     feats = np.load(join(in_dir, utt_id + "-feats.npy"))
     in_wave_path = join(in_dir, utt_id + "-wave.npy")
@@ -102,7 +102,7 @@ def my_app(config: DictConfig) -> None:
             future.result()
 
 
-def entry():
+def entry() -> None:
     my_app()  # pylint: disable=no-value-for-parameter
 
 

@@ -1,11 +1,15 @@
+from typing import Any
+
 import pytest
 import torch
 
+from nnsvs.base import BaseModel
 from nnsvs.postfilters import Conv2dPostFilter, MovingAverage1d, MultistreamPostFilter
 from nnsvs.util import init_seed
 
 
-def _test_model_impl(model, in_dim):
+def _test_model_impl(model: BaseModel, in_dim: int) -> None:
+
     B = 4
     T = 100
     init_seed(B * T)
@@ -22,8 +26,8 @@ def _test_model_impl(model, in_dim):
 
 
 @pytest.mark.parametrize("noise_type", ["bin_wise", "frame_wise"])
-def test_conv2d_postfilter(noise_type):
-    params = {
+def test_conv2d_postfilter(noise_type: str) -> None:
+    params: dict[str, Any] = {
         "in_dim": 60,
         "channels": 8,
         "kernel_size": (3, 3),
@@ -38,16 +42,16 @@ def test_conv2d_postfilter(noise_type):
 
 @pytest.mark.parametrize("mgc_offset", [0, 1, 2])
 @pytest.mark.parametrize("bap_offset", [0, 1])
-def test_multistream_postfilter(mgc_offset, bap_offset):
-    params = {
+def test_multistream_postfilter(mgc_offset: int, bap_offset: int) -> None:
+    params: dict[str, Any] = {
         "channels": 8,
         "kernel_size": (3, 3),
         "padding_mode": "zeros",
         "noise_type": "frame_wise",
         "init_type": "none",
     }
-    mgc_postfilter = Conv2dPostFilter(**{**params, "in_dim": 60 - mgc_offset})
-    bap_postfilter = Conv2dPostFilter(**{**params, "in_dim": 5 - bap_offset})
+    mgc_postfilter = Conv2dPostFilter(**params, in_dim=60 - mgc_offset)
+    bap_postfilter = Conv2dPostFilter(**params, in_dim=5 - bap_offset)
 
     # (mgc, lf0, vuv, bap)
     stream_sizes = [60, 1, 1, 5]
@@ -64,7 +68,7 @@ def test_multistream_postfilter(mgc_offset, bap_offset):
 
 
 @pytest.mark.parametrize("kernel_size", [1, 3, 5])
-def test_moving_average_filter(kernel_size):
+def test_moving_average_filter(kernel_size: int) -> None:
     T = 1000
     C = 4
     filt = MovingAverage1d(C, C, kernel_size)

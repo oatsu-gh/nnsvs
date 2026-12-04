@@ -26,7 +26,7 @@ full_files = sorted(glob(join(config["out_dir"], "generated_full_round", "*.lab"
 dst_dir = join(config["out_dir"], "full_dtw")
 os.makedirs(dst_dir, exist_ok=True)
 
-for mono, full in tqdm(zip(mono_files, full_files)):
+for mono, full in tqdm(zip(mono_files, full_files, strict=False)):
     m, f = hts.load(mono), hts.load(full)
     assert len(m) == len(f)
     f.start_times = m.start_times
@@ -54,9 +54,9 @@ for name in ["full_dtw", "generated_full_round", "generated_mono_round"]:
             force_split_threshold=config["force_split_threshold"],
         )
         if name == "full_dtw":
-            d = []
-            for seg in base_segments:
-                d.append((seg.end_times[-1] - seg.start_times[0]) * 1e-7)
+            d = [
+                (seg.end_times[-1] - seg.start_times[0]) * 1e-7 for seg in base_segments
+            ]
             lengths[utt_id] = d
 
         lab = hts.load(files[idx])
@@ -64,7 +64,7 @@ for name in ["full_dtw", "generated_full_round", "generated_mono_round"]:
         #        print("{}: len:{}".format(base, len(base_lab)))
         assert len(lab) == len(base_lab)
         segments = []
-        for s, e in zip(start_indices, end_indices):
+        for s, e in zip(start_indices, end_indices, strict=False):
             segments.append(lab[s : e + 1])
 
         dst_dir = join(config["out_dir"], f"{name}_seg")

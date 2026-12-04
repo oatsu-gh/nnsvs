@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 import torch
 
@@ -12,7 +14,7 @@ from .util import _test_model_impl
 
 
 @pytest.mark.parametrize("use_pos_embed", [False, True])
-def test_fftblocks(use_pos_embed):
+def test_fftblocks(use_pos_embed: bool) -> None:
     model = FFTBlocks(16, 2, use_pos_embed=use_pos_embed)
     B = 4
     T = 100
@@ -25,8 +27,8 @@ def test_fftblocks(use_pos_embed):
 
 @pytest.mark.parametrize("reduction_factor", [1, 4])
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
-def test_fs2(reduction_factor, downsample_by_conv):
-    params = {
+def test_fs2(reduction_factor: int, downsample_by_conv: bool) -> None:
+    params: dict[str, Any] = {
         "in_dim": 86,
         "hidden_dim": 16,
         "out_dim": 16,
@@ -40,7 +42,7 @@ def test_fs2(reduction_factor, downsample_by_conv):
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_denoiser():
+def test_denoiser() -> None:
     model = DiffNet(
         in_dim=80,
         encoder_hidden_dim=12,
@@ -56,7 +58,7 @@ def test_denoiser():
 
 
 @pytest.mark.parametrize("pndm_speedup", [None])
-def test_gaussian_diffusion(pndm_speedup):
+def test_gaussian_diffusion(pndm_speedup: int | None) -> None:
     encoder = LSTMEncoder(
         in_dim=60,
         hidden_dim=2,
@@ -65,7 +67,7 @@ def test_gaussian_diffusion(pndm_speedup):
         dropout=0.5,
         init_type="none",
     )
-    params = {
+    params: dict[str, Any] = {
         "in_dim": 60,
         "out_dim": 80,
         "denoise_fn": DiffNet(
@@ -96,8 +98,8 @@ def test_gaussian_diffusion(pndm_speedup):
 
 
 @pytest.mark.parametrize("pndm_speedup", [None])
-def test_gaussian_diffusion_with_encoder(pndm_speedup):
-    params = {
+def test_gaussian_diffusion_with_encoder(pndm_speedup: int | None) -> None:
+    params: dict[str, Any] = {
         "in_dim": 60,
         "out_dim": 80,
         "denoise_fn": DiffNet(
@@ -123,7 +125,8 @@ def test_gaussian_diffusion_with_encoder(pndm_speedup):
     B = 4
     T = 100
     init_seed(B * T)
-    x = torch.rand(B, T, model.encoder.in_dim)
+    x = torch.rand(B, T, model.encoder.in_dim)  # ty: ignore[invalid-argument-type, missing-union-attribute]  # encoder is an optional nn.Module
+
     y = torch.rand(B, T, model.out_dim)
     lengths = torch.Tensor([T] * B).long()
     noise, x_recon = model(x, lengths, y)

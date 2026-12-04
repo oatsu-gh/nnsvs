@@ -1,5 +1,8 @@
+import logging
+from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import hydra
 import mlflow
@@ -8,14 +11,20 @@ import torch.distributed as dist
 from hydra.utils import to_absolute_path
 from omegaconf import DictConfig
 from torch import nn
-from torch.cuda.amp import autocast
+from torch.amp import GradScaler, autocast
 from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.optim import Optimizer
+from torch.optim.lr_scheduler import LRScheduler
+from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
+from torch.utils.tensorboard import SummaryWriter
 
 from nnsvs.base import PredictionType
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu, mdn_loss
 from nnsvs.multistream import split_streams
 from nnsvs.svs import load_vocoder
 from nnsvs.train_util import (
+    Model,
     check_resf0_config,
     collate_fn_default,
     collate_fn_random_segments,
@@ -28,30 +37,36 @@ from nnsvs.train_util import (
     save_configs,
     setup,
 )
-from nnsvs.util import PyTorchStandardScaler, make_non_pad_mask, make_pad_mask
+from nnsvs.util import (
+    MinMaxScaler,
+    PyTorchStandardScaler,
+    StandardScaler,
+    make_non_pad_mask,
+    make_pad_mask,
+)
 
 
 def train_step(
-    logger,
-    model,
-    model_config,
-    optim_config,
-    optimizer,
-    grad_scaler,
-    train,
-    in_feats,
-    out_feats,
-    lengths,
-    out_scaler,
-    feats_criterion="mse",
-    pitch_reg_dyn_ws=1.0,
-    pitch_reg_weight=1.0,
-    stream_wise_loss=False,
-    stream_weights=None,
-):
+    logger: logging.Logger,
+    model: Model,
+    model_config: DictConfig,
+    optim_config: DictConfig,
+    optimizer: Optimizer,
+    grad_scaler: GradScaler | None,
+    train: bool,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    out_scaler: PyTorchStandardScaler,
+    feats_criterion: str = "mse",
+    pitch_reg_dyn_ws: torch.Tensor | float = 1.0,
+    pitch_reg_weight: float = 1.0,
+    stream_wise_loss: bool = False,
+    stream_weights: list[float] | None = None,
+) -> tuple[torch.Tensor, dict[str, float | torch.Tensor]]:
     model.train() if train else model.eval()
     optimizer.zero_grad()
-    log_metrics = {}
+    log_metrics: dict[str, float | torch.Tensor] = {}
 
     if feats_criterion in ["l2", "mse"]:
         criterion = nn.MSELoss(reduction="none")
@@ -62,14 +77,14 @@ def train_step(
 
     prediction_type = (
         model.module.prediction_type()
-        if isinstance(model, nn.DataParallel) or isinstance(model, DDP)
+        if isinstance(model, (nn.DataParallel, DDP))
         else model.prediction_type()
     )
 
     # Run forward
-    with autocast(enabled=grad_scaler is not None):
+    with autocast("cuda", enabled=grad_scaler is not None):
         outs = model(in_feats, lengths, out_feats)
-        if model.has_residual_lf0_prediction():
+        if model.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped model
             pred_out_feats, lf0_residual = outs
         else:
             pred_out_feats, lf0_residual = outs, None
@@ -80,7 +95,7 @@ def train_step(
 
     # Compute loss
     if prediction_type == PredictionType.MULTISTREAM_HYBRID:
-        loss_feats = 0
+        loss_feats: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
         streams = split_streams(out_feats, model_config.stream_sizes)
         assert len(streams) == len(pred_out_feats)
         if stream_wise_loss:
@@ -91,7 +106,9 @@ def train_step(
             weights = [None] * len(streams)
             N = 0
 
-        for pred_stream, stream, sw in zip(pred_out_feats, streams, weights):
+        for pred_stream, stream, sw in zip(
+            pred_out_feats, streams, weights, strict=False
+        ):
             # DDPM
             if isinstance(pred_stream, tuple) and len(pred_stream) == 2:
                 noise, x_recon = pred_stream
@@ -109,18 +126,18 @@ def train_step(
                 # (B, max(T)) or (B, max(T), D_out)
                 mask_ = mask if len(pi.shape) == 4 else mask.squeeze(-1)
                 # Compute loss and apply mask
-                with autocast(enabled=grad_scaler is not None):
+                with autocast("cuda", enabled=grad_scaler is not None):
                     loss_feats_ = mdn_loss(
                         pi, sigma, mu, stream, reduce=False
                     ).masked_select(mask_)
                     if stream_wise_loss:
-                        loss_feats += sw * loss_feats_.mean()
+                        loss_feats += sw * loss_feats_.mean()  # ty: ignore[unsupported-operator]  # sw is a Tensor here
                     else:
                         loss_feats += loss_feats_.sum()
                         N += len(loss_feats_.view(-1))
             else:
                 # non-MDN
-                with autocast(enabled=grad_scaler is not None):
+                with autocast("cuda", enabled=grad_scaler is not None):
                     loss_feats_ = criterion(
                         pred_stream.masked_select(mask), stream.masked_select(mask)
                     )
@@ -138,15 +155,15 @@ def train_step(
         # (B, max(T)) or (B, max(T), D_out)
         mask_ = mask if len(pi.shape) == 4 else mask.squeeze(-1)
         # Compute loss and apply mask
-        with autocast(enabled=grad_scaler is not None):
+        with autocast("cuda", enabled=grad_scaler is not None):
             loss_feats = mdn_loss(pi, sigma, mu, out_feats, reduce=False)
             loss_feats = loss_feats.masked_select(mask_).mean()
     else:
-        with autocast(enabled=grad_scaler is not None):
+        with autocast("cuda", enabled=grad_scaler is not None):
             if not isinstance(pred_out_feats, list):
                 # NOTE: treat as multiple predictions
                 pred_out_feats = [pred_out_feats]
-            loss_feats = 0
+            loss_feats: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
             for pred_out_feats_ in pred_out_feats:
                 if stream_wise_loss:
                     weights = get_stream_weight(
@@ -160,8 +177,10 @@ def train_step(
                     streams = [out_feats]
                     pred_streams = [pred_out_feats_]
                     weights = [1.0]
-                for pred_stream, stream, sw in zip(pred_streams, streams, weights):
-                    with autocast(enabled=grad_scaler is not None):
+                for pred_stream, stream, sw in zip(
+                    pred_streams, streams, weights, strict=False
+                ):
+                    with autocast("cuda", enabled=grad_scaler is not None):
                         loss_feats += (
                             sw
                             * criterion(
@@ -174,9 +193,9 @@ def train_step(
     # NOTE: l1 loss seems to be better than mse loss in my experiments
     # we could use l2 loss as suggested in the sinsy's paper
     if pitch_reg_weight > 0.0 and lf0_residual is not None:
-        with autocast(enabled=grad_scaler is not None):
+        with autocast("cuda", enabled=grad_scaler is not None):
             if isinstance(lf0_residual, list):
-                loss_pitch = 0
+                loss_pitch: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
                 for lf0_residual_ in lf0_residual:
                     loss_pitch += (
                         (pitch_reg_dyn_ws * lf0_residual_.abs())
@@ -277,23 +296,23 @@ def train_step(
 
 
 def train_loop(
-    config,
-    logger,
-    device,
-    model,
-    optimizer,
-    lr_scheduler,
-    grad_scaler,
-    data_loaders,
-    samplers,
-    writer,
-    in_scaler,
-    out_scaler,
-    use_mlflow,
-    vocoder=None,
-    vocoder_in_scaler=None,
-    vocoder_config=None,
-):
+    config: DictConfig,
+    logger: logging.Logger,
+    device: torch.device,
+    model: Model,
+    optimizer: Optimizer,
+    lr_scheduler: LRScheduler,
+    grad_scaler: GradScaler | None,
+    data_loaders: dict[str, DataLoader],
+    samplers: dict[str, DistributedSampler | None],
+    writer: SummaryWriter | None,
+    in_scaler: MinMaxScaler,
+    out_scaler: PyTorchStandardScaler,
+    use_mlflow: bool,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None = None,
+    vocoder_config: DictConfig | None = None,
+) -> float:
     out_dir = Path(to_absolute_path(config.train.out_dir))
     best_dev_loss = torch.finfo(torch.float32).max
     last_dev_loss = torch.finfo(torch.float32).max
@@ -322,7 +341,7 @@ def train_loop(
 
     if dist.is_initialized() and dist.get_rank() != 0:
 
-        def tqdm(x, **kwargs):
+        def tqdm(x: Iterable, **kwargs: object) -> Iterable:
             return x
 
     else:
@@ -330,14 +349,15 @@ def train_loop(
 
     train_iter = 1
     for epoch in tqdm(range(1, config.train.nepochs + 1)):
-        for phase in data_loaders.keys():
+        for phase in data_loaders:
             train = phase.startswith("train")
             # schedulefree optimizers need to switch between train and eval modes
             if type(optimizer).__module__.startswith("schedulefree."):
-                optimizer.train() if train else optimizer.eval()
+                optimizer.train() if train else optimizer.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
             # https://pytorch.org/docs/stable/data.html#torch.utils.data.distributed.DistributedSampler
-            if dist.is_initialized() and train and samplers[phase] is not None:
-                samplers[phase].set_epoch(epoch)
+            sampler = samplers[phase]
+            if dist.is_initialized() and train and sampler is not None:
+                sampler.set_epoch(epoch)
             running_loss = 0
             running_metrics = {}
             evaluated = False
@@ -456,13 +476,13 @@ def train_loop(
     logger.info("The best loss was %s", best_dev_loss)
     if use_mlflow:
         mlflow.log_metric("best_dev_loss", best_dev_loss, step=epoch)
-        mlflow.log_artifacts(out_dir)
+        mlflow.log_artifacts(str(out_dir))
 
     return last_dev_loss
 
 
 @hydra.main(config_path="conf/train_acoustic", config_name="config")
-def my_app(config: DictConfig) -> None:
+def my_app(config: DictConfig) -> float:
     if "max_time_frames" in config.data and config.data.max_time_frames > 0:
         collate_fn = partial(
             collate_fn_random_segments, max_time_frames=config.data.max_time_frames
@@ -507,7 +527,9 @@ def my_app(config: DictConfig) -> None:
         vocoder, vocoder_in_scaler, vocoder_config = None, None, None
 
     check_resf0_config(logger, model, config, in_scaler, out_scaler)
+    assert in_scaler is not None
 
+    assert out_scaler is not None
     out_scaler = PyTorchStandardScaler(
         torch.from_numpy(out_scaler.mean_), torch.from_numpy(out_scaler.scale_)
     ).to(device)
@@ -560,7 +582,7 @@ def my_app(config: DictConfig) -> None:
     return last_dev_loss
 
 
-def entry():
+def entry() -> None:
     my_app()
 
 

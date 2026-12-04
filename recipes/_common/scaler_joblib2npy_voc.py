@@ -16,7 +16,7 @@ from nnsvs.multistream import get_static_features
 from nnsvs.util import get_world_stream_info
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="joblib scaler to npy files")
     parser.add_argument("input_file", type=str, help="input file")
     parser.add_argument("out_dir", type=str, help="out directory")

@@ -19,14 +19,16 @@ import torch.nn as nn
 class AdaptiveWindowing(nn.Module):
     """CheapTrick F0 adptive windowing module."""
 
+    window: torch.Tensor
+
     def __init__(
         self,
-        sampling_rate,
-        hop_size,
-        fft_size,
-        f0_floor,
-        f0_ceil,
-    ):
+        sampling_rate: int,
+        hop_size: int,
+        fft_size: int,
+        f0_floor: int,
+        f0_ceil: int,
+    ) -> None:
         """Initialize AdaptiveWindowing module.
 
         Args:
@@ -59,7 +61,9 @@ class AdaptiveWindowing(nn.Module):
             average = torch.sum(window * window).pow(0.5)
             self.window[f0] = window / average
 
-    def forward(self, x, f, power=False):
+    def forward(
+        self, x: torch.Tensor, f: torch.Tensor, power: bool = False
+    ) -> torch.Tensor:
         """Calculate forward propagation.
 
         Args:
@@ -86,14 +90,17 @@ class AdaptiveWindowing(nn.Module):
 class AdaptiveLiftering(nn.Module):
     """CheapTrick F0 adptive windowing module."""
 
+    smoothing_lifter: torch.Tensor
+    compensation_lifter: torch.Tensor
+
     def __init__(
         self,
-        sampling_rate,
-        fft_size,
-        f0_floor,
-        f0_ceil,
-        q1=-0.15,
-    ):
+        sampling_rate: int,
+        fft_size: int,
+        f0_floor: int,
+        f0_ceil: int,
+        q1: float = -0.15,
+    ) -> None:
         """Initialize AdaptiveLiftering module.
 
         Args:
@@ -133,7 +140,9 @@ class AdaptiveLiftering(nn.Module):
             self.smoothing_lifter[f0] = smoothing_lifter
             self.compensation_lifter[f0] = compensation_lifter
 
-    def forward(self, x, f, elim_0th=False):
+    def forward(
+        self, x: torch.Tensor, f: torch.Tensor, elim_0th: bool = False
+    ) -> torch.Tensor:
         """Calculate forward propagation.
 
         Args:
@@ -171,14 +180,14 @@ class CheapTrick(nn.Module):
 
     def __init__(
         self,
-        sampling_rate,
-        hop_size,
-        fft_size,
-        f0_floor=70,
-        f0_ceil=340,
-        uv_threshold=0,
-        q1=-0.15,
-    ):
+        sampling_rate: int,
+        hop_size: int,
+        fft_size: int,
+        f0_floor: int = 70,
+        f0_ceil: int = 340,
+        uv_threshold: float = 0,
+        q1: float = -0.15,
+    ) -> None:
         """Initialize AdaptiveLiftering module.
 
         Args:
@@ -214,7 +223,13 @@ class CheapTrick(nn.Module):
             q1,
         )
 
-    def forward(self, x, f, power=False, elim_0th=False):
+    def forward(
+        self,
+        x: torch.Tensor,
+        f: torch.Tensor,
+        power: bool = False,
+        elim_0th: bool = False,
+    ) -> torch.Tensor:
         """Calculate forward propagation.
 
         Args:

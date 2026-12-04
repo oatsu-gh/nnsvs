@@ -16,21 +16,21 @@ class LayerNorm(torch.nn.LayerNorm):
 
     """
 
-    def __init__(self, nout, dim=-1):
+    def __init__(self, nout: int, dim: int = -1) -> None:
         """Construct an LayerNorm object."""
         super().__init__(nout, eps=1e-12)
         self.dim = dim
 
-    def forward(self, x):
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
         """Apply layer normalization.
 
         Args:
-            x (torch.Tensor): Input tensor.
+            input (torch.Tensor): Input tensor.
 
         Returns:
             torch.Tensor: Normalized tensor.
 
         """
         if self.dim == -1:
-            return super().forward(x)
-        return super().forward(x.transpose(self.dim, -1)).transpose(self.dim, -1)
+            return super().forward(input)
+        return super().forward(input.transpose(self.dim, -1)).transpose(self.dim, -1)

@@ -2,21 +2,21 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from nnsvs.base import PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
 
 
 def predict_lf0_with_residual(
-    in_feats,
-    out_feats,
-    in_lf0_idx=300,
-    in_lf0_min=5.3936276,
-    in_lf0_max=6.491111,
-    out_lf0_idx=180,
-    out_lf0_mean=5.953093881972361,
-    out_lf0_scale=0.23435173188961034,
-    residual_f0_max_cent=600,
-):
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    in_lf0_idx: int = 300,
+    in_lf0_min: float = 5.3936276,
+    in_lf0_max: float = 6.491111,
+    out_lf0_idx: int = 180,
+    out_lf0_mean: float = 5.953093881972361,
+    out_lf0_scale: float = 0.23435173188961034,
+    residual_f0_max_cent: int = 600,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Predict log-F0 with residual.
 
     Args:
@@ -60,9 +60,16 @@ def predict_lf0_with_residual(
 
 
 def pad_inference(
-    model, x, lengths, reduction_factor, mode="replicate", y=None, mdn=False
-):
-    mod = max(lengths) % reduction_factor
+    model: BaseModel,
+    x: torch.Tensor,
+    lengths: Lengths | None,
+    reduction_factor: int,
+    mode: str = "replicate",
+    y: torch.Tensor | None = None,
+    mdn: bool = False,
+) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    assert lengths is not None
+    mod = int(max(lengths)) % reduction_factor
     pad = reduction_factor - mod
 
     # Pad zeros to the end of the input features
@@ -74,21 +81,21 @@ def pad_inference(
             lengths = lengths.clone()
         else:
             lengths = lengths.copy()
-        lengths = [length + pad for length in lengths]
+        lengths = [length + pad for length in lengths]  # ty: ignore[invalid-assignment]  # same element type as the input
     else:
         x_pad = x
         y_pad = y if y is not None else None
-    y = model(x_pad, lengths, y_pad)
+    out = model(x_pad, lengths, y_pad)
     # Residual F0 prediction: (out, lf0)
     if mdn:
-        assert isinstance(y, tuple) and len(y) == 2
+        assert isinstance(out, tuple) and len(out) == 2
         # NOTE: need to parse per-stream output
         if (
             model.prediction_type() == PredictionType.MULTISTREAM_HYBRID
             and y_pad is not None
         ):
-            if len(y[0]) == 4:
-                mgc, lf0, vuv, bap = y[0]
+            if len(out[0]) == 4:
+                mgc, lf0, vuv, bap = out[0]
                 if isinstance(mgc, tuple) and len(mgc) == 3:
                     mgc = mdn_get_most_probable_sigma_and_mu(*mgc)[1]
                 elif isinstance(mgc, tuple) and len(mgc) == 2:
@@ -103,8 +110,8 @@ def pad_inference(
                     lf0 = lf0[:, :-pad] if lf0.shape[1] > x.shape[1] else lf0
                     vuv = vuv[:, :-pad] if vuv.shape[1] > x.shape[1] else vuv
                 mu = torch.cat([mgc, lf0, vuv, bap], dim=-1)
-            elif len(y[0]) == 3:
-                mel, lf0, vuv = y[0]
+            elif len(out[0]) == 3:
+                mel, lf0, vuv = out[0]
                 if isinstance(mel, tuple) and len(mel) == 3:
                     mel = mdn_get_most_probable_sigma_and_mu(*mel)[1]
                 elif isinstance(mel, tuple) and len(mel) == 2:
@@ -115,21 +122,21 @@ def pad_inference(
                     vuv = vuv[:, :-pad] if vuv.shape[1] > x.shape[1] else vuv
                 mu = torch.cat([mel, lf0, vuv], dim=-1)
             else:
-                raise ValueError(f"Invalid number of streams: {len(y)}")
+                raise ValueError(f"Invalid number of streams: {len(out)}")
             sigma = mu
         else:
-            mu, sigma = y
+            mu, sigma = out
             if pad != 0:
                 mu = mu[:, :-pad]
                 sigma = sigma[:, :-pad]
-        y = (mu, sigma)
+        out = (mu, sigma)
     else:
         if model.has_residual_lf0_prediction():
-            y = y[0]
+            out = out[0]
         # Multiple output: (out, out_fine)
-        if isinstance(y, list):
-            y = y[-1]
+        if isinstance(out, list):
+            out = out[-1]
         if pad != 0:
-            y = y[:, :-pad]
+            out = out[:, :-pad]
 
-    return y
+    return out

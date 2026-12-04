@@ -12,12 +12,15 @@ from logging import getLogger
 
 import h5py
 import numpy as np
+import numpy.typing as npt
 
 # A logger for this file
 logger = getLogger(__name__)
 
 
-def find_files(root_dir, query="*.wav", include_root_dir=True):
+def find_files(
+    root_dir: str, query: str = "*.wav", include_root_dir: bool = True
+) -> list[str]:
     """Find files recursively.
 
     Args:
@@ -30,16 +33,18 @@ def find_files(root_dir, query="*.wav", include_root_dir=True):
 
     """
     files = []
-    for root, dirnames, filenames in os.walk(root_dir, followlinks=True):
-        for filename in fnmatch.filter(filenames, query):
-            files.append(os.path.join(root, filename))
+    for root, _dirnames, filenames in os.walk(root_dir, followlinks=True):
+        files.extend(
+            os.path.join(root, filename)
+            for filename in fnmatch.filter(filenames, query)
+        )
     if not include_root_dir:
         files = [file_.replace(root_dir + "/", "") for file_ in files]
 
     return files
 
 
-def read_hdf5(hdf5_name, hdf5_path):
+def read_hdf5(hdf5_name: str, hdf5_path: str) -> np.ndarray:
     """Read hdf5 dataset.
 
     Args:
@@ -66,7 +71,12 @@ def read_hdf5(hdf5_name, hdf5_path):
     return hdf5_data
 
 
-def write_hdf5(hdf5_name, hdf5_path, write_data, is_overwrite=True):
+def write_hdf5(
+    hdf5_name: str,
+    hdf5_path: str,
+    write_data: npt.ArrayLike,
+    is_overwrite: bool = True,
+) -> None:
     """Write dataset to hdf5.
 
     Args:
@@ -109,7 +119,7 @@ def write_hdf5(hdf5_name, hdf5_path, write_data, is_overwrite=True):
     hdf5_file.close()
 
 
-def check_hdf5(hdf5_name, hdf5_path):
+def check_hdf5(hdf5_name: str, hdf5_path: str) -> bool:
     """Check hdf5 file existence
 
     Args:
@@ -124,13 +134,10 @@ def check_hdf5(hdf5_name, hdf5_path):
         return False
     else:
         with h5py.File(hdf5_name, "r") as f:
-            if hdf5_path in f:
-                return True
-            else:
-                return False
+            return hdf5_path in f
 
 
-def read_txt(file_list):
+def read_txt(file_list: str) -> list[str]:
     """Read .txt file list
 
     Arg:
@@ -145,7 +152,7 @@ def read_txt(file_list):
     return [filename.replace("\n", "") for filename in filenames]
 
 
-def check_filename(list1, list2):
+def check_filename(list1: list[str], list2: list[str]) -> bool:
     """Check the filenames of two list are matched
 
     Arg:
@@ -157,7 +164,7 @@ def check_filename(list1, list2):
 
     """
 
-    def _filename(x):
+    def _filename(x: str) -> str:
         return os.path.basename(x).split(".")[0]
 
     list1 = list(map(_filename, list1))

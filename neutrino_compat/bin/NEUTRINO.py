@@ -29,7 +29,7 @@ import numpy as np
 import requests
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Pretend as if the script is NEUTRINO",
     )
@@ -54,10 +54,12 @@ def get_parser():
     return parser
 
 
-def run_local(args, _):
+def run_local(
+    args: argparse.Namespace, _: logging.Logger
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     import torch
     from nnmnkwii.io import hts
-    from utaupy.utils import ust2hts
+    from utaupy.utils import ust2hts  # ty: ignore[import-not-found]  # optional dependency
 
     from nnsvs.io.hts import full_to_mono
     from nnsvs.svs import NEUTRINO
@@ -116,7 +118,9 @@ def run_local(args, _):
     return f0, mgc, bap
 
 
-def run_api(args, logger):
+def run_api(
+    args: argparse.Namespace, logger: logging.Logger
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     input_file = Path(args.input_file)
     url = args.url[:-1] if args.url[-1] == "/" else args.url
 
@@ -127,35 +131,39 @@ def run_api(args, logger):
     # Upload full-context labels or UST
     if input_file.suffix == ".ust":
         logger.info(f"Uploading UST: {input_file}")
-        res = requests.post(
-            url + "/score/ust/upload",
-            params={
-                "model_id": model_id,
-            },
-            files={
-                "ust": open(input_file, "rb"),
-            },
-        )
+        with open(input_file, "rb") as f:
+            res = requests.post(
+                url + "/score/ust/upload",
+                params={
+                    "model_id": model_id,
+                },
+                files={
+                    "ust": f,
+                },
+            )
     elif input_file.suffix == ".lab":
         logger.info(f"Uploading full_lab: {input_file}")
-        res = requests.post(
-            url + "/score/full/upload",
-            files={
-                "full_lab": open(input_file, "rb"),
-            },
-        )
+        with open(input_file, "rb") as f:
+            res = requests.post(
+                url + "/score/full/upload",
+                files={
+                    "full_lab": f,
+                },
+            )
     if res.status_code != 200:
         raise RuntimeError(f"Failed to upload file: {res.status_code}")
 
     # Upload (possibly modified) timing labels if present
     if Path(args.timing_lab).exists():
         logger.info(f"Uploading timing_lab: {args.timing_lab}")
-        res = requests.post(
-            url + "/score/timing/upload",
-            files={
-                "timing_lab": open(args.timing_lab, "rb"),
-            },
-        )
+        with open(args.timing_lab, "rb") as f:
+            res = requests.post(
+                url + "/score/timing/upload",
+                files={
+                    "timing_lab": f,
+                },
+            )
+
         if res.status_code != 200:
             raise RuntimeError(f"Failed to upload file: {res.status_code}")
     else:
@@ -216,7 +224,7 @@ def run_api(args, logger):
     return f0, mgc, bap
 
 
-def main():
+def main() -> None:
     args = get_parser().parse_args(sys.argv[1:])
 
     start_time = time.time()

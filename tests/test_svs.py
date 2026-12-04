@@ -11,7 +11,7 @@ from nnsvs.util import example_xml_file
 
 @pytest.mark.parametrize("post_filter_type", ["merlin", "gv", "nnsvs", "none"])
 @pytest.mark.parametrize("vocoder_type", ["world"])
-def test_svs(post_filter_type, vocoder_type):
+def test_svs(post_filter_type: str, vocoder_type: str) -> None:
     model_dir = retrieve_pretrained_model("r9y9/yoko_latest")
     engine = SPSVS(model_dir, verbose=100)
 
@@ -27,7 +27,7 @@ def test_svs(post_filter_type, vocoder_type):
     assert np.isfinite(wav).all()
 
 
-def test_svs_options():
+def test_svs_options() -> None:
     model_dir = retrieve_pretrained_model("r9y9/yoko_latest")
     engine = SPSVS(model_dir, verbose=100)
 
@@ -44,7 +44,7 @@ def test_svs_options():
     )
 
 
-def test_segmented_svs():
+def test_segmented_svs() -> None:
     model_dir = retrieve_pretrained_model("r9y9/yoko_latest")
     engine = SPSVS(model_dir, verbose=100)
 
@@ -59,7 +59,7 @@ def test_segmented_svs():
     assert np.isfinite(wav).all()
 
 
-def test_neutrino():
+def test_neutrino() -> None:
     model_dir = retrieve_pretrained_model("r9y9/yoko_latest")
     engine = NEUTRINO(model_dir, verbose=100)
 
@@ -83,7 +83,7 @@ def test_neutrino():
     assert sr == 48000
 
 
-def test_neutrino_phrase():
+def test_neutrino_phrase() -> None:
     model_dir = retrieve_pretrained_model("r9y9/yoko_latest")
     engine = NEUTRINO(model_dir, verbose=100)
 

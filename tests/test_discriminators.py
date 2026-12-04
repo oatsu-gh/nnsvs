@@ -1,11 +1,15 @@
+from typing import Any
+
 import pytest
 import torch
+from torch import nn
 
 from nnsvs.discriminators import Conv2dD
 from nnsvs.util import init_seed
 
 
-def _test_model_impl(model, in_dim):
+def _test_model_impl(model: nn.Module, in_dim: int) -> None:
+
     B = 4
     T = 100
     init_seed(B * T)
@@ -22,8 +26,8 @@ def _test_model_impl(model, in_dim):
 
 
 @pytest.mark.parametrize("padding_mode", ["reflect", "zeros"])
-def test_conv2d(padding_mode):
-    params = {
+def test_conv2d(padding_mode: str) -> None:
+    params: dict[str, Any] = {
         "in_dim": 60,
         "channels": 8,
         "kernel_size": (3, 3),

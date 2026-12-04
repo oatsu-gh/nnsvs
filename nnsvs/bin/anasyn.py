@@ -1,5 +1,6 @@
 import os
 from os.path import join
+from typing import Any, cast
 
 import hydra
 import numpy as np
@@ -12,28 +13,30 @@ from scipy.io import wavfile
 from tqdm.auto import tqdm
 
 from nnsvs.dsp import bandpass_filter
-from nnsvs.gen import gen_world_params
+from nnsvs.gen import OutScaler, gen_world_params
 from nnsvs.logger import getLogger
 from nnsvs.multistream import get_static_stream_sizes, split_streams
 from nnsvs.svs import load_vocoder
 from nnsvs.util import init_seed, load_utt_list
 
+logger = None
+
 
 @torch.no_grad()
 def anasyn(
-    device,
-    acoustic_features,
-    acoustic_config,
-    vocoder=None,
-    vocoder_config=None,
-    vocoder_in_scaler=None,
-    sample_rate=48000,
-    frame_period=5,
-    vuv_threshold=0.5,
-    use_world_codec=True,
-    feature_type="world",
-    vocoder_type="world",
-):
+    device: torch.device,
+    acoustic_features: np.ndarray,
+    acoustic_config: DictConfig,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_config: DictConfig | None = None,
+    vocoder_in_scaler: OutScaler | None = None,
+    sample_rate: int = 48000,
+    frame_period: float = 5,
+    vuv_threshold: float = 0.5,
+    use_world_codec: bool = True,
+    feature_type: str = "world",
+    vocoder_type: str = "world",
+) -> np.ndarray:
     static_stream_sizes = get_static_stream_sizes(
         acoustic_config.stream_sizes,
         acoustic_config.has_dynamic_features,
@@ -63,7 +66,7 @@ def anasyn(
             vuv_threshold=vuv_threshold,
             use_world_codec=use_world_codec,
         )
-        wav = pyworld.synthesize(
+        wav = pyworld.synthesize(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             f0,
             spectrogram,
             aperiodicity,
@@ -71,6 +74,7 @@ def anasyn(
             frame_period,
         )
     elif vocoder_type == "pwg":
+        assert vocoder_in_scaler is not None
         # NOTE: So far vocoder models are trained on binary V/UV features
         vuv = (vuv > vuv_threshold).astype(np.float32)
         if feature_type == "world":
@@ -95,8 +99,9 @@ def anasyn(
             )
         wav = vocoder.inference(voc_inp).view(-1).to("cpu").numpy()
     elif vocoder_type == "usfgan":
+        assert vocoder_config is not None and vocoder_in_scaler is not None
         if feature_type == "world":
-            fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)
+            fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             use_mcep_aperiodicity = bap.shape[-1] > 5
             if use_mcep_aperiodicity:
                 mcep_aperiodicity_order = bap.shape[-1] - 1
@@ -107,7 +112,7 @@ def anasyn(
                     alpha=alpha,
                 )
             else:
-                aperiodicity = pyworld.decode_aperiodicity(
+                aperiodicity = pyworld.decode_aperiodicity(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.ascontiguousarray(bap).astype(np.float64), sample_rate, fftlen
                 )
             # fill aperiodicity with ones for unvoiced regions
@@ -122,7 +127,7 @@ def anasyn(
                     alpha=alpha,
                 )
             else:
-                bap = pyworld.code_aperiodicity(aperiodicity, sample_rate).astype(
+                bap = pyworld.code_aperiodicity(aperiodicity, sample_rate).astype(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.float32
                 )
 
@@ -150,7 +155,7 @@ def anasyn(
     return wav
 
 
-def post_process(wav, sample_rate):
+def post_process(wav: np.ndarray, sample_rate: int) -> np.ndarray:
     wav = bandpass_filter(wav, sample_rate)
 
     if np.max(wav) > 10:
@@ -176,7 +181,9 @@ def my_app(config: DictConfig) -> None:
     else:
         device = torch.device(config.device)
 
-    acoustic_config = OmegaConf.load(to_absolute_path(config.acoustic.model_yaml))
+    acoustic_config = cast(
+        DictConfig, OmegaConf.load(to_absolute_path(config.acoustic.model_yaml))
+    )
 
     # Vocoder
     if config.vocoder.checkpoint is not None and len(config.vocoder.checkpoint) > 0:
@@ -224,7 +231,7 @@ def my_app(config: DictConfig) -> None:
         )
 
 
-def entry():
+def entry() -> None:
     my_app()  # pylint: disable=no-value-for-parameter
 
 

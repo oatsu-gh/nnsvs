@@ -3,6 +3,7 @@
 #  Apache 2.0  (http://www.apache.org/licenses/LICENSE-2.0)
 
 
+import torch
 from torch import nn
 
 
@@ -20,12 +21,12 @@ class Postnet(nn.Module):
 
     def __init__(
         self,
-        in_dim,
-        layers=5,
-        channels=512,
-        kernel_size=5,
-        dropout=0.5,
-    ):
+        in_dim: int,
+        layers: int = 5,
+        channels: int = 512,
+        kernel_size: int = 5,
+        dropout: float = 0.5,
+    ) -> None:
         super().__init__()
         postnet = nn.ModuleList()
         for layer in range(layers):
@@ -47,7 +48,7 @@ class Postnet(nn.Module):
             postnet += [nn.Dropout(dropout)]
         self.postnet = nn.Sequential(*postnet)
 
-    def forward(self, xs):
+    def forward(self, xs: torch.Tensor) -> torch.Tensor:
         """Forward step
 
         Args:

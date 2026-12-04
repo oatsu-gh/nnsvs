@@ -1,5 +1,7 @@
 from functools import partial
+from typing import Any
 
+import torch
 from torch import nn
 
 from nnsvs.acoustic_models.multistream import (
@@ -22,13 +24,13 @@ from nnsvs.acoustic_models.tacotron_f0 import (
     ResF0NonAttentiveDecoder,
 )
 from nnsvs.acoustic_models.util import predict_lf0_with_residual
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.layers.conv import ResnetBlock, WNConv1d
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu
-from nnsvs.model import TransformerEncoder, VariancePredictor
+from nnsvs.model import MDNOutput, TransformerEncoder, VariancePredictor
 from nnsvs.util import init_weights
 
-__all__ = [
+__all__ = [  # noqa: RUF022  # grouped by model type
     # Non-autoregressive models
     "ResF0Conv1dResnet",
     "ResSkipF0FFConvLSTM",
@@ -76,22 +78,22 @@ class ResF0Conv1dResnet(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=4,
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 4,
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        init_type="none",
-        use_mdn=False,
-        num_gaussians=8,
-        dim_wise=False,
-    ):
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        init_type: str = "none",
+        use_mdn: bool = False,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
+    ) -> None:
         super().__init__()
         self.in_lf0_idx = in_lf0_idx
         self.in_lf0_min = in_lf0_min
@@ -101,12 +103,11 @@ class ResF0Conv1dResnet(BaseModel):
         self.out_lf0_scale = out_lf0_scale
         self.use_mdn = use_mdn
 
-        model = [
+        model: list[nn.Module] = [
             nn.ReflectionPad1d(3),
             WNConv1d(in_dim, hidden_dim, kernel_size=7, padding=0),
         ]
-        for n in range(num_layers):
-            model.append(ResnetBlock(hidden_dim, dilation=2**n))
+        model.extend(ResnetBlock(hidden_dim, dilation=2**n) for n in range(num_layers))
 
         last_conv_out_dim = hidden_dim if use_mdn else out_dim
         model += [
@@ -116,6 +117,7 @@ class ResF0Conv1dResnet(BaseModel):
         ]
         self.model = nn.Sequential(*model)
 
+        self.mdn_layer: MDNLayer | None
         if self.use_mdn:
             self.mdn_layer = MDNLayer(
                 in_dim=hidden_dim,
@@ -128,17 +130,22 @@ class ResF0Conv1dResnet(BaseModel):
 
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return (
             PredictionType.PROBABILISTIC
             if self.use_mdn
             else PredictionType.DETERMINISTIC
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | MDNOutput, torch.Tensor]:
         """Forward step
 
         Args:
@@ -153,6 +160,7 @@ class ResF0Conv1dResnet(BaseModel):
         out = self.model(x.transpose(1, 2)).transpose(1, 2)
 
         if self.use_mdn:
+            assert self.mdn_layer is not None
             log_pi, log_sigma, mu = self.mdn_layer(out)
         else:
             mu = out
@@ -179,7 +187,9 @@ class ResF0Conv1dResnet(BaseModel):
         else:
             return mu, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Args:
@@ -227,24 +237,24 @@ class ResF0VariancePredictor(VariancePredictor):
 
     def __init__(
         self,
-        in_dim,
-        out_dim,
-        num_layers=5,
-        hidden_dim=256,
-        kernel_size=5,
-        dropout=0.5,
-        init_type="none",
-        use_mdn=False,
-        num_gaussians=1,
-        dim_wise=False,
+        in_dim: int,
+        out_dim: int,
+        num_layers: int = 5,
+        hidden_dim: int = 256,
+        kernel_size: int = 5,
+        dropout: float = 0.5,
+        init_type: str = "none",
+        use_mdn: bool = False,
+        num_gaussians: int = 1,
+        dim_wise: bool = False,
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-    ):
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+    ) -> None:
         super().__init__(
             in_dim=in_dim,
             out_dim=out_dim,
@@ -264,10 +274,15 @@ class ResF0VariancePredictor(VariancePredictor):
         self.out_lf0_mean = out_lf0_mean
         self.out_lf0_scale = out_lf0_scale
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(  # ty: ignore[incompatible-method-override]  # appends residual log-F0
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | MDNOutput, torch.Tensor]:
         """Forward step
 
         Args:
@@ -283,6 +298,7 @@ class ResF0VariancePredictor(VariancePredictor):
         if self.use_mdn:
             log_pi, log_sigma, mu = out
         else:
+            assert isinstance(out, torch.Tensor)
             mu = out
 
         lf0_pred, lf0_residual = predict_lf0_with_residual(
@@ -307,7 +323,9 @@ class ResF0VariancePredictor(VariancePredictor):
         else:
             return mu, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Args:
@@ -331,25 +349,25 @@ class ResF0TransformerEncoder(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        out_dim,
-        hidden_dim,
-        attention_dim,
-        num_heads=2,
-        num_layers=2,
-        kernel_size=3,
-        dropout=0.1,
-        reduction_factor=1,
-        init_type="none",
-        downsample_by_conv=False,
+        in_dim: int,
+        out_dim: int,
+        hidden_dim: int,
+        attention_dim: int,
+        num_heads: int = 2,
+        num_layers: int = 2,
+        kernel_size: int = 3,
+        dropout: float = 0.1,
+        reduction_factor: int = 1,
+        init_type: str = "none",
+        downsample_by_conv: bool = False,
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-    ):
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+    ) -> None:
         super().__init__()
         self.in_lf0_idx = in_lf0_idx
         self.in_lf0_min = in_lf0_min
@@ -372,10 +390,15 @@ class ResF0TransformerEncoder(BaseModel):
             downsample_by_conv=downsample_by_conv,
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward pass
 
         Args:
@@ -403,11 +426,13 @@ class ResF0TransformerEncoder(BaseModel):
 
         return outs, lf0_residual
 
-    def inference(self, x, lengths):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
         return self(x, lengths)[0]
 
 
-def LSTMEncoder(*args, **kwargs):
+def LSTMEncoder(*args: Any, **kwargs: Any) -> BaseModel:  # noqa: ANN401  # forwarded as is
     from nnsvs.model import LSTMEncoder
 
     return LSTMEncoder(*args, **kwargs)

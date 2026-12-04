@@ -11,7 +11,7 @@ from nnsvs.data import MelF0AcousticSource, WORLDAcousticSource
     reason="test data not found",
 )
 @pytest.mark.parametrize("f0_extractor", ["dio", "harvest", "parselmouth"])
-def test_world(f0_extractor):
+def test_world(f0_extractor: str) -> None:
     cwd = Path(__file__).parent
     utt_list = cwd / "data" / "utt_list.txt"
     wav_root = cwd / "data" / "wav"
@@ -41,7 +41,7 @@ def test_world(f0_extractor):
     reason="test data not found",
 )
 @pytest.mark.parametrize("f0_extractor", ["dio", "harvest", "parselmouth"])
-def test_melf0(f0_extractor):
+def test_melf0(f0_extractor: str) -> None:
     cwd = Path(__file__).parent
     utt_list = cwd / "data" / "utt_list.txt"
     wav_root = cwd / "data" / "wav"

@@ -9,7 +9,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from nnsvs.util import StandardScaler as NNSVSStandardScaler
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="joblib scaler to npy files")
     parser.add_argument("input_file", type=str, help="input file")
     parser.add_argument("out_dir", type=str, help="out directory")
@@ -26,7 +26,7 @@ if __name__ == "__main__":
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if isinstance(scaler, StandardScaler) or isinstance(scaler, NNSVSStandardScaler):
+    if isinstance(scaler, (StandardScaler, NNSVSStandardScaler)):
         print(f"Converting {input_file} mean/scale npy files")
         mean_path = out_dir / (input_file.stem + "_mean.npy")
         scale_path = out_dir / (input_file.stem + "_scale.npy")

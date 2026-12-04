@@ -12,7 +12,7 @@ from nnsvs.io.hts import overwrite_phoneme_flags_
 from nnsvs.util import load_utt_list
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Overwrite phoneme flags for HTS full-context labels",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -25,7 +25,8 @@ def get_parser():
     return parser
 
 
-def process_labels(utt_id, in_dir, out_dir, flag):
+def process_labels(utt_id: str, in_dir: Path, out_dir: Path, flag: str) -> None:
+
     labels = hts.load(in_dir / f"{utt_id}.lab")
     overwrite_phoneme_flags_(labels, flag)
     out_file = out_dir / f"{utt_id}.lab"

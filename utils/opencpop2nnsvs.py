@@ -12,7 +12,7 @@ from tqdm.auto import tqdm
 from nnsvs.io.hts import get_note_indices
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert Opencpop's segmented data to NNSVS's structure",
     )
@@ -27,7 +27,14 @@ def get_parser():
     return parser
 
 
-def create_label_score(phs, notes, note_durs, ph_durs, is_slurs, round=False):
+def create_label_score(
+    phs: list[str],
+    notes: list[str],
+    note_durs: list[float],
+    ph_durs: list[float],
+    is_slurs: list[int],
+    round: bool = False,
+) -> hts.HTSLabelFile:
     labels = hts.HTSLabelFile()
     # e7: sec -> 0.001 sec, and rounding to int
     note_durs_001sec = np.rint(np.array(note_durs) / 0.01)
@@ -43,11 +50,12 @@ def create_label_score(phs, notes, note_durs, ph_durs, is_slurs, round=False):
         print("Warning: first phoneme is sil or br")
 
     for idx, (ph, note, note_dur, note_dur_001sec, _, is_slur) in enumerate(
-        zip(phs, notes, note_durs, note_durs_001sec, ph_durs, is_slurs)
+        zip(phs, notes, note_durs, note_durs_001sec, ph_durs, is_slurs, strict=False)
     ):
         if prev_note_dur is not None and note_dur != prev_note_dur:
             p12 = 1
             if round:
+                assert prev_note_dur_001sec is not None
                 start_time += prev_note_dur_001sec * 0.01
             else:
                 start_time += prev_note_dur
@@ -81,7 +89,7 @@ def create_label_score(phs, notes, note_durs, ph_durs, is_slurs, round=False):
     return labels
 
 
-def round_phoneme_durations(ph_durs):
+def round_phoneme_durations(ph_durs: list[float] | np.ndarray) -> np.ndarray:
     new_ph_durs = np.asarray(ph_durs).copy()
 
     for i in range(len(new_ph_durs) - 1):
@@ -96,7 +104,14 @@ def round_phoneme_durations(ph_durs):
     return new_ph_durs
 
 
-def create_label_align(phs, notes, note_durs, ph_durs, is_slurs, round=True):
+def create_label_align(
+    phs: list[str],
+    notes: list[str],
+    note_durs: list[float],
+    ph_durs: list[float] | np.ndarray,
+    is_slurs: list[int],
+    round: bool = True,
+) -> hts.HTSLabelFile:
     labels = hts.HTSLabelFile()
     # e7: sec -> 0.001 sec, and rounding to int
     note_durs_001sec = np.rint(np.array(note_durs) / 0.01)
@@ -113,7 +128,7 @@ def create_label_align(phs, notes, note_durs, ph_durs, is_slurs, round=True):
         ph_durs = round_phoneme_durations(ph_durs)
 
     for idx, (ph, note, note_dur, note_dur_001sec, ph_dur, is_slur) in enumerate(
-        zip(phs, notes, note_durs, note_durs_001sec, ph_durs, is_slurs)
+        zip(phs, notes, note_durs, note_durs_001sec, ph_durs, is_slurs, strict=False)
     ):
         if prev_ph_dur is not None:
             start_time += prev_ph_dur
@@ -186,7 +201,8 @@ if __name__ == "__main__":
     with open(transcriptions_txt) as f:
         transcriptions = f.readlines()
 
-    def _pitch(s):
+    def _pitch(s: str) -> str:
+
         ss = s.split("/")
         p = ss[0] if len(ss) == 1 else ss[1]
         return p
@@ -215,7 +231,7 @@ if __name__ == "__main__":
             new_note_durs = []
             new_ph_durs = []
             prev_note_dur = None
-            for ph, note_dur, ph_dur in zip(phs, note_durs, ph_durs):
+            for ph, note_dur, ph_dur in zip(phs, note_durs, ph_durs, strict=False):
                 # NOTE: assuming single phones are assigned to a single note
                 if ph in ["sil", "pau", "br"] and note_dur > long_sil_threshold:
                     cut_length = note_dur - long_sil_threshold

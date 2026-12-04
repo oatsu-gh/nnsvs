@@ -3,11 +3,19 @@
 
 """Indexing-related functions."""
 
+from typing import Literal, overload
+
 import torch
 from torch.nn import ConstantPad1d as pad1d
 
 
-def pd_indexing(x, d, dilation, batch_index, ch_index):
+def pd_indexing(
+    x: torch.Tensor,
+    d: torch.Tensor,
+    dilation: int,
+    batch_index: torch.Tensor,
+    ch_index: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Pitch-dependent indexing of past and future samples.
 
     Args:
@@ -31,7 +39,7 @@ def pd_indexing(x, d, dilation, batch_index, ch_index):
         idxP = idxP.cuda()
     idxP = torch.add(-dilations, idxP)
     idxP = idxP.round().long()
-    maxP = -(torch.min(idxP) + batch_length)
+    maxP = int(-(torch.min(idxP) + batch_length))
     assert maxP >= 0
     idxP = (batch_index, ch_index, idxP)
     # padding past tensor
@@ -43,7 +51,7 @@ def pd_indexing(x, d, dilation, batch_index, ch_index):
         idxF = idxF.cuda()
     idxF = torch.add(dilations, idxF)
     idxF = idxF.round().long()
-    maxF = torch.max(idxF) - (batch_length - 1)
+    maxF = int(torch.max(idxF) - (batch_length - 1))
     assert maxF >= 0
     idxF = (batch_index, ch_index, idxF)
     # padding future tensor
@@ -52,7 +60,20 @@ def pd_indexing(x, d, dilation, batch_index, ch_index):
     return xP[idxP], xF[idxF]
 
 
-def index_initial(n_batch, n_ch, tensor=True):
+@overload
+def index_initial(
+    n_batch: int, n_ch: int, tensor: Literal[True] = ...
+) -> tuple[torch.Tensor, torch.Tensor]: ...
+@overload
+def index_initial(
+    n_batch: int, n_ch: int, tensor: Literal[False]
+) -> tuple[list[list[list[int]]], list[list[list[int]]]]: ...
+def index_initial(
+    n_batch: int, n_ch: int, tensor: bool = True
+) -> (
+    tuple[torch.Tensor, torch.Tensor]
+    | tuple[list[list[list[int]]], list[list[list[int]]]]
+):
     """Tensor batch and channel index initialization.
 
     Args:
@@ -65,18 +86,14 @@ def index_initial(n_batch, n_ch, tensor=True):
         Tensor: Channel index
 
     """
-    batch_index = []
-    for i in range(n_batch):
-        batch_index.append([[i]] * n_ch)
-    ch_index = []
-    for i in range(n_ch):
-        ch_index += [[i]]
-    ch_index = [ch_index] * n_batch
+    batch_index = [[[i]] * n_ch for i in range(n_batch)]
+    ch_index = [[[i] for i in range(n_ch)]] * n_batch
 
     if tensor:
-        batch_index = torch.tensor(batch_index)
-        ch_index = torch.tensor(ch_index)
+        batch_index_t = torch.tensor(batch_index)
+        ch_index_t = torch.tensor(ch_index)
         if torch.cuda.is_available():
-            batch_index = batch_index.cuda()
-            ch_index = ch_index.cuda()
+            batch_index_t = batch_index_t.cuda()
+            ch_index_t = ch_index_t.cuda()
+        return batch_index_t, ch_index_t
     return batch_index, ch_index

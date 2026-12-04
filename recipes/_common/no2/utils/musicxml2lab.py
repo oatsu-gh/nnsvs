@@ -96,7 +96,7 @@ for name in ["generated_mono", "generated_full", "mono_label"]:
                     print(path)
                     print(i, lab[i])
                     print(i + 1, lab[i + 1])
-                    import ipdb
+                    import ipdb  # ty: ignore[import-not-found]  # optional dependency
 
                     ipdb.set_trace()
 

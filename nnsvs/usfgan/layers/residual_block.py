@@ -13,6 +13,7 @@ References:
 import math
 import sys
 from logging import getLogger
+from typing import Any, Literal
 
 import torch
 import torch.nn as nn
@@ -26,11 +27,11 @@ logger = getLogger(__name__)
 class Conv1d(nn.Conv1d):
     """Conv1d module with customized initialization."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401  # forwarded to nn.Conv1d
         """Initialize Conv1d module."""
         super().__init__(*args, **kwargs)
 
-    def reset_parameters(self):
+    def reset_parameters(self) -> None:
         """Reset parameters."""
         nn.init.kaiming_normal_(self.weight, nonlinearity="relu")
         if self.bias is not None:
@@ -40,7 +41,7 @@ class Conv1d(nn.Conv1d):
 class Conv1d1x1(Conv1d):
     """1x1 Conv1d with customized initialization."""
 
-    def __init__(self, in_channels, out_channels, bias=True):
+    def __init__(self, in_channels: int, out_channels: int, bias: bool = True) -> None:
         """Initialize 1x1 Conv1d module."""
         super().__init__(
             in_channels, out_channels, kernel_size=1, padding=0, dilation=1, bias=bias
@@ -50,11 +51,11 @@ class Conv1d1x1(Conv1d):
 class Conv2d(nn.Conv2d):
     """Conv2d module with customized initialization."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401  # forwarded to nn.Conv2d
         """Initialize Conv2d module."""
         super().__init__(*args, **kwargs)
 
-    def reset_parameters(self):
+    def reset_parameters(self) -> None:
         """Reset parameters."""
         nn.init.kaiming_normal_(self.weight, mode="fan_out", nonlinearity="relu")
         if self.bias is not None:
@@ -64,7 +65,7 @@ class Conv2d(nn.Conv2d):
 class Conv2d1x1(Conv2d):
     """1x1 Conv2d with customized initialization."""
 
-    def __init__(self, in_channels, out_channels, bias=True):
+    def __init__(self, in_channels: int, out_channels: int, bias: bool = True) -> None:
         """Initialize 1x1 Conv2d module."""
         super().__init__(
             in_channels, out_channels, kernel_size=1, padding=0, dilation=1, bias=bias
@@ -76,14 +77,14 @@ class FixedBlock(nn.Module):
 
     def __init__(
         self,
-        residual_channels=64,
-        gate_channels=128,
-        skip_channels=64,
-        aux_channels=80,
-        kernel_size=3,
-        dilation=1,
-        bias=True,
-    ):
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_channels: int = 64,
+        aux_channels: int = 80,
+        kernel_size: int = 3,
+        dilation: int = 1,
+        bias: bool = True,
+    ) -> None:
         """Initialize Fixed ResidualBlock module.
 
         Args:
@@ -119,7 +120,9 @@ class FixedBlock(nn.Module):
         self.conv1x1_out = Conv1d1x1(gate_out_channels, residual_channels, bias=bias)
         self.conv1x1_skip = Conv1d1x1(gate_out_channels, skip_channels, bias=bias)
 
-    def forward(self, x, c):
+    def forward(
+        self, x: torch.Tensor, c: torch.Tensor | None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate forward propagation.
 
         Args:
@@ -161,12 +164,12 @@ class AdaptiveBlock(nn.Module):
 
     def __init__(
         self,
-        residual_channels=64,
-        gate_channels=128,
-        skip_channels=64,
-        aux_channels=80,
-        bias=True,
-    ):
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_channels: int = 64,
+        aux_channels: int = 80,
+        bias: bool = True,
+    ) -> None:
         """Initialize Adaptive ResidualBlock module.
 
         Args:
@@ -194,7 +197,13 @@ class AdaptiveBlock(nn.Module):
         self.conv1x1_out = Conv1d1x1(gate_out_channels, residual_channels, bias=bias)
         self.conv1x1_skip = Conv1d1x1(gate_out_channels, skip_channels, bias=bias)
 
-    def forward(self, xC, xP, xF, c):
+    def forward(
+        self,
+        xC: torch.Tensor,
+        xP: torch.Tensor,
+        xF: torch.Tensor,
+        c: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Calculate forward propagation.
 
         Args:
@@ -238,16 +247,16 @@ class ResidualBlocks(nn.Module):
 
     def __init__(
         self,
-        blockA,
-        cycleA,
-        blockF,
-        cycleF,
-        cascade_mode=0,
-        residual_channels=64,
-        gate_channels=128,
-        skip_channels=64,
-        aux_channels=80,
-    ):
+        blockA: int,
+        cycleA: int,
+        blockF: int,
+        cycleF: int,
+        cascade_mode: int = 0,
+        residual_channels: int = 64,
+        gate_channels: int = 128,
+        skip_channels: int = 64,
+        aux_channels: int = 80,
+    ) -> None:
         """Initialize ResidualBlocks module.
 
         Args:
@@ -274,7 +283,7 @@ class ResidualBlocks(nn.Module):
 
         # define adaptive residual blocks
         adaptive_blocks = nn.ModuleList()
-        for block in range(blockA):
+        for _ in range(blockA):
             conv = AdaptiveBlock(
                 residual_channels=residual_channels,
                 gate_channels=gate_channels,
@@ -307,7 +316,14 @@ class ResidualBlocks(nn.Module):
             logger.error(f"Cascaded mode {cascade_mode} is not supported!")
             sys.exit(0)
 
-    def forward(self, x, c, d, batch_index, ch_index):
+    def forward(
+        self,
+        x: torch.Tensor,
+        c: torch.Tensor | None,
+        d: torch.Tensor,
+        batch_index: torch.Tensor,
+        ch_index: torch.Tensor,
+    ) -> torch.Tensor:
         """Calculate forward propagation.
 
         Args:
@@ -321,7 +337,7 @@ class ResidualBlocks(nn.Module):
         """
         skips = 0
         blockA_idx = 0
-        for f, mode in zip(self.conv_dilated, self.block_modes):
+        for f, mode in zip(self.conv_dilated, self.block_modes, strict=False):
             if mode:  # adaptive block
                 dilation = 2 ** (blockA_idx % self.blockA_per_cycle)
                 xP, xF = pd_indexing(x, d, dilation, batch_index, ch_index)
@@ -340,13 +356,15 @@ class PeriodicityEstimator(nn.Module):
 
     def __init__(
         self,
-        in_channels,
-        residual_channels=64,
-        conv_layers=3,
-        kernel_size=5,
-        dilation=1,
-        padding_mode="replicate",
-    ):
+        in_channels: int,
+        residual_channels: int = 64,
+        conv_layers: int = 3,
+        kernel_size: int = 5,
+        dilation: int = 1,
+        padding_mode: Literal[
+            "zeros", "reflect", "replicate", "circular"
+        ] = "replicate",
+    ) -> None:
         """Initialize USFGANGenerator module.
 
         Args:
@@ -385,7 +403,7 @@ class PeriodicityEstimator(nn.Module):
 
         self.layers = nn.Sequential(*modules)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Calculate forward propagation.
 
         Args:

@@ -7,14 +7,14 @@ from pathlib import Path
 import pysinsy
 from nnmnkwii.io import hts
 from scipy.io import wavfile
-from utaupy.utils import ust2hts
+from utaupy.utils import ust2hts  # ty: ignore[import-not-found]  # optional dependency
 
 from nnsvs.io.hts import merge_sil, overwrite_phoneme_flags_
 from nnsvs.svs import SPSVS
 from nnsvs.util import init_seed
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run SVS",
     )

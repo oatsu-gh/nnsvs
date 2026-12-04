@@ -17,7 +17,7 @@ __test_wav_file = join(dirname(__file__), "data", "nitech_jp_song070_f001_004.wa
 
 
 @pytest.mark.parametrize("frame_period", [5, 10])
-def test_sine_vibrato(frame_period):
+def test_sine_vibrato(frame_period: int) -> None:
     sr, x = wavfile.read(__test_wav_file)
 
     if frame_period == 10:
@@ -32,8 +32,8 @@ def test_sine_vibrato(frame_period):
     frame_shift = int(frame_period * 0.001 * sr)
     sr_f0 = int(sr / frame_shift)
 
-    f0, timeaxis = pyworld.dio(x.astype(np.float64), sr, frame_period=frame_period)
-    f0 = pyworld.stonemask(x.astype(np.float64), f0, timeaxis, sr)
+    f0, timeaxis = pyworld.dio(x.astype(np.float64), sr, frame_period=frame_period)  # ty: ignore[missing-attribute]  # untyped C extension
+    f0 = pyworld.stonemask(x.astype(np.float64), f0, timeaxis, sr)  # ty: ignore[missing-attribute]  # untyped C extension
 
     f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=8)
     f0_smooth_cent = hz_to_cent_based_c4(f0_smooth)
@@ -56,15 +56,15 @@ def test_sine_vibrato(frame_period):
     assert f0_no_vib.shape == f0_with_vib.shape
 
 
-def test_diff_vibrato():
+def test_diff_vibrato() -> None:
     sr, x = wavfile.read(__test_wav_file)
 
     frame_period = 5
     frame_shift = int(frame_period * 0.001 * sr)
     sr_f0 = int(sr / frame_shift)
 
-    f0, timeaxis = pyworld.dio(x.astype(np.float64), sr, frame_period=frame_period)
-    f0 = pyworld.stonemask(x.astype(np.float64), f0, timeaxis, sr)
+    f0, timeaxis = pyworld.dio(x.astype(np.float64), sr, frame_period=frame_period)  # ty: ignore[missing-attribute]  # untyped C extension
+    f0 = pyworld.stonemask(x.astype(np.float64), f0, timeaxis, sr)  # ty: ignore[missing-attribute]  # untyped C extension
 
     f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=8)
     vib = f0 - f0_smooth

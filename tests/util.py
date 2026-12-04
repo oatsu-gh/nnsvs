@@ -1,10 +1,11 @@
 import torch
 
-from nnsvs.base import PredictionType
+from nnsvs.base import BaseModel, PredictionType
 from nnsvs.util import init_seed
 
 
-def _test_model_impl(model, in_dim, out_dim):
+def _test_model_impl(model: BaseModel, in_dim: int, out_dim: int) -> None:
+
     B = 4
     T = 100
     init_seed(B * T)

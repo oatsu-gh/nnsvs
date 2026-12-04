@@ -1,10 +1,11 @@
+from typing import Any, cast
 from warnings import warn
 
 import torch
 from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.dsp import TrTimeInvFIRFilter
 from nnsvs.layers.conv import ResnetBlock, WNConv1d
 from nnsvs.layers.layer_norm import LayerNorm
@@ -13,6 +14,9 @@ from nnsvs.multistream import split_streams
 from nnsvs.transformer.attentions import sequence_mask
 from nnsvs.transformer.encoder import Encoder as _TransformerEncoder
 from nnsvs.util import init_weights
+
+# MDN parameters: (log_pi, log_sigma, mu)
+MDNOutput = tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 __all__ = [
     "FFN",
@@ -43,12 +47,17 @@ class ExtractFromInput(BaseModel):
 
     """
 
-    def __init__(self, start_idx, end_idx):
+    def __init__(self, start_idx: int, end_idx: int) -> None:
         super().__init__()
         self.start_idx = start_idx
         self.end_idx = end_idx
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Forward pass"""
         # x: (B, T, C)
         return x[:, :, self.start_idx : self.end_idx]
@@ -77,19 +86,19 @@ class Conv1dResnet(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=4,
-        init_type="none",
-        use_mdn=False,
-        num_gaussians=8,
-        dim_wise=False,
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 4,
+        init_type: str = "none",
+        use_mdn: bool = False,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        **kwargs,
-    ):
+        embed_dim: int | None = None,
+        **kwargs: object,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -102,10 +111,11 @@ class Conv1dResnet(BaseModel):
         if "dropout" in kwargs:
             warn(
                 "dropout argument in Conv1dResnet is deprecated"
-                " and will be removed in future versions"
+                " and will be removed in future versions",
+                stacklevel=1,
             )
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -113,12 +123,11 @@ class Conv1dResnet(BaseModel):
         else:
             conv_in_dim = in_dim
 
-        model = [
+        model: list[nn.Module] = [
             nn.ReflectionPad1d(3),
             WNConv1d(conv_in_dim, hidden_dim, kernel_size=7, padding=0),
         ]
-        for n in range(num_layers):
-            model.append(ResnetBlock(hidden_dim, dilation=2**n))
+        model.extend(ResnetBlock(hidden_dim, dilation=2**n) for n in range(num_layers))
 
         last_conv_out_dim = hidden_dim if use_mdn else out_dim
         model += [
@@ -129,6 +138,7 @@ class Conv1dResnet(BaseModel):
 
         self.model = nn.Sequential(*model)
 
+        self.mdn_layer: MDNLayer | None
         if self.use_mdn:
             self.mdn_layer = MDNLayer(
                 in_dim=hidden_dim,
@@ -141,14 +151,19 @@ class Conv1dResnet(BaseModel):
 
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return (
             PredictionType.PROBABILISTIC
             if self.use_mdn
             else PredictionType.DETERMINISTIC
         )
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor | MDNOutput:
         """Forward step
 
         Args:
@@ -178,11 +193,14 @@ class Conv1dResnet(BaseModel):
         out = self.model(x.transpose(1, 2)).transpose(1, 2)
 
         if self.use_mdn:
+            assert self.mdn_layer is not None
             return self.mdn_layer(out)
         else:
             return out
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Find the most likely mean and variance if use_mdn is True
@@ -204,7 +222,9 @@ class Conv1dResnet(BaseModel):
 
 
 @torch.no_grad()
-def _shallow_ar_inference(out, stream_sizes, analysis_filts):
+def _shallow_ar_inference(
+    out: torch.Tensor, stream_sizes: list[int], analysis_filts: nn.ModuleList
+) -> torch.Tensor:
     from torchaudio.functional import lfilter
 
     out_streams = split_streams(out, stream_sizes)
@@ -214,7 +234,7 @@ def _shallow_ar_inference(out, stream_sizes, analysis_filts):
     out_syn = []
     for sidx, os in enumerate(out_streams):
         out_stream_syn = torch.zeros_like(os)
-        a = analysis_filts[sidx].get_filt_coefs()
+        a = cast(TrTimeInvFIRFilter, analysis_filts[sidx]).get_filt_coefs()
         # apply IIR filter for each dimiesion
         for idx in range(os.shape[1]):
             # NOTE: scipy.signal.lfilter accespts b, a in order,
@@ -245,15 +265,15 @@ class Conv1dResnetSAR(Conv1dResnet):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=4,
-        stream_sizes=None,
-        ar_orders=None,
-        init_type="none",
-        **kwargs,
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 4,
+        stream_sizes: list[int] | None = None,
+        ar_orders: list[int] | None = None,
+        init_type: str = "none",
+        **kwargs: object,
+    ) -> None:
         super().__init__(
             in_dim=in_dim, hidden_dim=hidden_dim, out_dim=out_dim, num_layers=num_layers
         )
@@ -261,7 +281,8 @@ class Conv1dResnetSAR(Conv1dResnet):
         if "dropout" in kwargs:
             warn(
                 "dropout argument in Conv1dResnetSAR is deprecated"
-                " and will be removed in future versions"
+                " and will be removed in future versions",
+                stacklevel=1,
             )
 
         if stream_sizes is None:
@@ -273,17 +294,22 @@ class Conv1dResnetSAR(Conv1dResnet):
         init_weights(self, init_type)
 
         self.analysis_filts = nn.ModuleList()
-        for s, K in zip(stream_sizes, ar_orders):
+        for s, K in zip(stream_sizes, ar_orders, strict=False):
             self.analysis_filts += [TrTimeInvFIRFilter(s, K + 1)]
 
-    def preprocess_target(self, y):
+    def preprocess_target(self, y: torch.Tensor) -> torch.Tensor:
         assert sum(self.stream_sizes) == y.shape[-1]
         ys = split_streams(y, self.stream_sizes)
         for idx, yi in enumerate(ys):
             ys[idx] = self.analysis_filts[idx](yi.transpose(1, 2)).transpose(1, 2)
         return torch.cat(ys, -1)
 
-    def inference(self, x, lengths=None, y=None):
+    def inference(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         out = self.model(x.transpose(1, 2)).transpose(1, 2)
         return _shallow_ar_inference(out, self.stream_sizes, self.analysis_filts)
 
@@ -304,14 +330,14 @@ class FFN(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=2,
-        dropout=0.0,
-        init_type="none",
-        last_sigmoid=False,
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 2,
+        dropout: float = 0.0,
+        init_type: str = "none",
+        last_sigmoid: bool = False,
+    ) -> None:
         super().__init__()
         self.first_linear = nn.Linear(in_dim, hidden_dim)
         self.hidden_layers = nn.ModuleList(
@@ -323,7 +349,12 @@ class FFN(BaseModel):
         self.last_sigmoid = last_sigmoid
         init_weights(self, init_type)
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Forward step
 
         Args:
@@ -363,14 +394,14 @@ class LSTMRNN(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=1,
-        bidirectional=True,
-        dropout=0.0,
-        init_type="none",
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 1,
+        bidirectional: bool = True,
+        dropout: float = 0.0,
+        init_type: str = "none",
+    ) -> None:
         super().__init__()
         self.hidden_dim = hidden_dim
         self.num_layers = num_layers
@@ -386,7 +417,12 @@ class LSTMRNN(BaseModel):
         self.hidden2out = nn.Linear(self.num_direction * self.hidden_dim, out_dim)
         init_weights(self, init_type)
 
-    def forward(self, x, lengths, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Forward step
 
         Args:
@@ -400,8 +436,13 @@ class LSTMRNN(BaseModel):
         """
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
-        x = pack_padded_sequence(x, lengths, batch_first=True)
-        out, _ = self.lstm(x)
+        assert lengths is not None
+        packed = pack_padded_sequence(
+            x,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+        )
+        out, _ = self.lstm(packed)
         out, _ = pad_packed_sequence(out, batch_first=True)
         out = self.hidden2out(out)
         return out
@@ -425,16 +466,16 @@ class LSTMRNNSAR(LSTMRNN):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=1,
-        bidirectional=True,
-        dropout=0.0,
-        stream_sizes=None,
-        ar_orders=None,
-        init_type="none",
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 1,
+        bidirectional: bool = True,
+        dropout: float = 0.0,
+        stream_sizes: list[int] | None = None,
+        ar_orders: list[int] | None = None,
+        init_type: str = "none",
+    ) -> None:
         super().__init__(
             in_dim, hidden_dim, out_dim, num_layers, bidirectional, dropout, init_type
         )
@@ -445,17 +486,22 @@ class LSTMRNNSAR(LSTMRNN):
 
         self.stream_sizes = stream_sizes
         self.analysis_filts = nn.ModuleList()
-        for s, K in zip(stream_sizes, ar_orders):
+        for s, K in zip(stream_sizes, ar_orders, strict=False):
             self.analysis_filts += [TrTimeInvFIRFilter(s, K + 1)]
 
-    def preprocess_target(self, y):
+    def preprocess_target(self, y: torch.Tensor) -> torch.Tensor:
         assert sum(self.stream_sizes) == y.shape[-1]
         ys = split_streams(y, self.stream_sizes)
         for idx, yi in enumerate(ys):
             ys[idx] = self.analysis_filts[idx](yi.transpose(1, 2)).transpose(1, 2)
         return torch.cat(ys, -1)
 
-    def inference(self, x, lengths=None, y=None):
+    def inference(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         out = self.forward(x, lengths)
         return _shallow_ar_inference(out, self.stream_sizes, self.analysis_filts)
 
@@ -478,16 +524,16 @@ class RMDN(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=1,
-        bidirectional=True,
-        dropout=0.0,
-        num_gaussians=8,
-        dim_wise=False,
-        init_type="none",
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 1,
+        bidirectional: bool = True,
+        dropout: float = 0.0,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
+        init_type: str = "none",
+    ) -> None:
         super().__init__()
         self.linear = nn.Linear(in_dim, hidden_dim)
         self.relu = nn.ReLU()
@@ -508,10 +554,15 @@ class RMDN(BaseModel):
         )
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.PROBABILISTIC
 
-    def forward(self, x, lengths, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None,
+        y: torch.Tensor | None = None,
+    ) -> MDNOutput:
         """Forward step
 
         Args:
@@ -526,13 +577,20 @@ class RMDN(BaseModel):
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
         out = self.linear(x)
-        sequence = pack_padded_sequence(self.relu(out), lengths, batch_first=True)
+        assert lengths is not None
+        sequence = pack_padded_sequence(
+            self.relu(out),
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+        )
         out, _ = self.lstm(sequence)
         out, _ = pad_packed_sequence(out, batch_first=True)
         out = self.mdn(out)
         return out
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Find the most likely mean and variance
@@ -571,22 +629,23 @@ class MDN(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=1,
-        num_gaussians=8,
-        dim_wise=False,
-        init_type="none",
-        **kwargs,
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 1,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
+        init_type: str = "none",
+        **kwargs: object,
+    ) -> None:
         super().__init__()
         if "dropout" in kwargs:
             warn(
                 "dropout argument in MDN is deprecated"
-                " and will be removed in future versions"
+                " and will be removed in future versions",
+                stacklevel=1,
             )
-        model = [nn.Linear(in_dim, hidden_dim), nn.ReLU()]
+        model: list[nn.Module] = [nn.Linear(in_dim, hidden_dim), nn.ReLU()]
         if num_layers > 1:
             for _ in range(num_layers - 1):
                 model += [nn.Linear(hidden_dim, hidden_dim), nn.ReLU()]
@@ -601,10 +660,15 @@ class MDN(BaseModel):
         self.model = nn.Sequential(*model)
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.PROBABILISTIC
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> MDNOutput:
         """Forward step
 
         Args:
@@ -618,7 +682,9 @@ class MDN(BaseModel):
         """
         return self.model(x)
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Find the most likely mean and variance
@@ -655,17 +721,21 @@ class MDNv2(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=1,
-        dropout=0.5,
-        num_gaussians=8,
-        dim_wise=False,
-        init_type="none",
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 1,
+        dropout: float = 0.5,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
+        init_type: str = "none",
+    ) -> None:
         super().__init__()
-        model = [nn.Linear(in_dim, hidden_dim), nn.ReLU(), nn.Dropout(dropout)]
+        model: list[nn.Module] = [
+            nn.Linear(in_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+        ]
         if num_layers > 1:
             for _ in range(num_layers - 1):
                 model += [
@@ -684,10 +754,15 @@ class MDNv2(BaseModel):
         self.model = nn.Sequential(*model)
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.PROBABILISTIC
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> MDNOutput:
         """Forward step
 
         Args:
@@ -701,7 +776,9 @@ class MDNv2(BaseModel):
         """
         return self.model(x)
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Find the most likely mean and variance
@@ -724,19 +801,19 @@ class Conv1dResnetMDN(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        hidden_dim,
-        out_dim,
-        num_layers=4,
-        num_gaussians=8,
-        dim_wise=False,
-        init_type="none",
-        **kwargs,
-    ):
+        in_dim: int,
+        hidden_dim: int,
+        out_dim: int,
+        num_layers: int = 4,
+        num_gaussians: int = 8,
+        dim_wise: bool = False,
+        init_type: str = "none",
+        **kwargs: object,
+    ) -> None:
         super().__init__()
 
         if "dropout" in kwargs:
-            warn("dropout argument in Conv1dResnet is deprecated")
+            warn("dropout argument in Conv1dResnet is deprecated", stacklevel=1)
 
         model = [
             Conv1dResnet(
@@ -756,10 +833,15 @@ class Conv1dResnetMDN(BaseModel):
         self.model = nn.Sequential(*model)
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.PROBABILISTIC
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> MDNOutput:
         """Forward step
 
         Args:
@@ -773,7 +855,9 @@ class Conv1dResnetMDN(BaseModel):
         """
         return self.model(x)
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Find the most likely mean and variance
@@ -817,23 +901,23 @@ class FFConvLSTM(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        ff_hidden_dim=2048,
-        conv_hidden_dim=1024,
-        lstm_hidden_dim=256,
-        out_dim=67,
-        dropout=0.0,
-        num_lstm_layers=2,
-        bidirectional=True,
-        init_type="none",
-        use_mdn=False,
-        dim_wise=True,
-        num_gaussians=4,
+        in_dim: int,
+        ff_hidden_dim: int = 2048,
+        conv_hidden_dim: int = 1024,
+        lstm_hidden_dim: int = 256,
+        out_dim: int = 67,
+        dropout: float = 0.0,
+        num_lstm_layers: int = 2,
+        bidirectional: bool = True,
+        init_type: str = "none",
+        use_mdn: bool = False,
+        dim_wise: bool = True,
+        num_gaussians: int = 4,
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        enforce_sorted=True,
-    ):
+        embed_dim: int | None = None,
+        enforce_sorted: bool = True,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -844,7 +928,7 @@ class FFConvLSTM(BaseModel):
         self.use_mdn = use_mdn
         self.enforce_sorted = enforce_sorted
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -899,14 +983,19 @@ class FFConvLSTM(BaseModel):
             self.fc = nn.Linear(last_in_dim, out_dim)
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return (
             PredictionType.PROBABILISTIC
             if self.use_mdn
             else PredictionType.DETERMINISTIC
         )
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor | MDNOutput:
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
 
@@ -927,15 +1016,21 @@ class FFConvLSTM(BaseModel):
 
         out = self.ff(x)
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
+        assert lengths is not None
         sequence = pack_padded_sequence(
-            out, lengths, batch_first=True, enforce_sorted=self.enforce_sorted
+            out,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+            enforce_sorted=self.enforce_sorted,
         )
         out, _ = self.lstm(sequence)
         out, _ = pad_packed_sequence(out, batch_first=True, total_length=x.size(1))
 
         return self.fc(out)
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         if self.use_mdn:
             log_pi, log_sigma, mu = self(x, lengths)
             sigma, mu = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
@@ -971,21 +1066,21 @@ class VariancePredictor(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        out_dim,
-        num_layers=5,
-        hidden_dim=256,
-        kernel_size=5,
-        dropout=0.5,
-        init_type="none",
-        use_mdn=False,
-        num_gaussians=1,
-        dim_wise=False,
+        in_dim: int,
+        out_dim: int,
+        num_layers: int = 5,
+        hidden_dim: int = 256,
+        kernel_size: int = 5,
+        dropout: float = 0.5,
+        init_type: str = "none",
+        use_mdn: bool = False,
+        num_gaussians: int = 1,
+        dim_wise: bool = False,
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        mask_indices=None,
-    ):
+        embed_dim: int | None = None,
+        mask_indices: list[int] | None = None,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -997,7 +1092,7 @@ class VariancePredictor(BaseModel):
         self.use_mdn = use_mdn
         self.mask_indices = mask_indices
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -1030,14 +1125,19 @@ class VariancePredictor(BaseModel):
 
         init_weights(self, init_type)
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return (
             PredictionType.PROBABILISTIC
             if self.use_mdn
             else PredictionType.DETERMINISTIC
         )
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor | MDNOutput:
         """Forward step
 
         Args:
@@ -1076,7 +1176,9 @@ class VariancePredictor(BaseModel):
         else:
             return self.fc(out)
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """Inference step
 
         Find the most likely mean and variance if use_mdn is True
@@ -1127,9 +1229,9 @@ class LSTMEncoder(BaseModel):
         init_type: str = "none",
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        enforce_sorted=True,
-    ):
+        embed_dim: int | None = None,
+        enforce_sorted: bool = True,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.in_ph_start_idx = in_ph_start_idx
@@ -1138,7 +1240,7 @@ class LSTMEncoder(BaseModel):
         self.embed_dim = embed_dim
         self.enforce_sorted = enforce_sorted
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -1159,7 +1261,12 @@ class LSTMEncoder(BaseModel):
         self.hidden2out = nn.Linear(num_direction * hidden_dim, out_dim)
         init_weights(self, init_type)
 
-    def forward(self, x, lengths, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         if self.embed_dim is not None:
             x_first, x_ph_onehot, x_last = torch.split(
                 x,
@@ -1178,10 +1285,14 @@ class LSTMEncoder(BaseModel):
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
         total_length = x.size(1)
-        x = pack_padded_sequence(
-            x, lengths, batch_first=True, enforce_sorted=self.enforce_sorted
+        assert lengths is not None
+        packed = pack_padded_sequence(
+            x,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+            enforce_sorted=self.enforce_sorted,
         )
-        out, _ = self.lstm(x)
+        out, _ = self.lstm(packed)
         out, _ = pad_packed_sequence(out, batch_first=True, total_length=total_length)
         out = self.hidden2out(out)
         return out
@@ -1214,21 +1325,21 @@ class TransformerEncoder(BaseModel):
 
     def __init__(
         self,
-        in_dim,
-        out_dim,
-        hidden_dim,
-        attention_dim,
-        num_heads=2,
-        num_layers=2,
-        kernel_size=3,
-        dropout=0.1,
-        reduction_factor=1,
-        init_type="none",
-        downsample_by_conv=False,
+        in_dim: int,
+        out_dim: int,
+        hidden_dim: int,
+        attention_dim: int,
+        num_heads: int = 2,
+        num_layers: int = 2,
+        kernel_size: int = 3,
+        dropout: float = 0.1,
+        reduction_factor: int = 1,
+        init_type: str = "none",
+        downsample_by_conv: bool = False,
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-    ):
+        embed_dim: int | None = None,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -1237,7 +1348,9 @@ class TransformerEncoder(BaseModel):
         self.num_vocab = in_ph_end_idx - in_ph_start_idx
         self.embed_dim = embed_dim
 
-        if self.embed_dim is not None:
+        self.emb: nn.Embedding | None
+        self.fc_in: nn.Linear | None
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -1272,7 +1385,12 @@ class TransformerEncoder(BaseModel):
             if f is not None:
                 init_weights(f, init_type)
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Forward pass
 
         Args:
@@ -1286,6 +1404,7 @@ class TransformerEncoder(BaseModel):
         """
         if isinstance(lengths, list):
             lengths = torch.tensor(lengths).to(x.device)
+        assert lengths is not None
 
         if self.embed_dim is not None:
             x_first, x_ph_onehot, x_last = torch.split(
@@ -1300,6 +1419,7 @@ class TransformerEncoder(BaseModel):
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
             assert (x_ph_onehot.sum(-1) <= 1).all()
+            assert self.emb is not None and self.fc_in is not None
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         # Adjust lengths based on the reduction factor
@@ -1325,25 +1445,25 @@ class TransformerEncoder(BaseModel):
 # For backward compatibility
 
 
-def ResF0Conv1dResnet(*args, **kwargs):
+def ResF0Conv1dResnet(*args: Any, **kwargs: Any) -> BaseModel:  # noqa: ANN401  # forwarded as is
     from nnsvs.acoustic_models import ResF0Conv1dResnet
 
     return ResF0Conv1dResnet(*args, **kwargs)
 
 
-def ResF0Conv1dResnetMDN(*args, **kwargs):
+def ResF0Conv1dResnetMDN(*args: Any, **kwargs: Any) -> BaseModel:  # noqa: ANN401  # forwarded as is
     from nnsvs.acoustic_models import ResF0Conv1dResnetMDN
 
     return ResF0Conv1dResnetMDN(*args, **kwargs)
 
 
-def ResF0VariancePredictor(*args, **kwargs):
+def ResF0VariancePredictor(*args: Any, **kwargs: Any) -> BaseModel:  # noqa: ANN401  # forwarded as is
     from nnsvs.acoustic_models import ResF0VariancePredictor
 
     return ResF0VariancePredictor(*args, **kwargs)
 
 
-def ResSkipF0FFConvLSTM(*args, **kwargs):
+def ResSkipF0FFConvLSTM(*args: Any, **kwargs: Any) -> BaseModel:  # noqa: ANN401  # forwarded as is
     from nnsvs.acoustic_models import ResSkipF0FFConvLSTM
 
     return ResSkipF0FFConvLSTM(*args, **kwargs)

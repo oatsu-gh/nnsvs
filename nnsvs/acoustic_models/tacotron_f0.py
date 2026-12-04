@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import numpy as np
 import torch
 from torch import nn
@@ -5,8 +7,9 @@ from torch.nn import functional as F
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from nnsvs.acoustic_models.util import pad_inference
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu, mdn_get_sample
+from nnsvs.model import MDNOutput
 from nnsvs.tacotron.decoder import Prenet, ZoneOutCell
 from nnsvs.util import init_weights
 
@@ -45,27 +48,27 @@ class ResF0NonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        out_dim=1,
-        layers=2,
-        hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        scaled_tanh=True,
+        in_dim: int = 512,
+        out_dim: int = 1,
+        layers: int = 2,
+        hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        scaled_tanh: bool = True,
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        init_type="none",
-        eval_dropout=True,
-    ):
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        init_type: str = "none",
+        eval_dropout: bool = True,
+    ) -> None:
         super().__init__()
         self.out_dim = out_dim
         self.reduction_factor = reduction_factor
@@ -115,17 +118,22 @@ class ResF0NonAttentiveDecoder(BaseModel):
             self.conv_downsample = None
         init_weights(self, init_type)
 
-    def _zero_state(self, hs):
-        init_hs = hs.new_zeros(hs.size(0), self.lstm[0].hidden_size)
+    def _zero_state(self, hs: torch.Tensor) -> torch.Tensor:
+        init_hs = hs.new_zeros(hs.size(0), cast(ZoneOutCell, self.lstm[0]).hidden_size)
         return init_hs
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return True
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, encoder_outs, in_lens, decoder_targets=None):
+    def forward(
+        self,
+        encoder_outs: torch.Tensor,
+        in_lens: Lengths | None,
+        decoder_targets: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward step
 
         Args:
@@ -138,7 +146,7 @@ class ResF0NonAttentiveDecoder(BaseModel):
 
         """
         is_inference = decoder_targets is None
-        if not is_inference:
+        if decoder_targets is not None:
             assert encoder_outs.shape[1] == decoder_targets.shape[1]
 
         # Denormalize lf0 from input musical score
@@ -156,7 +164,7 @@ class ResF0NonAttentiveDecoder(BaseModel):
 
         # Adjust number of frames according to the reduction factor
         # (B, Lmax, out_dim) ->  (B, Lmax/r, out_dim)
-        if self.reduction_factor > 1 and not is_inference:
+        if self.reduction_factor > 1 and decoder_targets is not None:
             decoder_targets = decoder_targets[
                 :, self.reduction_factor - 1 :: self.reduction_factor
             ]
@@ -178,7 +186,7 @@ class ResF0NonAttentiveDecoder(BaseModel):
         go_frame = encoder_outs.new_zeros(encoder_outs.size(0), self.out_dim)
         prev_out = go_frame
 
-        if not is_inference and self.prenet is not None:
+        if decoder_targets is not None and self.prenet is not None:
             prenet_outs = self.prenet(decoder_targets)
 
         outs = []
@@ -224,11 +232,12 @@ class ResF0NonAttentiveDecoder(BaseModel):
             lf0_residuals.append(lf0_residual)
 
             # Update decoder input for the next time step
-            if is_inference:
-                prev_out = outs[-1][:, :, -1]  # (1, out_dim)
-            else:
-                # Teacher forcing
-                prev_out = decoder_targets[:, t, :]
+            # inference: (1, out_dim), training: teacher forcing
+            prev_out = (
+                outs[-1][:, :, -1]
+                if decoder_targets is None
+                else decoder_targets[:, t, :]
+            )
 
         outs = torch.cat(outs, dim=2)  # (B, out_dim, Lmax)
         lf0_residuals = torch.cat(lf0_residuals, dim=2)  # (B, out_dim, Lmax)
@@ -239,7 +248,9 @@ class ResF0NonAttentiveDecoder(BaseModel):
 
         return outs, lf0_residuals
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self, x=x, lengths=lengths, reduction_factor=self.reduction_factor
         )
@@ -275,29 +286,29 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        out_dim=80,
-        layers=2,
-        hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        scaled_tanh=True,
-        num_gaussians=4,
-        sampling_mode="mean",
+        in_dim: int = 512,
+        out_dim: int = 80,
+        layers: int = 2,
+        hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        scaled_tanh: bool = True,
+        num_gaussians: int = 4,
+        sampling_mode: str = "mean",
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        init_type="none",
-        eval_dropout=True,
-    ):
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        init_type: str = "none",
+        eval_dropout: bool = True,
+    ) -> None:
         super().__init__()
         self.out_dim = out_dim
         self.reduction_factor = reduction_factor
@@ -355,20 +366,25 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
             self.conv_downsample = None
         init_weights(self, init_type)
 
-    def _zero_state(self, hs):
-        init_hs = hs.new_zeros(hs.size(0), self.lstm[0].hidden_size)
+    def _zero_state(self, hs: torch.Tensor) -> torch.Tensor:
+        init_hs = hs.new_zeros(hs.size(0), cast(ZoneOutCell, self.lstm[0]).hidden_size)
         return init_hs
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.PROBABILISTIC
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return True
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, encoder_outs, in_lens, decoder_targets=None):
+    def forward(
+        self,
+        encoder_outs: torch.Tensor,
+        in_lens: Lengths | None,
+        decoder_targets: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor] | tuple[MDNOutput, torch.Tensor]:
         """Forward step
 
         Args:
@@ -381,7 +397,7 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
 
         """
         is_inference = decoder_targets is None
-        if not is_inference:
+        if decoder_targets is not None:
             assert encoder_outs.shape[1] == decoder_targets.shape[1]
 
         # Denormalize lf0 from input musical score
@@ -400,7 +416,7 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
 
         # Adjust number of frames according to the reduction factor
         # (B, Lmax, out_dim) ->  (B, Lmax/r, out_dim)
-        if self.reduction_factor > 1 and not is_inference:
+        if self.reduction_factor > 1 and decoder_targets is not None:
             decoder_targets = decoder_targets[
                 :, self.reduction_factor - 1 :: self.reduction_factor
             ]
@@ -422,7 +438,7 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
         go_frame = encoder_outs.new_zeros(encoder_outs.size(0), self.out_dim)
         prev_out = go_frame
 
-        if not is_inference and self.prenet is not None:
+        if decoder_targets is not None and self.prenet is not None:
             prenet_outs = self.prenet(decoder_targets)
 
         mus = []
@@ -504,6 +520,7 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
                 mus_inf.append(mu)
             else:
                 # Teacher forcing
+                assert decoder_targets is not None
                 prev_out = decoder_targets[:, t, :]
 
         # (B, T, G, out_dim)
@@ -520,7 +537,9 @@ class MDNResF0NonAttentiveDecoder(BaseModel):
         else:
             return (log_pis, log_sigmas, mus), lf0_residuals
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self,
             x=x,
@@ -567,37 +586,37 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
 
     def __init__(
         self,
-        in_dim=512,
-        ff_hidden_dim=2048,
-        conv_hidden_dim=1024,
-        lstm_hidden_dim=256,
-        num_lstm_layers=2,
-        dropout=0.0,
-        out_dim=80,
-        decoder_layers=2,
-        decoder_hidden_dim=1024,
-        prenet_layers=2,
-        prenet_hidden_dim=256,
-        prenet_dropout=0.5,
-        zoneout=0.1,
-        reduction_factor=1,
-        downsample_by_conv=False,
-        scaled_tanh=True,
+        in_dim: int = 512,
+        ff_hidden_dim: int = 2048,
+        conv_hidden_dim: int = 1024,
+        lstm_hidden_dim: int = 256,
+        num_lstm_layers: int = 2,
+        dropout: float = 0.0,
+        out_dim: int = 80,
+        decoder_layers: int = 2,
+        decoder_hidden_dim: int = 1024,
+        prenet_layers: int = 2,
+        prenet_hidden_dim: int = 256,
+        prenet_dropout: float = 0.5,
+        zoneout: float = 0.1,
+        reduction_factor: int = 1,
+        downsample_by_conv: bool = False,
+        scaled_tanh: bool = True,
         # NOTE: you must carefully set the following parameters
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        use_mdn=False,
-        num_gaussians=4,
-        sampling_mode="mean",
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        use_mdn: bool = False,
+        num_gaussians: int = 4,
+        sampling_mode: str = "mean",
         in_ph_start_idx: int = 1,
         in_ph_end_idx: int = 50,
-        embed_dim=None,
-        init_type="none",
-    ):
+        embed_dim: int | None = None,
+        init_type: str = "none",
+    ) -> None:
         super().__init__()
         self.reduction_factor = reduction_factor
         self.in_lf0_idx = in_lf0_idx
@@ -613,7 +632,7 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
         self.num_vocab = in_ph_end_idx - in_ph_start_idx
         self.embed_dim = embed_dim
 
-        if self.embed_dim is not None:
+        if embed_dim is not None:
             assert in_dim > self.num_vocab
             self.emb = nn.Embedding(self.num_vocab, embed_dim)
             self.fc_in = nn.Linear(in_dim - self.num_vocab, embed_dim)
@@ -662,7 +681,10 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
         # NOTE: hard code in_lf0_idx to -1
         cls = MDNResF0NonAttentiveDecoder if use_mdn else ResF0NonAttentiveDecoder
         if use_mdn:
-            ex_kwargs = {"num_gaussians": num_gaussians, "sampling_mode": sampling_mode}
+            ex_kwargs: dict[str, Any] = {
+                "num_gaussians": num_gaussians,
+                "sampling_mode": sampling_mode,
+            }
         else:
             ex_kwargs = {}
         self.decoder = cls(
@@ -687,7 +709,7 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
         )
         init_weights(self, init_type)
 
-    def _set_lf0_params(self):
+    def _set_lf0_params(self) -> None:
         # Special care for residual F0 prediction models
         # NOTE: don't overwrite out_lf0_idx and in_lf0_idx
         if hasattr(self.decoder, "out_lf0_mean"):
@@ -696,20 +718,25 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
             self.decoder.out_lf0_mean = self.out_lf0_mean
             self.decoder.out_lf0_scale = self.out_lf0_scale
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return self.decoder.is_autoregressive()
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return (
             PredictionType.PROBABILISTIC
             if self.use_mdn
             else PredictionType.DETERMINISTIC
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | MDNOutput, torch.Tensor]:
         self._set_lf0_params()
         lf0_score = x[:, :, self.in_lf0_idx].unsqueeze(-1)
 
@@ -735,7 +762,12 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
         out = torch.cat([out, lf0_score], dim=-1)
 
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
-        sequence = pack_padded_sequence(out, lengths, batch_first=True)
+        assert lengths is not None
+        sequence = pack_padded_sequence(
+            out,
+            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
+            batch_first=True,
+        )
         out, _ = self.lstm(sequence)
         out, _ = pad_packed_sequence(out, batch_first=True)
 
@@ -747,7 +779,9 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
 
         return outs, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self,
             x=x,

@@ -3,11 +3,12 @@
 #  Copyright 2019 Nagoya University (Tomoki Hayashi)
 #  Apache 2.0  (http://www.apache.org/licenses/LICENSE-2.0)
 
+import torch
 from torch import nn
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 
-def encoder_init(m):
+def encoder_init(m: nn.Module) -> None:
     if isinstance(m, nn.Conv1d):
         nn.init.xavier_uniform_(m.weight, nn.init.calculate_gain("relu"))
 
@@ -27,13 +28,13 @@ class Encoder(nn.Module):
 
     def __init__(
         self,
-        in_dim=512,
-        hidden_dim=512,
-        conv_layers=3,
-        conv_channels=512,
-        conv_kernel_size=5,
-        dropout=0.5,
-    ):
+        in_dim: int = 512,
+        hidden_dim: int = 512,
+        conv_layers: int = 3,
+        conv_channels: int = 512,
+        conv_kernel_size: int = 5,
+        dropout: float = 0.5,
+    ) -> None:
         super().__init__()
         convs = nn.ModuleList()
         for layer in range(conv_layers):
@@ -56,7 +57,9 @@ class Encoder(nn.Module):
         )
         self.apply(encoder_init)
 
-    def forward(self, seqs, in_lens):
+    def forward(
+        self, seqs: torch.Tensor, in_lens: torch.Tensor | list[int]
+    ) -> torch.Tensor:
         """Forward step
 
         Args:

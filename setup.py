@@ -4,6 +4,7 @@ from os.path import exists
 from setuptools import find_packages, setup
 
 spec = importlib.util.spec_from_file_location("nnsvs.version", "nnsvs/version.py")
+assert spec is not None and spec.loader is not None
 version_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(version_module)
 version = version_module.version

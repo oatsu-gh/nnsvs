@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 from nnsvs.acoustic_models import (
@@ -25,13 +27,13 @@ from nnsvs.model import FFN, MDN, FFConvLSTM, LSTMEncoder, TransformerEncoder
 from .util import _test_model_impl
 
 
-def test_deprecated_imports():
+def test_deprecated_imports() -> None:
     from nnsvs.acoustic_models import LSTMEncoder  # noqa: F401
 
 
 @pytest.mark.parametrize("num_gaussians", [1, 2, 4])
-def test_resf0_conv1d_resnet(num_gaussians):
-    params = {
+def test_resf0_conv1d_resnet(num_gaussians: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 200,
@@ -47,11 +49,11 @@ def test_resf0_conv1d_resnet(num_gaussians):
         "out_lf0_mean": 5.953093881972361,
         "out_lf0_scale": 0.23435173188961034,
     }
-    model = ResF0Conv1dResnet(**{**params, "use_mdn": False})
+    model = ResF0Conv1dResnet(**params, use_mdn=False)
     assert model.prediction_type() == PredictionType.DETERMINISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
-    model = ResF0Conv1dResnet(**{**params, "use_mdn": True})
+    model = ResF0Conv1dResnet(**params, use_mdn=True)
     assert model.prediction_type() == PredictionType.PROBABILISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
@@ -62,8 +64,8 @@ def test_resf0_conv1d_resnet(num_gaussians):
 
 
 @pytest.mark.parametrize("num_gaussians", [1, 2, 4])
-def test_reskipf0_ff_conv_lstm(num_gaussians):
-    params = {
+def test_reskipf0_ff_conv_lstm(num_gaussians: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "ff_hidden_dim": 8,
         "conv_hidden_dim": 8,
@@ -83,18 +85,18 @@ def test_reskipf0_ff_conv_lstm(num_gaussians):
         "out_lf0_mean": 5.953093881972361,
         "out_lf0_scale": 0.23435173188961034,
     }
-    model = ResSkipF0FFConvLSTM(**{**params, "use_mdn": False})
+    model = ResSkipF0FFConvLSTM(**params, use_mdn=False)
     assert model.prediction_type() == PredictionType.DETERMINISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
-    model = ResSkipF0FFConvLSTM(**{**params, "use_mdn": True})
+    model = ResSkipF0FFConvLSTM(**params, use_mdn=True)
     assert model.prediction_type() == PredictionType.PROBABILISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
 @pytest.mark.parametrize("num_gaussians", [1, 2, 4])
-def test_resf0_variance_predictor(num_gaussians):
-    params = {
+def test_resf0_variance_predictor(num_gaussians: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 200,
         "num_layers": 2,
@@ -112,11 +114,11 @@ def test_resf0_variance_predictor(num_gaussians):
         "out_lf0_mean": 5.953093881972361,
         "out_lf0_scale": 0.23435173188961034,
     }
-    model = ResF0VariancePredictor(**{**params, "use_mdn": False})
+    model = ResF0VariancePredictor(**params, use_mdn=False)
     assert model.prediction_type() == PredictionType.DETERMINISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
-    model = ResF0VariancePredictor(**{**params, "use_mdn": True})
+    model = ResF0VariancePredictor(**params, use_mdn=True)
     assert model.prediction_type() == PredictionType.PROBABILISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
@@ -127,18 +129,18 @@ def test_resf0_variance_predictor(num_gaussians):
 @pytest.mark.parametrize("vuv_model_lf0_conditioning", [False, True])
 @pytest.mark.parametrize("vuv_model_mel_conditioning", [False, True])
 def test_hybrid_multistream_mel_model_vuv_pred_from_mel(
-    reduction_factor,
-    num_gaussians,
-    use_mdn_lf0,
-    vuv_model_lf0_conditioning,
-    vuv_model_mel_conditioning,
-):
+    reduction_factor: int,
+    num_gaussians: int,
+    use_mdn_lf0: bool,
+    vuv_model_lf0_conditioning: bool,
+    vuv_model_mel_conditioning: bool,
+) -> None:
     vuv_in_dim = 300
     if vuv_model_lf0_conditioning:
         vuv_in_dim += 1
     if vuv_model_mel_conditioning:
         vuv_in_dim += 80
-    params = {
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 82,
         "stream_sizes": [80, 1, 1],
@@ -180,8 +182,8 @@ def test_hybrid_multistream_mel_model_vuv_pred_from_mel(
 
 
 @pytest.mark.parametrize("reduction_factor", [1, 2])
-def test_multistream_mel_model(reduction_factor):
-    params = {
+def test_multistream_mel_model(reduction_factor: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 82,
         "stream_sizes": [80, 1, 1],
@@ -228,13 +230,13 @@ def test_multistream_mel_model(reduction_factor):
 @pytest.mark.parametrize("vuv_model_lf0_conditioning", [False, True])
 @pytest.mark.parametrize("vuv_model_mgc_conditioning", [False, True])
 def test_npss_mdn_multistream_parametric_model(
-    num_gaussians,
-    vuv_model_bap0_conditioning,
-    use_mdn_lf0,
-    vuv_model_bap_conditioning,
-    vuv_model_lf0_conditioning,
-    vuv_model_mgc_conditioning,
-):
+    num_gaussians: int,
+    vuv_model_bap0_conditioning: bool,
+    use_mdn_lf0: bool,
+    vuv_model_bap_conditioning: bool,
+    vuv_model_lf0_conditioning: bool,
+    vuv_model_mgc_conditioning: bool,
+) -> None:
     vuv_in_dim = 300
     if vuv_model_lf0_conditioning:
         vuv_in_dim += 1
@@ -245,7 +247,7 @@ def test_npss_mdn_multistream_parametric_model(
             vuv_in_dim += 1
         else:
             vuv_in_dim += 5
-    params = {
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 67,
         "stream_sizes": [60, 1, 1, 5],
@@ -303,11 +305,11 @@ def test_npss_mdn_multistream_parametric_model(
 @pytest.mark.parametrize("vuv_model_lf0_conditioning", [False, True])
 @pytest.mark.parametrize("vuv_model_mgc_conditioning", [False, True])
 def test_nonmdn_npss_multistream_parametric_model(
-    vuv_model_bap0_conditioning,
-    vuv_model_bap_conditioning,
-    vuv_model_lf0_conditioning,
-    vuv_model_mgc_conditioning,
-):
+    vuv_model_bap0_conditioning: bool,
+    vuv_model_bap_conditioning: bool,
+    vuv_model_lf0_conditioning: bool,
+    vuv_model_mgc_conditioning: bool,
+) -> None:
     vuv_in_dim = 300
     if vuv_model_lf0_conditioning:
         vuv_in_dim += 1
@@ -318,7 +320,7 @@ def test_nonmdn_npss_multistream_parametric_model(
             vuv_in_dim += 1
         else:
             vuv_in_dim += 5
-    params = {
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 67,
         "stream_sizes": [60, 1, 1, 5],
@@ -370,9 +372,9 @@ def test_nonmdn_npss_multistream_parametric_model(
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
 @pytest.mark.parametrize("num_gaussians", [1, 2, 4])
 def test_bilstm_mdn_tacotron_decoder(
-    reduction_factor, downsample_by_conv, num_gaussians
-):
-    params = {
+    reduction_factor: int, downsample_by_conv: bool, num_gaussians: int
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "ff_hidden_dim": 4,
         "conv_hidden_dim": 4,
@@ -396,8 +398,8 @@ def test_bilstm_mdn_tacotron_decoder(
 
 
 @pytest.mark.parametrize("use_mdn", [False, True])
-def test_ff_conv_lstm(use_mdn):
-    params = {
+def test_ff_conv_lstm(use_mdn: bool) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "ff_hidden_dim": 8,
         "conv_hidden_dim": 8,
@@ -423,9 +425,9 @@ def test_ff_conv_lstm(use_mdn):
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
 @pytest.mark.parametrize("prenet_layers", [0, 1])
 def test_resf0_tacotron_decoder_mdn(
-    reduction_factor, downsample_by_conv, prenet_layers
-):
-    params = {
+    reduction_factor: int, downsample_by_conv: bool, prenet_layers: int
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 80,
         "hidden_dim": 4,
@@ -456,9 +458,12 @@ def test_resf0_tacotron_decoder_mdn(
 @pytest.mark.parametrize("prenet_layers", [0, 1, 2])
 @pytest.mark.parametrize("sampling_mode", ["mean", "random"])
 def test_tacotron_decoder_mdn(
-    reduction_factor, downsample_by_conv, prenet_layers, sampling_mode
-):
-    params = {
+    reduction_factor: int,
+    downsample_by_conv: bool,
+    prenet_layers: int,
+    sampling_mode: str,
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 206,
         "hidden_dim": 4,
@@ -482,8 +487,10 @@ def test_tacotron_decoder_mdn(
 @pytest.mark.parametrize("num_heads", [1, 2, 4])
 @pytest.mark.parametrize("reduction_factor", [1, 2])
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
-def test_transformer_encoder(num_heads, reduction_factor, downsample_by_conv):
-    params = {
+def test_transformer_encoder(
+    num_heads: int, reduction_factor: int, downsample_by_conv: bool
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 206,
         "hidden_dim": 4,
@@ -505,8 +512,10 @@ def test_transformer_encoder(num_heads, reduction_factor, downsample_by_conv):
 @pytest.mark.parametrize("reduction_factor", [1, 2])
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
 @pytest.mark.parametrize("prenet_layers", [0, 1, 2])
-def test_tacotron_decoder(reduction_factor, downsample_by_conv, prenet_layers):
-    params = {
+def test_tacotron_decoder(
+    reduction_factor: int, downsample_by_conv: bool, prenet_layers: int
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 206,
         "hidden_dim": 4,
@@ -528,8 +537,10 @@ def test_tacotron_decoder(reduction_factor, downsample_by_conv, prenet_layers):
 @pytest.mark.parametrize("reduction_factor", [1, 2])
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
 @pytest.mark.parametrize("prenet_layers", [0, 1])
-def test_bilstm_tacotron_decoder(reduction_factor, downsample_by_conv, prenet_layers):
-    params = {
+def test_bilstm_tacotron_decoder(
+    reduction_factor: int, downsample_by_conv: bool, prenet_layers: int
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "ff_hidden_dim": 4,
         "conv_hidden_dim": 4,
@@ -554,8 +565,10 @@ def test_bilstm_tacotron_decoder(reduction_factor, downsample_by_conv, prenet_la
 @pytest.mark.parametrize("reduction_factor", [1, 2])
 @pytest.mark.parametrize("downsample_by_conv", [False, True])
 @pytest.mark.parametrize("prenet_layers", [0, 1])
-def test_resf0_tacotron_decoder(reduction_factor, downsample_by_conv, prenet_layers):
-    params = {
+def test_resf0_tacotron_decoder(
+    reduction_factor: int, downsample_by_conv: bool, prenet_layers: int
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 3,
         "hidden_dim": 4,
@@ -585,9 +598,9 @@ def test_resf0_tacotron_decoder(reduction_factor, downsample_by_conv, prenet_lay
 @pytest.mark.parametrize("prenet_layers", [0, 1])
 @pytest.mark.parametrize("use_mdn", [False, True])
 def test_bilstm_resf0_tacotron_decoder(
-    reduction_factor, downsample_by_conv, prenet_layers, use_mdn
-):
-    params = {
+    reduction_factor: int, downsample_by_conv: bool, prenet_layers: int, use_mdn: bool
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "ff_hidden_dim": 4,
         "conv_hidden_dim": 4,
@@ -622,8 +635,8 @@ def test_bilstm_resf0_tacotron_decoder(
 
 @pytest.mark.parametrize("num_heads", [1, 2, 4])
 @pytest.mark.parametrize("reduction_factor", [1, 2])
-def test_resf0_transformer_encoder(num_heads, reduction_factor):
-    params = {
+def test_resf0_transformer_encoder(num_heads: int, reduction_factor: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 206,
         "hidden_dim": 4,
@@ -648,8 +661,8 @@ def test_resf0_transformer_encoder(num_heads, reduction_factor):
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_lstm_encoder():
-    params = {
+def test_lstm_encoder() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 206,
         "hidden_dim": 4,
@@ -664,8 +677,8 @@ def test_lstm_encoder():
 
 
 @pytest.mark.parametrize("reduction_factor", [1, 2])
-def test_nonar_multistream_parametric_model(reduction_factor):
-    params = {
+def test_nonar_multistream_parametric_model(reduction_factor: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 199,
         "stream_sizes": [180, 3, 1, 15],
@@ -707,8 +720,8 @@ def test_nonar_multistream_parametric_model(reduction_factor):
 
 
 @pytest.mark.parametrize("reduction_factor", [1, 2])
-def test_ar_multistream_parametric_model(reduction_factor):
-    params = {
+def test_ar_multistream_parametric_model(reduction_factor: int) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 199,
         "stream_sizes": [180, 3, 1, 15],
@@ -769,8 +782,10 @@ def test_ar_multistream_parametric_model(reduction_factor):
 
 @pytest.mark.parametrize("reduction_factor", [1, 2])
 @pytest.mark.parametrize("postnet_layers", [0, 1])
-def test_ar_multistream_parametric_model_with_postnet(reduction_factor, postnet_layers):
-    params = {
+def test_ar_multistream_parametric_model_with_postnet(
+    reduction_factor: int, postnet_layers: int
+) -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 67,
         "stream_sizes": [60, 1, 1, 5],
@@ -856,8 +871,8 @@ def test_ar_multistream_parametric_model_with_postnet(reduction_factor, postnet_
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_nonar_multistream_parametric_model_no_encoder():
-    params = {
+def test_nonar_multistream_parametric_model_no_encoder() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 67,
         "stream_sizes": [60, 1, 1, 5],

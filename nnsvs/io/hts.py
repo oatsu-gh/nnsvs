@@ -7,7 +7,7 @@ from nnmnkwii.io import hts
 _flag_re = re.compile(r"\^([A-Za-z0-9]+)\_")
 
 
-def full_to_mono(labels):
+def full_to_mono(labels: hts.HTSLabelFile) -> hts.HTSLabelFile:
     """Convert full-context labels to mono labels
 
     Args:
@@ -27,7 +27,9 @@ def full_to_mono(labels):
     return mono_labels
 
 
-def get_note_frame_indices(binary_dict, numeric_dict, in_feats):
+def get_note_frame_indices(
+    binary_dict: dict, numeric_dict: dict, in_feats: np.ndarray
+) -> np.ndarray:
     """Get note frame indices from frame-level input features
 
     Note that the F0 in the input features must be discrete F0.
@@ -47,7 +49,7 @@ def get_note_frame_indices(binary_dict, numeric_dict, in_feats):
     return note_frame_indices
 
 
-def get_pitch_index(binary_dict, numeric_dict):
+def get_pitch_index(binary_dict: dict, numeric_dict: dict) -> int:
     """Get pitch index from binary and numeric feature dictionaries
 
     Args:
@@ -68,7 +70,7 @@ def get_pitch_index(binary_dict, numeric_dict):
     return pitch_idx
 
 
-def get_pitch_indices(binary_dict, numeric_dict):
+def get_pitch_indices(binary_dict: dict, numeric_dict: dict) -> list[int]:
     """Get pitch indices from binary and numeric feature dictionaries
 
     Args:
@@ -96,7 +98,7 @@ def get_pitch_indices(binary_dict, numeric_dict):
     return pitch_indices
 
 
-def get_note_indices(labels):
+def get_note_indices(labels: hts.HTSLabelFile) -> list[int]:
     """Get note start indices from HTS labels
 
     Args:
@@ -117,7 +119,7 @@ def get_note_indices(labels):
     return note_indices
 
 
-def merge_sil(labels):
+def merge_sil(labels: hts.HTSLabelFile) -> hts.HTSLabelFile:
     N = len(labels)
     f = hts.HTSLabelFile()
     f.append(labels[0], strict=False)
@@ -133,16 +135,13 @@ def merge_sil(labels):
     return f
 
 
-def _is_br(label):
+def _is_br(label: str) -> bool:
     is_full_context = "@" in label
-    if is_full_context:
-        is_br = "-br" in label
-    else:
-        is_br = label == "br"
+    is_br = "-br" in label if is_full_context else label == "br"
     return is_br
 
 
-def _is_silence(label):
+def _is_silence(label: str) -> bool:
     is_full_context = "@" in label
     if is_full_context:
         is_silence = "-sil" in label or "-pau" in label
@@ -151,7 +150,7 @@ def _is_silence(label):
     return is_silence
 
 
-def compute_nosil_duration(labels, threshold=5.0):
+def compute_nosil_duration(labels: hts.HTSLabelFile, threshold: float = 5.0) -> float:
     is_full_context = "@" in labels[0][-1]
     sum_d = 0
     for s, e, label in labels:
@@ -168,12 +167,12 @@ def compute_nosil_duration(labels, threshold=5.0):
 
 
 def segment_labels(
-    labels,
-    strict=True,
-    silence_threshold=0.1,
-    min_duration=5.0,
-    force_split_threshold=5.0,
-):
+    labels: hts.HTSLabelFile,
+    strict: bool = True,
+    silence_threshold: float = 0.1,
+    min_duration: float = 5.0,
+    force_split_threshold: float = 5.0,
+) -> list[hts.HTSLabelFile]:
     """Segment labels based on sil/pau
 
     Example:
@@ -188,15 +187,12 @@ def segment_labels(
     si = 0
 
     done_last_label = False
-    for idx, (s, e, label) in enumerate(labels):
+    for idx, (s, e, label) in enumerate(labels):  # ty: ignore[invalid-argument-type]  # iterable via __getitem__
         d = (e - s) * 1e-7
         is_silence = _is_silence(label)
 
-        if len(seg) > 0:
-            # Compute duration except for long silences
-            seg_d = compute_nosil_duration(seg)
-        else:
-            seg_d = 0
+        # Compute duration except for long silences
+        seg_d = compute_nosil_duration(seg) if len(seg) > 0 else 0
 
         # let's try to split
         if (is_silence and d > force_split_threshold) or (
@@ -246,7 +242,7 @@ def segment_labels(
                 end_indices.append(end_indices[-1])
 
     segments = []
-    for s, e in zip(start_indices, end_indices):
+    for s, e in zip(start_indices, end_indices, strict=False):
         seg = labels[s : e + 1]
 
         offset = seg.start_times[0]
@@ -258,7 +254,9 @@ def segment_labels(
     return segments
 
 
-def _label2phrases_neutrino(labels):
+def _label2phrases_neutrino(
+    labels: hts.HTSLabelFile,
+) -> tuple[list[hts.HTSLabelFile], list[int], list[int]]:
     """Segment HTS labels to phrases (NETRINO compatible)
 
     Args:
@@ -275,7 +273,7 @@ def _label2phrases_neutrino(labels):
     start_indices.append(0)
     is_sil_phrase = _is_silence(labels.contexts[0])
 
-    for idx, (_, _, label) in enumerate(labels):
+    for idx, (_, _, label) in enumerate(labels):  # ty: ignore[invalid-argument-type]  # iterable via __getitem__
         # sil or pau shouldn't be placed right before the br
         if idx > 0 and _is_br(label):
             assert not _is_silence(labels.contexts[idx - 1])
@@ -307,11 +305,11 @@ def _label2phrases_neutrino(labels):
         end_indices.append(len(labels))
 
     # Make a list of HTS labels
-    phrases = [labels[s:e] for (s, e) in zip(start_indices, end_indices)]
+    phrases = [labels[s:e] for (s, e) in zip(start_indices, end_indices, strict=False)]
     return phrases, start_indices, end_indices
 
 
-def fix_label_offset_to_zero(labels):
+def fix_label_offset_to_zero(labels: hts.HTSLabelFile) -> hts.HTSLabelFile:
     """Fix label offset to zero
 
     Args:
@@ -328,7 +326,9 @@ def fix_label_offset_to_zero(labels):
     return labels
 
 
-def _label2phoneme_for_phrases(labels, s, e, note_indices=None):
+def _label2phoneme_for_phrases(
+    labels: hts.HTSLabelFile, s: int, e: int, note_indices: list[int] | None = None
+) -> str:
     if s == e:
         r = labels.contexts[s]
     elif note_indices is None:
@@ -343,7 +343,7 @@ def _label2phoneme_for_phrases(labels, s, e, note_indices=None):
     return r
 
 
-def label2phrases_str(labels, note_indices):
+def label2phrases_str(labels: hts.HTSLabelFile, note_indices: list[int]) -> str:
     """Convert labels to NEUTRINO-format phraselist
 
     Note that timing labels should be used as input to get the same
@@ -370,7 +370,9 @@ def label2phrases_str(labels, note_indices):
     return out
 
 
-def label2phrases(labels, fix_offset=True):
+def label2phrases(
+    labels: hts.HTSLabelFile, fix_offset: bool = True
+) -> list[hts.HTSLabelFile]:
     """Convert labels to phrases
 
     The definision of a phrase is the same as NEUTRINO.
@@ -390,7 +392,7 @@ def label2phrases(labels, fix_offset=True):
     return phrases
 
 
-def overwrite_phoneme_flags_(labels, flag):
+def overwrite_phoneme_flags_(labels: hts.HTSLabelFile, flag: str) -> hts.HTSLabelFile:
     """Overwrite phoneme flags
 
     Args:

@@ -12,7 +12,7 @@ from nnmnkwii.io import hts
 from nnsvs.io.hts import get_note_indices
 
 
-def _is_silence(label):
+def _is_silence(label: str) -> bool:
     is_full_context = "@" in label
     if is_full_context:
         is_silence = "-sil" in label or "-pau" in label
@@ -21,7 +21,8 @@ def _is_silence(label):
     return is_silence
 
 
-def remove_sil_and_pau(lab):
+def remove_sil_and_pau(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
+
     newlab = hts.HTSLabelFile()
     for label in lab:
         if "-sil" not in label[-1] and "-pau" not in label[-1]:
@@ -30,7 +31,7 @@ def remove_sil_and_pau(lab):
     return newlab
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Data preparation for NIT-SONG070",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -65,7 +66,7 @@ os.makedirs(full_align_dir, exist_ok=True)
 
 mono_lab_files = sorted(glob(join(mono_dir, "*.lab")))
 full_lab_files = sorted(glob(join(full_dir, "*.lab")))
-for m, f in zip(mono_lab_files, full_lab_files):
+for m, f in zip(mono_lab_files, full_lab_files, strict=False):
     mono_lab = hts.load(m)
     full_lab = hts.load(f)
     assert len(mono_lab) == len(full_lab)
@@ -114,7 +115,7 @@ for lab_align_path in full_lab_align_files:
 
     # Exclude large diff parts (probably a bug of musicxml or alignment though)
     valid_note_indices = []
-    for idx, (a, b) in enumerate(zip(onset_align, onset_score)):
+    for idx, (a, b) in enumerate(zip(onset_align, onset_score, strict=False)):
         note_idx = note_indices[idx]
         lag = np.abs(a - b) / 50000
         if _is_silence(lab_score.contexts[note_idx]):
@@ -203,7 +204,7 @@ for lab_align_path in full_lab_align_files:
     # Save caudio
     wav_dst_path = join(wav_dst_dir, name + ".wav")
     # TODO: consider explicit subtype
-    sf.write(wav_dst_path, wav, sr)
+    sf.write(wav_dst_path, wav, int(sr))
 
     # Save label
     lab_align_dst_path = join(lab_align_dst_dir, name + ".lab")

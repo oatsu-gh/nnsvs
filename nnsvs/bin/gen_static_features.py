@@ -1,5 +1,6 @@
 import os
 from os.path import exists, join
+from typing import cast
 
 import hydra
 import joblib
@@ -11,8 +12,8 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from nnsvs.acoustic_models.util import pad_inference
-from nnsvs.base import PredictionType
-from nnsvs.gen import get_windows
+from nnsvs.base import BaseModel, PredictionType
+from nnsvs.gen import OutScaler, get_windows
 from nnsvs.logger import getLogger
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
 from nnsvs.multistream import (
@@ -31,8 +32,13 @@ use_cuda = torch.cuda.is_available()
 
 @torch.no_grad()
 def _gen_static_features(
-    model, model_config, in_feats, gt_feats, out_scaler, gta=False
-):
+    model: BaseModel,
+    model_config: DictConfig,
+    in_feats: torch.Tensor,
+    gt_feats: torch.Tensor,
+    out_scaler: OutScaler,
+    gta: bool = False,
+) -> np.ndarray:
     if model.prediction_type() == PredictionType.PROBABILISTIC:
         if gta:
             raise ValueError("GTA not supported for probabilistic models for now")
@@ -66,14 +72,14 @@ def _gen_static_features(
                     model,
                     in_feats,
                     [in_feats.shape[1]],
-                    model.reduction_factor,
+                    model.reduction_factor,  # ty: ignore[invalid-argument-type]  # model-specific attribute, see hasattr above
                     mode="replicate",
                     y=gt_feats,
                     mdn=model.prediction_type() in [PredictionType.PROBABILISTIC, 3],
                 )
                 if model.prediction_type() == PredictionType.PROBABILISTIC:
                     # (sigma, mu) -> (mu)
-                    out_feats = mdn_get_most_probable_sigma_and_mu(out_feats)[1]
+                    out_feats = mdn_get_most_probable_sigma_and_mu(out_feats)[1]  # ty: ignore[missing-argument, invalid-argument-type]  # upstream bug: tuple not unpacked
                 elif model.prediction_type() == 3:
                     # (mu, sigma) -> (mu)
                     out_feats = out_feats[0]
@@ -83,7 +89,7 @@ def _gen_static_features(
                 out_feats = out_feats[0] if isinstance(out_feats, tuple) else out_feats
                 # multiple outputs case
                 out_feats = out_feats[-1] if isinstance(out_feats, list) else out_feats
-            out_feats = out_feats.squeeze(0).cpu().data.numpy()
+            out_feats = out_feats.squeeze(0).cpu().data.numpy()  # ty: ignore[missing-union-attribute]  # MDN tuples are reduced to a Tensor above
         else:
             out_feats = (
                 model.inference(in_feats, [in_feats.shape[1]])
@@ -122,7 +128,9 @@ def my_app(config: DictConfig) -> None:
 
     os.makedirs(out_dir, exist_ok=True)
 
-    model_config = OmegaConf.load(to_absolute_path(config.model.model_yaml))
+    model_config = cast(
+        DictConfig, OmegaConf.load(to_absolute_path(config.model.model_yaml))
+    )
     model = hydra.utils.instantiate(model_config.netG).to(device)
     checkpoint = torch.load(
         to_absolute_path(config.model.checkpoint),
@@ -205,9 +213,9 @@ def my_app(config: DictConfig) -> None:
             if config.mgc2sp:
                 # 24k: 1024
                 # 48: 2048
-                fft_size = pyworld.get_cheaptrick_fft_size(config.sample_rate)
+                fft_size = pyworld.get_cheaptrick_fft_size(config.sample_rate)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                 sp = np.log(
-                    pyworld.decode_spectral_envelope(
+                    pyworld.decode_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                         mgc.astype(np.float64), config.sample_rate, fft_size
                     ).astype(np.float32)
                 )
@@ -233,7 +241,7 @@ def my_app(config: DictConfig) -> None:
         np.save(out_path, static_feats.astype(np.float32), allow_pickle=False)
 
 
-def entry():
+def entry() -> None:
     my_app()
 
 

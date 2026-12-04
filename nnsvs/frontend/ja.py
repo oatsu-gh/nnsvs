@@ -52,20 +52,21 @@ phonemes = [
 
 _pad = "~"
 
-symbols = [_pad] + phonemes
+symbols = [_pad, *phonemes]
 
 
 _symbol_to_id = {s: i for i, s in enumerate(symbols)}
 _id_to_symbol = {i: s for i, s in enumerate(symbols)}
 
 
-def num_vocab():
+def num_vocab() -> int:
     return len(symbols)
 
 
-def text_to_sequence(text):
+def text_to_sequence(text: list[str]) -> list[int]:
     return [_symbol_to_id[s] for s in text]
 
 
-def sequence_to_text(seq):
+def sequence_to_text(seq: list[int]) -> list[str]:
+
     return [_id_to_symbol[s] for s in seq]

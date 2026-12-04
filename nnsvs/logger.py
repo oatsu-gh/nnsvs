@@ -5,7 +5,12 @@ from os.path import dirname
 format = "%(asctime)s (%(module)s:%(lineno)d) %(levelname)s: %(message)s"
 
 
-def getLogger(verbose=0, filename=None, name="nnsvs", add_stream_handler=False):
+def getLogger(
+    verbose: int = 0,
+    filename: str | None = None,
+    name: str = "nnsvs",
+    add_stream_handler: bool = False,
+) -> logging.Logger:
     logger = logging.getLogger(name)
     if verbose >= 100:
         logger.setLevel(logging.DEBUG)

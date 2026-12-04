@@ -16,7 +16,9 @@ from wavehax.utils import write_hdf5
 from nnsvs.util import StandardScaler
 
 
-def split_streams(inputs, stream_sizes=None):
+def split_streams(
+    inputs: np.ndarray, stream_sizes: list[int] | None = None
+) -> list[np.ndarray]:
     """Split streams from multi-stream features
 
     Args:
@@ -31,7 +33,7 @@ def split_streams(inputs, stream_sizes=None):
         stream_sizes = [60, 1, 1, 1]
     ret = []
     start_indices = np.hstack(([0], np.cumsum(stream_sizes)[:-1]))
-    for start_idx, size in zip(start_indices, stream_sizes):
+    for start_idx, size in zip(start_indices, stream_sizes, strict=False):
         if len(inputs.shape) == 3:
             s = inputs[:, :, start_idx : start_idx + size]
         else:
@@ -41,7 +43,7 @@ def split_streams(inputs, stream_sizes=None):
     return ret
 
 
-def load_utt_list(utt_list):
+def load_utt_list(utt_list: str | Path) -> list[str]:
     """Load a list of utterances.
 
     Args:
@@ -58,7 +60,7 @@ def load_utt_list(utt_list):
     return list(utt_ids)
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert NNSVS's pre-processed features to Wavehax's format",
     )
@@ -97,7 +99,7 @@ if __name__ == "__main__":
             stream_sizes = [60, 1, 1, len(scaler.mean_) - 62]
         else:
             # (mgc, lf0, vuv, bap)
-            stream_sizes = [60, 1, 1, pyworld.get_num_aperiodicities(sample_rate)]
+            stream_sizes = [60, 1, 1, pyworld.get_num_aperiodicities(sample_rate)]  # ty: ignore[missing-attribute]  # untyped C extension
         assert len(scaler.mean_.reshape(-1)) == sum(stream_sizes)
 
         # NOTE: unlike uSFGAN, wavehax.datasets.AudioFeatDataset only looks up

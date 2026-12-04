@@ -1,6 +1,8 @@
+from typing import Any
+
 import torch
 
-from nnsvs.base import PredictionType
+from nnsvs.base import BaseModel, PredictionType
 from nnsvs.model import (
     FFN,
     LSTMRNN,
@@ -17,7 +19,7 @@ from nnsvs.model import (
 from nnsvs.util import init_seed
 
 
-def test_deprecated_imports():
+def test_deprecated_imports() -> None:
     from nnsvs.model import (
         ResF0Conv1dResnet,  # noqa: F401
         ResF0Conv1dResnetMDN,  # noqa: F401
@@ -26,7 +28,8 @@ def test_deprecated_imports():
     )
 
 
-def _test_model_impl(model, in_dim, out_dim):
+def _test_model_impl(model: BaseModel, in_dim: int, out_dim: int) -> None:
+
     B = 4
     T = 100
     init_seed(B * T)
@@ -54,8 +57,8 @@ def _test_model_impl(model, in_dim, out_dim):
         assert y.shape == y_inf.shape
 
 
-def test_ffn():
-    params = {
+def test_ffn() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 20,
@@ -68,8 +71,8 @@ def test_ffn():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_lstmrnn():
-    params = {
+def test_lstmrnn() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 20,
@@ -82,8 +85,8 @@ def test_lstmrnn():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_conv1d_resnet():
-    params = {
+def test_conv1d_resnet() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 180,
@@ -92,11 +95,11 @@ def test_conv1d_resnet():
         "dim_wise": True,
         "init_type": "none",
     }
-    model = Conv1dResnet(**{**params, "use_mdn": False})
+    model = Conv1dResnet(**params, use_mdn=False)
     assert model.prediction_type() == PredictionType.DETERMINISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
-    model = Conv1dResnet(**{**params, "use_mdn": True})
+    model = Conv1dResnet(**params, use_mdn=True)
     assert model.prediction_type() == PredictionType.PROBABILISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
@@ -106,8 +109,8 @@ def test_conv1d_resnet():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_conv1d_resnet_sar():
-    params = {
+def test_conv1d_resnet_sar() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 20,
@@ -125,8 +128,8 @@ def test_conv1d_resnet_sar():
     assert y.shape == y_hat.shape
 
 
-def test_lstmrnn_sar():
-    params = {
+def test_lstmrnn_sar() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 20,
@@ -145,8 +148,8 @@ def test_lstmrnn_sar():
     assert y.shape == y_hat.shape
 
 
-def test_mdn():
-    params = {
+def test_mdn() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 180,
@@ -160,8 +163,8 @@ def test_mdn():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_mdnv2():
-    params = {
+def test_mdnv2() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 180,
@@ -176,8 +179,8 @@ def test_mdnv2():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_rmdn():
-    params = {
+def test_rmdn() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "hidden_dim": 8,
         "out_dim": 180,
@@ -191,8 +194,8 @@ def test_rmdn():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_ff_conv_lstm():
-    params = {
+def test_ff_conv_lstm() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "ff_hidden_dim": 8,
         "conv_hidden_dim": 8,
@@ -208,8 +211,8 @@ def test_ff_conv_lstm():
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
 
-def test_variance_predictor():
-    params = {
+def test_variance_predictor() -> None:
+    params: dict[str, Any] = {
         "in_dim": 300,
         "out_dim": 180,
         "num_layers": 2,
@@ -218,10 +221,10 @@ def test_variance_predictor():
         "dropout": 0.5,
         "init_type": "none",
     }
-    model = VariancePredictor(**{**params, "use_mdn": False})
+    model = VariancePredictor(**params, use_mdn=False)
     assert model.prediction_type() == PredictionType.DETERMINISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])
 
-    model = VariancePredictor(**{**params, "use_mdn": True})
+    model = VariancePredictor(**params, use_mdn=True)
     assert model.prediction_type() == PredictionType.PROBABILISTIC
     _test_model_impl(model, params["in_dim"], params["out_dim"])

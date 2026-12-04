@@ -1,3 +1,6 @@
+import contextlib
+import logging
+from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
 
@@ -10,12 +13,18 @@ from hydra.utils import to_absolute_path
 from nnmnkwii import metrics
 from omegaconf import DictConfig
 from torch import nn
-from torch.cuda.amp import autocast
+from torch.amp import GradScaler, autocast
+from torch.optim import Optimizer
+from torch.optim.lr_scheduler import LRScheduler
+from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
+from torch.utils.tensorboard import SummaryWriter
 
 from nnsvs.base import PredictionType
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu, mdn_loss
 from nnsvs.multistream import split_streams
 from nnsvs.train_util import (
+    Model,
     collate_fn_default,
     collate_fn_random_segments,
     get_stream_weight,
@@ -28,36 +37,39 @@ from nnsvs.util import PyTorchStandardScaler, make_non_pad_mask
 
 
 @torch.no_grad()
-def compute_distortions(pred_out_feats, out_feats, lengths, out_scaler):
+def compute_distortions(
+    pred_out_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    out_scaler: PyTorchStandardScaler,
+) -> dict[str, float]:
     assert pred_out_feats.shape == out_feats.shape
     out_feats = out_scaler.inverse_transform(out_feats)
     pred_out_feats = out_scaler.inverse_transform(pred_out_feats)
 
     dist = {}
-    try:
+    with contextlib.suppress(ZeroDivisionError):
         dist["ObjEval_RMSE"] = np.sqrt(
             metrics.mean_squared_error(out_feats, pred_out_feats, lengths=lengths)
         )
-    except ZeroDivisionError:
-        pass
 
     return dist
 
 
 def train_step(
-    model,
-    optimizer,
-    grad_scaler,
-    train,
-    in_feats,
-    out_feats,
-    lengths,
-    out_scaler,
-    feats_criterion="mse",
-    stream_wise_loss=False,
-    stream_weights=None,
-    stream_sizes=None,
-):
+    model: Model,
+    optimizer: Optimizer,
+    grad_scaler: GradScaler | None,
+    train: bool,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    out_scaler: PyTorchStandardScaler,
+    feats_criterion: str = "mse",
+    stream_wise_loss: bool = False,
+    stream_weights: list[float] | None = None,
+    stream_sizes: list[int] | None = None,
+) -> tuple[torch.Tensor, dict[str, float]]:
     model.train() if train else model.eval()
     optimizer.zero_grad()
 
@@ -71,7 +83,7 @@ def train_step(
     prediction_type = (
         model.module.prediction_type()
         if isinstance(model, nn.DataParallel)
-        else model.prediction_type()
+        else model.prediction_type()  # ty: ignore[not-callable]  # upstream: breaks for DDP-wrapped model
     )
 
     # Apply preprocess if required (e.g., FIR filter for shallow AR)
@@ -79,10 +91,10 @@ def train_step(
     if isinstance(model, nn.DataParallel):
         out_feats = model.module.preprocess_target(out_feats)
     else:
-        out_feats = model.preprocess_target(out_feats)
+        out_feats = model.preprocess_target(out_feats)  # ty: ignore[not-callable]  # upstream: breaks for DDP-wrapped model
 
     # Run forward
-    with autocast(enabled=grad_scaler is not None):
+    with autocast("cuda", enabled=grad_scaler is not None):
         pred_out_feats = model(in_feats, lengths)
 
     # Mask (B, T, 1)
@@ -94,17 +106,18 @@ def train_step(
         # (B, max(T)) or (B, max(T), D_out)
         mask_ = mask if len(pi.shape) == 4 else mask.squeeze(-1)
         # Compute loss and apply mask
-        with autocast(enabled=grad_scaler is not None):
+        with autocast("cuda", enabled=grad_scaler is not None):
             loss = mdn_loss(pi, sigma, mu, out_feats, reduce=False)
         loss = loss.masked_select(mask_).mean()
     else:
         if stream_wise_loss:
+            assert stream_sizes is not None
             w = get_stream_weight(stream_weights, stream_sizes).to(in_feats.device)
             streams = split_streams(out_feats, stream_sizes)
             pred_streams = split_streams(pred_out_feats, stream_sizes)
-            loss = 0
-            for pred_stream, stream, sw in zip(pred_streams, streams, w):
-                with autocast(enabled=grad_scaler is not None):
+            loss: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
+            for pred_stream, stream, sw in zip(pred_streams, streams, w, strict=False):
+                with autocast("cuda", enabled=grad_scaler is not None):
                     loss += (
                         sw
                         * criterion(
@@ -112,7 +125,7 @@ def train_step(
                         ).mean()
                     )
         else:
-            with autocast(enabled=grad_scaler is not None):
+            with autocast("cuda", enabled=grad_scaler is not None):
                 loss = criterion(
                     pred_out_feats.masked_select(mask), out_feats.masked_select(mask)
                 ).mean()
@@ -137,19 +150,19 @@ def train_step(
 
 
 def train_loop(
-    config,
-    logger,
-    device,
-    model,
-    optimizer,
-    lr_scheduler,
-    grad_scaler,
-    data_loaders,
-    samplers,
-    writer,
-    out_scaler,
-    use_mlflow,
-):
+    config: DictConfig,
+    logger: logging.Logger,
+    device: torch.device,
+    model: Model,
+    optimizer: Optimizer,
+    lr_scheduler: LRScheduler,
+    grad_scaler: GradScaler | None,
+    data_loaders: dict[str, DataLoader],
+    samplers: dict[str, DistributedSampler | None],
+    writer: SummaryWriter | None,
+    out_scaler: PyTorchStandardScaler,
+    use_mlflow: bool,
+) -> float:
     out_dir = Path(to_absolute_path(config.train.out_dir))
     best_dev_loss = torch.finfo(torch.float32).max
     last_dev_loss = torch.finfo(torch.float32).max
@@ -164,7 +177,7 @@ def train_loop(
 
     if dist.is_initialized() and dist.get_rank() != 0:
 
-        def tqdm(x, **kwargs):
+        def tqdm(x: Iterable, **kwargs: object) -> Iterable:
             return x
 
     else:
@@ -172,14 +185,15 @@ def train_loop(
 
     train_iter = 1
     for epoch in tqdm(range(1, config.train.nepochs + 1)):
-        for phase in data_loaders.keys():
+        for phase in data_loaders:
             train = phase.startswith("train")
             # schedulefree optimizers need to switch between train and eval modes
             if type(optimizer).__module__.startswith("schedulefree."):
-                optimizer.train() if train else optimizer.eval()
+                optimizer.train() if train else optimizer.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
             # https://pytorch.org/docs/stable/data.html#torch.utils.data.distributed.DistributedSampler
-            if dist.is_initialized() and train and samplers[phase] is not None:
-                samplers[phase].set_epoch(epoch)
+            sampler = samplers[phase]
+            if dist.is_initialized() and train and sampler is not None:
+                sampler.set_epoch(epoch)
             running_loss = 0
             running_metrics = {}
             for in_feats, out_feats, lengths in tqdm(
@@ -259,13 +273,13 @@ def train_loop(
     logger.info("The best loss was %s", best_dev_loss)
     if use_mlflow:
         mlflow.log_metric("best_dev_loss", best_dev_loss, step=epoch)
-        mlflow.log_artifacts(out_dir)
+        mlflow.log_artifacts(str(out_dir))
 
     return last_dev_loss
 
 
 @hydra.main(config_path="conf/train", config_name="config")
-def my_app(config: DictConfig) -> None:
+def my_app(config: DictConfig) -> float:
     if "max_time_frames" in config.data and config.data.max_time_frames > 0:
         collate_fn = partial(
             collate_fn_random_segments, max_time_frames=config.data.max_time_frames
@@ -293,6 +307,7 @@ def my_app(config: DictConfig) -> None:
         out_scaler,
     ) = setup(config, device, collate_fn)
 
+    assert out_scaler is not None
     out_scaler = PyTorchStandardScaler(
         torch.from_numpy(out_scaler.mean_), torch.from_numpy(out_scaler.scale_)
     ).to(device)
@@ -338,7 +353,7 @@ def my_app(config: DictConfig) -> None:
     return last_dev_loss
 
 
-def entry():
+def entry() -> None:
     my_app()
 
 

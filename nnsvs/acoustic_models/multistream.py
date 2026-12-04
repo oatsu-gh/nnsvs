@@ -1,8 +1,10 @@
+from typing import Any
+
 import torch
 from torch import nn
 
 from nnsvs.acoustic_models.util import pad_inference
-from nnsvs.base import BaseModel, PredictionType
+from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.multistream import split_streams
 
 __all__ = [
@@ -51,23 +53,23 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
         out_dim: int,
         stream_sizes: list,
         reduction_factor: int,
-        encoder: nn.Module,
-        mgc_model: nn.Module,
-        lf0_model: nn.Module,
-        vuv_model: nn.Module,
-        bap_model: nn.Module,
-        vib_model: nn.Module = None,  # kept as is for compatibility
-        vib_flags_model: nn.Module = None,  # kept as is for compatibility
+        encoder: BaseModel | None,
+        mgc_model: BaseModel,
+        lf0_model: BaseModel,
+        vuv_model: BaseModel,
+        bap_model: BaseModel,
+        vib_model: nn.Module | None = None,  # kept as is for compatibility
+        vib_flags_model: nn.Module | None = None,  # kept as is for compatibility
         # NOTE: you must carefully set the following parameters
-        in_rest_idx=1,
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        lf0_teacher_forcing=True,
-    ):
+        in_rest_idx: int = 1,
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        lf0_teacher_forcing: bool = True,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -78,7 +80,7 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
         assert len(stream_sizes) in [4]
 
         self.encoder = encoder
-        if self.encoder is not None:
+        if encoder is not None:
             assert not encoder.is_autoregressive()
         self.mgc_model = mgc_model
         self.lf0_model = lf0_model
@@ -92,19 +94,17 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
         self.out_lf0_mean = out_lf0_mean
         self.out_lf0_scale = out_lf0_scale
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def _set_lf0_params(self):
+    def _set_lf0_params(self) -> None:
         # Special care for residual F0 prediction models
         # NOTE: don't overwrite out_lf0_idx and in_lf0_idx
         if hasattr(self.lf0_model, "out_lf0_mean"):
-            self.lf0_model.in_lf0_min = self.in_lf0_min
-            self.lf0_model.in_lf0_max = self.in_lf0_max
-            self.lf0_model.out_lf0_mean = self.out_lf0_mean
-            self.lf0_model.out_lf0_scale = self.out_lf0_scale
+            for name in ("in_lf0_min", "in_lf0_max", "out_lf0_mean", "out_lf0_scale"):
+                setattr(self.lf0_model, name, getattr(self, name))
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return (
             self.mgc_model.is_autoregressive()
             or self.lf0_model.is_autoregressive()
@@ -112,7 +112,12 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
             or self.bap_model.is_autoregressive()
         )
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | list[torch.Tensor], torch.Tensor]:
         self._set_lf0_params()
         assert x.shape[-1] == self.in_dim
 
@@ -132,6 +137,7 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
             # This may make the decoder to be aware of the input F0
             rest_flags = x[:, :, self.in_rest_idx].unsqueeze(-1)
             if self.lf0_teacher_forcing and y is not None:
+                assert y_lf0 is not None
                 encoder_outs = torch.cat([encoder_outs, rest_flags, y_lf0], dim=-1)
             else:
                 encoder_outs = torch.cat([encoder_outs, rest_flags, lf0], dim=-1)
@@ -167,7 +173,9 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
 
         return out, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self, x=x, lengths=lengths, reduction_factor=self.reduction_factor
         )
@@ -219,24 +227,24 @@ class NPSSMultistreamParametricModel(BaseModel):
         out_dim: int,
         stream_sizes: list,
         reduction_factor: int,
-        lf0_model: nn.Module,
-        mgc_model: nn.Module,
-        bap_model: nn.Module,
-        vuv_model: nn.Module,
+        lf0_model: BaseModel,
+        mgc_model: BaseModel,
+        bap_model: BaseModel,
+        vuv_model: BaseModel,
         # NOTE: you must carefully set the following parameters
-        in_rest_idx=0,
-        in_lf0_idx=51,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=60,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        npss_style_conditioning=False,
-        vuv_model_bap_conditioning=True,
-        vuv_model_bap0_conditioning=False,
-        vuv_model_lf0_conditioning=True,
-        vuv_model_mgc_conditioning=False,
-    ):
+        in_rest_idx: int = 0,
+        in_lf0_idx: int = 51,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 60,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        npss_style_conditioning: bool = False,
+        vuv_model_bap_conditioning: bool = True,
+        vuv_model_bap0_conditioning: bool = False,
+        vuv_model_lf0_conditioning: bool = True,
+        vuv_model_mgc_conditioning: bool = False,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -262,19 +270,17 @@ class NPSSMultistreamParametricModel(BaseModel):
         self.out_lf0_mean = out_lf0_mean
         self.out_lf0_scale = out_lf0_scale
 
-    def _set_lf0_params(self):
+    def _set_lf0_params(self) -> None:
         # Special care for residual F0 prediction models
         # NOTE: don't overwrite out_lf0_idx and in_lf0_idx
         if hasattr(self.lf0_model, "out_lf0_mean"):
-            self.lf0_model.in_lf0_min = self.in_lf0_min
-            self.lf0_model.in_lf0_max = self.in_lf0_max
-            self.lf0_model.out_lf0_mean = self.out_lf0_mean
-            self.lf0_model.out_lf0_scale = self.out_lf0_scale
+            for name in ("in_lf0_min", "in_lf0_max", "out_lf0_mean", "out_lf0_scale"):
+                setattr(self.lf0_model, name, getattr(self, name))
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.DETERMINISTIC
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return (
             self.mgc_model.is_autoregressive()
             or self.lf0_model.is_autoregressive()
@@ -282,10 +288,15 @@ class NPSSMultistreamParametricModel(BaseModel):
             or self.bap_model.is_autoregressive()
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | list[torch.Tensor], torch.Tensor | None]:
         self._set_lf0_params()
         assert x.shape[-1] == self.in_dim
         is_inference = y is None
@@ -313,6 +324,7 @@ class NPSSMultistreamParametricModel(BaseModel):
             mgc_inp = torch.cat([x, lf0], dim=-1)
             mgc = self.mgc_model.inference(mgc_inp, lengths)
         else:
+            assert y_lf0 is not None
             mgc_inp = torch.cat([x, y_lf0], dim=-1)
             mgc = self.mgc_model(mgc_inp, lengths, y_mgc)
 
@@ -321,15 +333,13 @@ class NPSSMultistreamParametricModel(BaseModel):
             bap_inp = torch.cat([x, lf0], dim=-1)
             bap = self.bap_model.inference(bap_inp, lengths)
         else:
+            assert y_lf0 is not None
             bap_inp = torch.cat([x, y_lf0], dim=-1)
             bap = self.bap_model(bap_inp, lengths, y_bap)
 
         # Predict V/UV
         if is_inference:
-            if self.vuv_model_bap0_conditioning:
-                bap_cond = bap[:, :, 0:1]
-            else:
-                bap_cond = bap
+            bap_cond = bap[:, :, 0:1] if self.vuv_model_bap0_conditioning else bap
             # full cond: (x, mgc, lf0, bap)
             vuv_inp = [x]
             if self.vuv_model_mgc_conditioning:
@@ -341,10 +351,8 @@ class NPSSMultistreamParametricModel(BaseModel):
             vuv_inp = torch.cat(vuv_inp, dim=-1)
             vuv = self.vuv_model.inference(vuv_inp, lengths)
         else:
-            if self.vuv_model_bap0_conditioning:
-                y_bap_cond = y_bap[:, :, 0:1]
-            else:
-                y_bap_cond = y_bap
+            assert y_mgc is not None and y_lf0 is not None and y_bap is not None
+            y_bap_cond = y_bap[:, :, 0:1] if self.vuv_model_bap0_conditioning else y_bap
             vuv_inp = [x]
             if self.vuv_model_mgc_conditioning:
                 vuv_inp.append(y_mgc)
@@ -375,7 +383,9 @@ class NPSSMultistreamParametricModel(BaseModel):
 
         return outs, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self,
             x=x,
@@ -430,23 +440,23 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
         out_dim: int,
         stream_sizes: list,
         reduction_factor: int,
-        lf0_model: nn.Module,
-        mgc_model: nn.Module,
-        bap_model: nn.Module,
-        vuv_model: nn.Module,
+        lf0_model: BaseModel,
+        mgc_model: BaseModel,
+        bap_model: BaseModel,
+        vuv_model: BaseModel,
         # NOTE: you must carefully set the following parameters
-        in_rest_idx=0,
-        in_lf0_idx=51,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=60,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        vuv_model_bap_conditioning=True,
-        vuv_model_bap0_conditioning=False,
-        vuv_model_lf0_conditioning=True,
-        vuv_model_mgc_conditioning=False,
-    ):
+        in_rest_idx: int = 0,
+        in_lf0_idx: int = 51,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 60,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        vuv_model_bap_conditioning: bool = True,
+        vuv_model_bap0_conditioning: bool = False,
+        vuv_model_lf0_conditioning: bool = True,
+        vuv_model_mgc_conditioning: bool = False,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -471,19 +481,17 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
         self.out_lf0_mean = out_lf0_mean
         self.out_lf0_scale = out_lf0_scale
 
-    def _set_lf0_params(self):
+    def _set_lf0_params(self) -> None:
         # Special care for residual F0 prediction models
         # NOTE: don't overwrite out_lf0_idx and in_lf0_idx
         if hasattr(self.lf0_model, "out_lf0_mean"):
-            self.lf0_model.in_lf0_min = self.in_lf0_min
-            self.lf0_model.in_lf0_max = self.in_lf0_max
-            self.lf0_model.out_lf0_mean = self.out_lf0_mean
-            self.lf0_model.out_lf0_scale = self.out_lf0_scale
+            for name in ("in_lf0_min", "in_lf0_max", "out_lf0_mean", "out_lf0_scale"):
+                setattr(self.lf0_model, name, getattr(self, name))
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.MULTISTREAM_HYBRID
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return (
             self.mgc_model.is_autoregressive()
             or self.lf0_model.is_autoregressive()
@@ -491,10 +499,15 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             or self.bap_model.is_autoregressive()
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | tuple[Any, ...], torch.Tensor | None]:
         self._set_lf0_params()
         assert x.shape[-1] == self.in_dim
         is_inference = y is None
@@ -525,6 +538,7 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             mgc_inp = torch.cat([x, lf0_cond], dim=-1)
             mgc = self.mgc_model.inference(mgc_inp, lengths)
         else:
+            assert y_lf0 is not None
             mgc_inp = torch.cat([x, y_lf0], dim=-1)
             mgc = self.mgc_model(mgc_inp, lengths, y_mgc)
 
@@ -533,6 +547,7 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             bap_inp = torch.cat([x, lf0_cond], dim=-1)
             bap = self.bap_model.inference(bap_inp, lengths)
         else:
+            assert y_lf0 is not None
             bap_inp = torch.cat([x, y_lf0], dim=-1)
             bap = self.bap_model(bap_inp, lengths, y_bap)
 
@@ -561,10 +576,8 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             vuv_inp = torch.cat(vuv_inp, dim=-1)
             vuv = self.vuv_model.inference(vuv_inp, lengths)
         else:
-            if self.vuv_model_bap0_conditioning:
-                y_bap_cond = y_bap[:, :, 0:1]
-            else:
-                y_bap_cond = y_bap
+            assert y_mgc is not None and y_lf0 is not None and y_bap is not None
+            y_bap_cond = y_bap[:, :, 0:1] if self.vuv_model_bap0_conditioning else y_bap
 
             vuv_inp = [x]
             if self.vuv_model_mgc_conditioning:
@@ -596,7 +609,9 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
         else:
             return (mgc, lf0, vuv, bap), lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self,
             x=x,
@@ -637,19 +652,19 @@ class MultistreamSeparateF0MelModel(BaseModel):
         out_dim: int,
         stream_sizes: list,
         reduction_factor: int,
-        encoder: nn.Module,
-        mel_model: nn.Module,
-        lf0_model: nn.Module,
-        vuv_model: nn.Module,
+        encoder: BaseModel | None,
+        mel_model: BaseModel,
+        lf0_model: BaseModel,
+        vuv_model: BaseModel,
         # NOTE: you must carefully set the following parameters
-        in_rest_idx=1,
-        in_lf0_idx=300,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=180,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-    ):
+        in_rest_idx: int = 1,
+        in_lf0_idx: int = 300,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 180,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -659,7 +674,7 @@ class MultistreamSeparateF0MelModel(BaseModel):
         assert len(stream_sizes) == 3
 
         self.encoder = encoder
-        if self.encoder is not None:
+        if encoder is not None:
             assert not encoder.is_autoregressive()
         self.mel_model = mel_model
         self.lf0_model = lf0_model
@@ -672,26 +687,29 @@ class MultistreamSeparateF0MelModel(BaseModel):
         self.out_lf0_mean = out_lf0_mean
         self.out_lf0_scale = out_lf0_scale
 
-    def _set_lf0_params(self):
+    def _set_lf0_params(self) -> None:
         # Special care for residual F0 prediction models
         # NOTE: don't overwrite out_lf0_idx and in_lf0_idx
         if hasattr(self.lf0_model, "out_lf0_mean"):
-            self.lf0_model.in_lf0_min = self.in_lf0_min
-            self.lf0_model.in_lf0_max = self.in_lf0_max
-            self.lf0_model.out_lf0_mean = self.out_lf0_mean
-            self.lf0_model.out_lf0_scale = self.out_lf0_scale
+            for name in ("in_lf0_min", "in_lf0_max", "out_lf0_mean", "out_lf0_scale"):
+                setattr(self.lf0_model, name, getattr(self, name))
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return (
             self.mel_model.is_autoregressive()
             or self.lf0_model.is_autoregressive()
             or self.vuv_model.is_autoregressive()
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | list[torch.Tensor], torch.Tensor]:
         self._set_lf0_params()
         assert x.shape[-1] == self.in_dim
 
@@ -716,6 +734,7 @@ class MultistreamSeparateF0MelModel(BaseModel):
             # This may make the decoder to be aware of the input F0
             rest_flags = x[:, :, self.in_rest_idx].unsqueeze(-1)
             if y is not None:
+                assert y_lf0 is not None
                 encoder_outs = torch.cat([encoder_outs, rest_flags, y_lf0], dim=-1)
             else:
                 encoder_outs = torch.cat([encoder_outs, rest_flags, lf0], dim=-1)
@@ -753,7 +772,9 @@ class MultistreamSeparateF0MelModel(BaseModel):
 
         return out, lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self, x=x, lengths=lengths, reduction_factor=self.reduction_factor
         )
@@ -800,20 +821,20 @@ class MDNMultistreamSeparateF0MelModel(BaseModel):
         out_dim: int,
         stream_sizes: list,
         reduction_factor: int,
-        mel_model: nn.Module,
-        lf0_model: nn.Module,
-        vuv_model: nn.Module,
+        mel_model: BaseModel,
+        lf0_model: BaseModel,
+        vuv_model: BaseModel,
         # NOTE: you must carefully set the following parameters
-        in_rest_idx=0,
-        in_lf0_idx=51,
-        in_lf0_min=5.3936276,
-        in_lf0_max=6.491111,
-        out_lf0_idx=60,
-        out_lf0_mean=5.953093881972361,
-        out_lf0_scale=0.23435173188961034,
-        vuv_model_lf0_conditioning=True,
-        vuv_model_mel_conditioning=True,
-    ):
+        in_rest_idx: int = 0,
+        in_lf0_idx: int = 51,
+        in_lf0_min: float = 5.3936276,
+        in_lf0_max: float = 6.491111,
+        out_lf0_idx: int = 60,
+        out_lf0_mean: float = 5.953093881972361,
+        out_lf0_scale: float = 0.23435173188961034,
+        vuv_model_lf0_conditioning: bool = True,
+        vuv_model_mel_conditioning: bool = True,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -835,29 +856,32 @@ class MDNMultistreamSeparateF0MelModel(BaseModel):
         self.out_lf0_mean = out_lf0_mean
         self.out_lf0_scale = out_lf0_scale
 
-    def _set_lf0_params(self):
+    def _set_lf0_params(self) -> None:
         # Special care for residual F0 prediction models
         # NOTE: don't overwrite out_lf0_idx and in_lf0_idx
         if hasattr(self.lf0_model, "out_lf0_mean"):
-            self.lf0_model.in_lf0_min = self.in_lf0_min
-            self.lf0_model.in_lf0_max = self.in_lf0_max
-            self.lf0_model.out_lf0_mean = self.out_lf0_mean
-            self.lf0_model.out_lf0_scale = self.out_lf0_scale
+            for name in ("in_lf0_min", "in_lf0_max", "out_lf0_mean", "out_lf0_scale"):
+                setattr(self.lf0_model, name, getattr(self, name))
 
-    def prediction_type(self):
+    def prediction_type(self) -> PredictionType:
         return PredictionType.MULTISTREAM_HYBRID
 
-    def is_autoregressive(self):
+    def is_autoregressive(self) -> bool:
         return (
             self.mel_model.is_autoregressive()
             or self.lf0_model.is_autoregressive()
             or self.vuv_model.is_autoregressive()
         )
 
-    def has_residual_lf0_prediction(self):
+    def has_residual_lf0_prediction(self) -> bool:
         return True
 
-    def forward(self, x, lengths=None, y=None):
+    def forward(
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        y: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor | tuple[Any, ...], torch.Tensor | None]:
         self._set_lf0_params()
         assert x.shape[-1] == self.in_dim
         is_inference = y is None
@@ -889,6 +913,7 @@ class MDNMultistreamSeparateF0MelModel(BaseModel):
             mel_inp = torch.cat([x, lf0_cond], dim=-1)
             mel = self.mel_model.inference(mel_inp, lengths)
         else:
+            assert y_lf0 is not None
             mel_inp = torch.cat([x, y_lf0], dim=-1)
             mel = self.mel_model(mel_inp, lengths, y_mel)
 
@@ -908,6 +933,7 @@ class MDNMultistreamSeparateF0MelModel(BaseModel):
             vuv_inp = torch.cat(vuv_inp, dim=-1)
             vuv = self.vuv_model.inference(vuv_inp, lengths)
         else:
+            assert y_lf0 is not None and y_mel is not None
             vuv_inp = [x]
             if self.vuv_model_lf0_conditioning:
                 vuv_inp.append(y_lf0)
@@ -932,7 +958,9 @@ class MDNMultistreamSeparateF0MelModel(BaseModel):
         else:
             return (mel, lf0, vuv), lf0_residual
 
-    def inference(self, x, lengths=None):
+    def inference(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return pad_inference(
             model=self,
             x=x,

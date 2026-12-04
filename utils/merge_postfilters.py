@@ -7,7 +7,7 @@ import torch
 from omegaconf import OmegaConf
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Merge post-filters",
     )
@@ -38,7 +38,7 @@ if __name__ == "__main__":
     checkpoint["state_dict"].update(bap_checkpoint["state_dict"])
 
     for k in ["optimizer_state", "lr_scheduler_state"]:
-        if k in checkpoint.keys():
+        if k in checkpoint:
             del checkpoint[k]
 
     Path(args.output_dir).mkdir(exist_ok=True, parents=True)

@@ -1,4 +1,4 @@
-def test_ja():
+def test_ja() -> None:
     from nnsvs.frontend import ja
 
     print("num vocab:", ja.num_vocab())
@@ -6,7 +6,7 @@ def test_ja():
     assert " ".join(ja.sequence_to_text(seq)) == "a i u e o"
 
 
-def test_zh():
+def test_zh() -> None:
     from nnsvs.frontend import zh
 
     print("num vocab:", zh.num_vocab())

@@ -4,9 +4,11 @@ NOTE: validation is not implemented. Expect 500 errors for unexpected inputs.
 """
 
 import tarfile
+from collections.abc import Iterator
 from os import listdir, rmdir
 from pathlib import Path
 from shutil import move
+from typing import Any
 
 import numpy as np
 import pyworld
@@ -16,7 +18,7 @@ from nnmnkwii.io import hts
 from omegaconf import OmegaConf
 from scipy.io import wavfile
 from starlette.responses import RedirectResponse, StreamingResponse
-from utaupy.utils import ust2hts
+from utaupy.utils import ust2hts  # ty: ignore[import-not-found]  # optional dependency
 
 from nnsvs.io.hts import full_to_mono
 from nnsvs.svs import NEUTRINO
@@ -45,10 +47,10 @@ for d in [
 
 app = FastAPI()
 
-_models = {}
+_models: dict[str, NEUTRINO] = {}
 
 
-def _instantiate_model(model_id):
+def _instantiate_model(model_id: str) -> NEUTRINO:
     global _models
     if model_id in _models:
         return _models[model_id]
@@ -61,29 +63,29 @@ def _instantiate_model(model_id):
     return model
 
 
-def _finalize():
+def _finalize() -> None:
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
 
 @app.get("/healthcheck")
-def perform_healthcheck():
+def perform_healthcheck() -> dict[str, Any]:
     return {"healthcheck": "OK"}
 
 
 @app.get("/")
-async def docs_redirect():
+async def docs_redirect() -> RedirectResponse:
     return RedirectResponse(url="/docs")
 
 
 @app.get("/models/list")
-async def model_list():
+async def model_list() -> dict[str, Any]:
     model_ids = listdir(MODEL_DIR)
     return {"model_ids": model_ids}
 
 
 @app.get("/models/{model_id}")
-async def model_info(model_id: str):
+async def model_info(model_id: str) -> dict[str, Any]:
     model = NEUTRINO(
         MODEL_DIR / model_id,
         device="cuda" if torch.cuda.is_available() else "cpu",
@@ -97,7 +99,8 @@ async def model_info(model_id: str):
 
 
 @app.post("/models/create")
-def create_model(model: UploadFile, model_id: str):
+def create_model(model: UploadFile, model_id: str) -> dict[str, Any]:
+    assert model.filename is not None
     filename = Path(model.filename)
 
     if str(filename).endswith(".tar.gz"):
@@ -119,22 +122,23 @@ def create_model(model: UploadFile, model_id: str):
 
 
 @app.post("/score/full/upload")
-async def upload_full_lab(full_lab: UploadFile):
+async def upload_full_lab(full_lab: UploadFile) -> dict[str, Any]:
     with open(f"{FULL_LAB_DIR}/{full_lab.filename}", "wb") as f:
         f.write(full_lab.file.read())
     return {"filename": full_lab.filename}
 
 
 @app.post("/score/timing/upload")
-async def upload_timing_lab(timing_lab: UploadFile):
+async def upload_timing_lab(timing_lab: UploadFile) -> dict[str, Any]:
     with open(f"{TIMING_LAB_DIR}/{timing_lab.filename}", "wb") as f:
         f.write(timing_lab.file.read())
     return {"filename": timing_lab.filename}
 
 
 @app.post("/score/musicxml/upload")
-async def upload_musicxml(musicxml: UploadFile):
+async def upload_musicxml(musicxml: UploadFile) -> dict[str, Any]:
     filename = musicxml.filename
+    assert filename is not None
     musicxml_path = MUSICXML_DIR / filename
     with open(musicxml_path, "wb") as f:
         f.write(musicxml.file.read())
@@ -155,7 +159,8 @@ async def upload_musicxml(musicxml: UploadFile):
 
 
 @app.post("/score/ust/upload")
-async def upload_ust(ust: UploadFile, model_id: str):
+async def upload_ust(ust: UploadFile, model_id: str) -> dict[str, Any]:
+    assert ust.filename is not None
     ust_path = UST_DIR / ust.filename
     with open(ust_path, "wb") as f:
         f.write(ust.file.read())
@@ -173,7 +178,7 @@ async def upload_ust(ust: UploadFile, model_id: str):
 
 
 @app.get("/run/timing")
-async def run_timing(name: str, model_id: str):
+async def run_timing(name: str, model_id: str) -> dict[str, Any]:
     model = _instantiate_model(model_id)
     model.set_device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -194,7 +199,7 @@ async def run_timing(name: str, model_id: str):
 
 
 @app.get("/run/phrases")
-async def run_phrases(name: str, model_id: str):
+async def run_phrases(name: str, model_id: str) -> dict[str, Any]:
     model = _instantiate_model(model_id)
     model.set_device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -222,7 +227,9 @@ async def run_phrases(name: str, model_id: str):
 
 
 @app.get("/run/acoustic")
-async def run_acoustic(name: str, model_id: str, phrase_num: int = -1):
+async def run_acoustic(
+    name: str, model_id: str, phrase_num: int = -1
+) -> StreamingResponse:
     model = _instantiate_model(model_id)
     model.set_device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -255,7 +262,7 @@ async def run_acoustic(name: str, model_id: str, phrase_num: int = -1):
     path = model_output_dir / (name + ".bin")
     feats.tofile(path)
 
-    def iterfile():
+    def iterfile() -> Iterator[bytes]:
         with open(path, mode="rb") as file_like:
             yield from file_like
 
@@ -270,7 +277,8 @@ async def run_vocoder(
     phrase_num: int = -1,
     loudness_norm: bool = False,
     dtype: str = "int16",
-):
+) -> StreamingResponse:
+
     model = _instantiate_model(model_id)
     model.set_device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -284,7 +292,8 @@ async def run_vocoder(
     f0 = np.fromfile(f0_path, dtype=np.float64).reshape(-1, 1)
     mgc = np.fromfile(mgc_path, dtype=np.float64).reshape(-1, 60)
     bap = np.fromfile(bap_path, dtype=np.float64).reshape(
-        -1, pyworld.get_num_aperiodicities(model.sample_rate)
+        -1,
+        pyworld.get_num_aperiodicities(model.sample_rate),  # ty: ignore[missing-attribute]  # untyped C extension
     )
 
     wav = model.predict_waveform(
@@ -297,10 +306,7 @@ async def run_vocoder(
     )
     _finalize()
 
-    if vocoder_type == "world":
-        suffix = "_syn.wav"
-    else:
-        suffix = "_nsf.wav"
+    suffix = "_syn.wav" if vocoder_type == "world" else "_nsf.wav"
 
     wav_path = OUTPUT_DIR / model_id / (name + suffix)
     wavfile.write(wav_path, model.sample_rate, wav)
@@ -308,7 +314,7 @@ async def run_vocoder(
     path = OUTPUT_DIR / model_id / (name + suffix.replace(".wav", ".raw"))
     wav.tofile(path)
 
-    def iterfile():
+    def iterfile() -> Iterator[bytes]:
         with open(path, mode="rb") as file_like:
             yield from file_like
 

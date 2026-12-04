@@ -1,11 +1,14 @@
 # Utils for multi-stream features
 
+from collections.abc import Sequence
+from typing import Literal, overload
+
 import numpy as np
 import torch
 from nnmnkwii import paramgen
 
 
-def get_windows(num_window=1):
+def get_windows(num_window: int = 1) -> list[tuple[int, int, np.ndarray]]:
     """Get windows for MLPG.
 
     Args:
@@ -27,12 +30,41 @@ def get_windows(num_window=1):
     return windows
 
 
-def select_streams(
-    inputs,
-    stream_sizes=None,
-    streams=None,
-    concat=True,
-):
+@overload
+def select_streams[T: (np.ndarray, torch.Tensor)](
+    inputs: T,
+    stream_sizes: Sequence[int] | np.ndarray | None = ...,
+    streams: Sequence[bool] | None = ...,
+    concat: Literal[True] = ...,
+) -> T: ...
+@overload
+def select_streams[T: (np.ndarray, torch.Tensor)](
+    inputs: T,
+    stream_sizes: Sequence[int] | np.ndarray | None = ...,
+    streams: Sequence[bool] | None = ...,
+    *,
+    concat: Literal[False],
+) -> list[T]: ...
+@overload
+def select_streams[T: (np.ndarray, torch.Tensor)](
+    inputs: T,
+    stream_sizes: Sequence[int] | np.ndarray | None,
+    streams: Sequence[bool] | None,
+    concat: Literal[False],
+) -> list[T]: ...
+@overload
+def select_streams[T: (np.ndarray, torch.Tensor)](
+    inputs: T,
+    stream_sizes: Sequence[int] | np.ndarray | None = ...,
+    streams: Sequence[bool] | None = ...,
+    concat: bool = ...,
+) -> T | list[T]: ...
+def select_streams[T: (np.ndarray, torch.Tensor)](
+    inputs: T,
+    stream_sizes: Sequence[int] | np.ndarray | None = None,
+    streams: Sequence[bool] | None = None,
+    concat: bool = True,
+) -> T | list[T]:
     """Select streams from multi-stream features
 
     Args:
@@ -49,9 +81,11 @@ def select_streams(
         stream_sizes = [60, 1, 1, 1]
     if streams is None:
         streams = [True] * len(stream_sizes)
-    ret = []
+    ret: list[T] = []
     start_indices = np.hstack(([0], np.cumsum(stream_sizes)[:-1]))
-    for start_idx, size, enabled in zip(start_indices, stream_sizes, streams):
+    for start_idx, size, enabled in zip(
+        start_indices, stream_sizes, streams, strict=False
+    ):
         if not enabled:
             continue
         if len(inputs.shape) == 3:
@@ -63,13 +97,16 @@ def select_streams(
     if not concat:
         return ret
 
+    # NOTE: ty does not narrow the constrained TypeVar ``T`` via isinstance
     if isinstance(inputs, torch.Tensor):
-        return torch.cat(ret, dim=-1)
+        return torch.cat(ret, dim=-1)  # ty: ignore[invalid-explicit-return, invalid-argument-type]
     else:
-        return np.concatenate(ret, -1)
+        return np.concatenate(ret, -1)  # ty: ignore[invalid-explicit-return]
 
 
-def split_streams(inputs, stream_sizes=None):
+def split_streams[T: (np.ndarray, torch.Tensor)](
+    inputs: T, stream_sizes: Sequence[int] | np.ndarray | None = None
+) -> list[T]:
     """Split streams from multi-stream features
 
     Args:
@@ -82,9 +119,9 @@ def split_streams(inputs, stream_sizes=None):
     """
     if stream_sizes is None:
         stream_sizes = [60, 1, 1, 1]
-    ret = []
+    ret: list[T] = []
     start_indices = np.hstack(([0], np.cumsum(stream_sizes)[:-1]))
-    for start_idx, size in zip(start_indices, stream_sizes):
+    for start_idx, size in zip(start_indices, stream_sizes, strict=True):
         if len(inputs.shape) == 3:
             s = inputs[:, :, start_idx : start_idx + size]
         else:
@@ -94,7 +131,11 @@ def split_streams(inputs, stream_sizes=None):
     return ret
 
 
-def get_static_stream_sizes(stream_sizes, has_dynamic_features, num_windows):
+def get_static_stream_sizes(
+    stream_sizes: Sequence[int] | np.ndarray,
+    has_dynamic_features: Sequence[bool],
+    num_windows: int,
+) -> np.ndarray:
     """Get stream sizes for static features
 
     Args:
@@ -117,13 +158,13 @@ def get_static_stream_sizes(stream_sizes, has_dynamic_features, num_windows):
     return static_stream_sizes
 
 
-def get_static_features(
-    inputs,
-    num_windows,
-    stream_sizes=None,
-    has_dynamic_features=None,
-    streams=None,
-):
+def get_static_features[T: (np.ndarray, torch.Tensor)](
+    inputs: T,
+    num_windows: int,
+    stream_sizes: Sequence[int] | np.ndarray | None = None,
+    has_dynamic_features: Sequence[bool] | None = None,
+    streams: Sequence[bool] | None = None,
+) -> T | list[T]:
     """Get static features from static+dynamic features
 
     Args:
@@ -151,10 +192,10 @@ def get_static_features(
         return inputs
 
     # Multi stream case
-    ret = []
+    ret: list[T] = []
     start_indices = np.hstack(([0], np.cumsum(stream_sizes)[:-1]))
     for start_idx, size, v, enabled in zip(
-        start_indices, stream_sizes, has_dynamic_features, streams
+        start_indices, stream_sizes, has_dynamic_features, streams, strict=False
     ):
         start_idx = int(start_idx)
         size = int(size)
@@ -169,13 +210,13 @@ def get_static_features(
 
 
 def multi_stream_mlpg(
-    inputs,
-    variances,
-    windows,
-    stream_sizes=None,
-    has_dynamic_features=None,
-    streams=None,
-):
+    inputs: np.ndarray,
+    variances: np.ndarray,
+    windows: list[tuple[int, int, np.ndarray]],
+    stream_sizes: Sequence[int] | np.ndarray | None = None,
+    has_dynamic_features: Sequence[bool] | None = None,
+    streams: Sequence[bool] | None = None,
+) -> np.ndarray:
     """Split streams and do apply MLPG if stream has dynamic features
 
     Args:
@@ -216,6 +257,7 @@ def multi_stream_mlpg(
         end_indices,
         has_dynamic_features,
         streams,
+        strict=False,
     ):
         if not enabled:
             continue

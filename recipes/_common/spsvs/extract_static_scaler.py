@@ -9,7 +9,7 @@ from nnsvs.multistream import get_static_features
 from nnsvs.util import StandardScaler
 
 
-def get_parser():
+def get_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Extract static scaler from static+dynamic scaler",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,

@@ -19,8 +19,12 @@ fi
 
 if [ -z "${vocoder_eval_checkpoint}" ]; then
     if [ ! -z "${vocoder_model}" ]; then
-        vocoder_eval_checkpoint="$(ls -dt "${expdir}/${vocoder_model}"/*.pkl | head -1 || true)"
+        vocoder_eval_checkpoint="$(ls -dt "${expdir}/${vocoder_model}"/*.pkl 2>/dev/null | head -1 || true)"
     fi
+fi
+# upstream wavehax saves checkpoints under checkpoints/
+if [ -z "${vocoder_eval_checkpoint}" ] && [ ! -z "${vocoder_model}" ]; then
+    vocoder_eval_checkpoint="$(ls -dt "${expdir}/${vocoder_model}"/checkpoints/*.pkl 2>/dev/null | head -1 || true)"
 fi
 
 if [ -z "${vocoder_eval_checkpoint}" ]; then

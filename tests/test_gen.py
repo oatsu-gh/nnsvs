@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pysptk
@@ -11,10 +12,11 @@ from scipy.io import wavfile
 from nnsvs.gen import correct_vuv_by_phone, gen_spsvs_static_features
 
 
-def _extract_static_feats(wav, sr):
-    f0, timeaxis = pyworld.dio(wav, sr, frame_period=5)
-    spectrogram = pyworld.cheaptrick(wav, f0, timeaxis, sr)
-    aperiodicity = pyworld.d4c(wav, f0, timeaxis, sr)
+def _extract_static_feats(wav: np.ndarray, sr: int) -> tuple[np.ndarray, list[int]]:
+
+    f0, timeaxis = pyworld.dio(wav, sr, frame_period=5)  # ty: ignore[missing-attribute]  # untyped C extension
+    spectrogram = pyworld.cheaptrick(wav, f0, timeaxis, sr)  # ty: ignore[missing-attribute]  # untyped C extension
+    aperiodicity = pyworld.d4c(wav, f0, timeaxis, sr)  # ty: ignore[missing-attribute]  # untyped C extension
 
     mgc = pysptk.sp2mc(spectrogram, order=59, alpha=pysptk.util.mcepalpha(sr))
     f0 = f0[:, None]
@@ -23,7 +25,7 @@ def _extract_static_feats(wav, sr):
     lf0[nonzero_indices] = np.log(f0[nonzero_indices])
     vuv = (lf0 != 0).astype(np.float32)
     lf0 = interp1d(lf0, kind="slinear")
-    bap = pyworld.code_aperiodicity(aperiodicity, sr)
+    bap = pyworld.code_aperiodicity(aperiodicity, sr)  # ty: ignore[missing-attribute]  # untyped C extension
 
     feats = np.hstack((mgc, lf0, vuv, bap)).astype(np.float32)
     stream_sizes = [mgc.shape[1], lf0.shape[1], vuv.shape[1], bap.shape[1]]
@@ -31,7 +33,7 @@ def _extract_static_feats(wav, sr):
     return feats, stream_sizes
 
 
-def test_gen_spsvs_static_features():
+def test_gen_spsvs_static_features() -> None:
     wav_path = Path(__file__).parent / "data" / "nitech_jp_song070_f001_004.wav"
     lab_path = Path(__file__).parent / "data" / "nitech_jp_song070_f001_004.lab"
 
@@ -48,7 +50,7 @@ def test_gen_spsvs_static_features():
     has_dynamic_features = [False] * len(stream_sizes)
     pitch_idx = len(binary_dict) + 1
 
-    params = {
+    params: dict[str, Any] = {
         "labels": labels,
         "acoustic_features": out_feats,
         "binary_dict": binary_dict,
@@ -73,7 +75,7 @@ def test_gen_spsvs_static_features():
     assert int(N) == 0
 
 
-def test_correct_vuv_by_phone():
+def test_correct_vuv_by_phone() -> None:
     wav_path = Path(__file__).parent / "data" / "nitech_jp_song070_f001_004.wav"
     lab_path = Path(__file__).parent / "data" / "nitech_jp_song070_f001_004.lab"
 
@@ -98,7 +100,7 @@ def test_correct_vuv_by_phone():
         subphone_features="coarse_coding",
     )
 
-    params = {
+    params: dict[str, Any] = {
         "labels": labels,
         "acoustic_features": out_feats,
         "binary_dict": binary_dict,
@@ -115,7 +117,9 @@ def test_correct_vuv_by_phone():
 
     vuv_corrected = correct_vuv_by_phone(vuv, binary_dict, linguistic_features)
     # by correcting VUV should make a difference
-    _, _, vuv_fixed, _ = gen_spsvs_static_features(**{**params, "force_fix_vuv": True})
+    params_fix_vuv: dict[str, Any] = {**params, "force_fix_vuv": True}
+    _, _, _vuv_fixed, _ = gen_spsvs_static_features(**params_fix_vuv)
+
     assert np.any(vuv_corrected != vuv)
 
     # 0: Rest 1: Voiced 2: Unvoiced

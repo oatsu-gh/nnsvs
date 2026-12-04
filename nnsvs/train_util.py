@@ -1,12 +1,15 @@
+import logging
 import os
 import random
 import shutil
 import sys
 import types
+from collections.abc import Callable, Iterator
 from glob import glob
 from multiprocessing import Manager
 from os.path import join
 from pathlib import Path
+from typing import Any
 
 import hydra
 import joblib
@@ -20,18 +23,24 @@ import pyworld
 import torch
 import torch.distributed as dist
 from hydra.utils import get_original_cwd, to_absolute_path
+from matplotlib.axes import Axes
+from matplotlib.collections import QuadMesh
+from matplotlib.figure import Figure
 from nnmnkwii import metrics
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
 from torch import nn
-from torch.cuda.amp import GradScaler
+from torch.amp import GradScaler
 from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.optim import Optimizer
+from torch.optim.lr_scheduler import LRScheduler
 from torch.utils import data as data_utils
+from torch.utils.data.distributed import DistributedSampler
 from torch.utils.data.sampler import BatchSampler
 from torch.utils.tensorboard import SummaryWriter
 
 from nnsvs import optimizers as optim
-from nnsvs.base import PredictionType
+from nnsvs.base import BaseModel, PredictionType
 from nnsvs.gen import gen_world_params
 from nnsvs.logger import getLogger
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
@@ -44,42 +53,51 @@ from nnsvs.multistream import (
     split_streams,
 )
 from nnsvs.pitch import lowpass_filter, note_segments
-from nnsvs.util import MinMaxScaler, StandardScaler, init_seed, pad_2d
+from nnsvs.util import (
+    MinMaxScaler,
+    PyTorchStandardScaler,
+    StandardScaler,
+    init_seed,
+    pad_2d,
+)
 
 plt.style.use("seaborn-v0_8-whitegrid")
+
+# Acoustic models, optionally wrapped for (distributed) data parallel training
+type Model = BaseModel | nn.DataParallel | DDP
 
 
 class ShuffleBatchSampler(BatchSampler):
     def __init__(
         self,
-        batches,
-        drop_last=False,
-        shuffle=True,
-    ):
+        batches: list[list[int]],
+        drop_last: bool = False,
+        shuffle: bool = True,
+    ) -> None:
         self.shuffle = shuffle
         self.batches = batches
         self.drop_last = drop_last
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[list[int]]:
         batches = self.batches
         if self.shuffle:
             random.shuffle(batches)
 
         return iter(batches)
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.batches)
 
 
-def log_params_from_omegaconf_dict(params):
+def log_params_from_omegaconf_dict(params: DictConfig) -> None:
     for param_name, element in params.items():
         _explore_recursive(param_name, element)
 
 
-def _explore_recursive(parent_name, element):
+def _explore_recursive(parent_name: object, element: object) -> None:
     if isinstance(element, DictConfig):
         for k, v in element.items():
-            if isinstance(v, DictConfig) or isinstance(v, ListConfig):
+            if isinstance(v, (DictConfig, ListConfig)):
                 _explore_recursive(f"{parent_name}.{k}", v)
             else:
                 mlflow.log_param(f"{parent_name}.{k}", v)
@@ -88,7 +106,7 @@ def _explore_recursive(parent_name, element):
             mlflow.log_param(f"{parent_name}.{i}", v)
 
 
-def num_trainable_params(model):
+def num_trainable_params(model: nn.Module) -> int:
     """Count the number of trainable parameters in the model.
 
     Args:
@@ -103,12 +121,12 @@ def num_trainable_params(model):
 
 
 def get_filtered_files(
-    data_root,
-    logger,
-    filter_long_segments=False,
-    filter_num_frames=6000,
-    filter_min_num_frames=0,
-):
+    data_root: str,
+    logger: logging.Logger | None,
+    filter_long_segments: bool = False,
+    filter_num_frames: int = 6000,
+    filter_min_num_frames: int = 0,
+) -> tuple[list[str], list[int]]:
     files = sorted(glob(join(data_root, "*-feats.npy")))
 
     if filter_long_segments:
@@ -152,7 +170,9 @@ def get_filtered_files(
     return files, lengths
 
 
-def _is_batch_full(batch, num_tokens, max_tokens, max_sentences):
+def _is_batch_full(
+    batch: list[int], num_tokens: int, max_tokens: int, max_sentences: int
+) -> int:
     if len(batch) == 0:
         return 0
     if len(batch) == max_sentences:
@@ -163,12 +183,12 @@ def _is_batch_full(batch, num_tokens, max_tokens, max_sentences):
 
 
 def batch_by_size(
-    indices,
-    num_tokens_fn,
-    max_tokens=None,
-    max_sentences=None,
-    required_batch_size_multiple=1,
-):
+    indices: np.ndarray | list[int],
+    num_tokens_fn: Callable[[int], int],
+    max_tokens: int | None = None,
+    max_sentences: int | None = None,
+    required_batch_size_multiple: int = 1,
+) -> list[list[int]]:
     """Yield mini-batches of indices bucketed by size. Batches may contain
     sequences of different lengths.
 
@@ -221,7 +241,7 @@ def batch_by_size(
     return batches
 
 
-class Dataset(data_utils.Dataset):  # type: ignore
+class Dataset(data_utils.Dataset):
     """Dataset for numpy files
 
     Args:
@@ -230,7 +250,14 @@ class Dataset(data_utils.Dataset):  # type: ignore
 
     """
 
-    def __init__(self, in_paths, out_paths, lengths, shuffle=False, allow_cache=True):
+    def __init__(
+        self,
+        in_paths: list[str],
+        out_paths: list[str],
+        lengths: list[int],
+        shuffle: bool = False,
+        allow_cache: bool = True,
+    ) -> None:
         self.in_paths = in_paths
         self.out_paths = out_paths
         self.lengths = lengths
@@ -242,28 +269,28 @@ class Dataset(data_utils.Dataset):  # type: ignore
             self.caches = self.manager.list()
             self.caches += [() for _ in range(len(in_paths))]
 
-    def __getitem__(self, idx):
+    def __getitem__(self, index: int) -> tuple[np.ndarray, np.ndarray]:
         """Get a pair of input and target
 
         Args:
-            idx (int): index of the pair
+            index (int): index of the pair
 
         Returns:
             tuple: input and target in numpy format
 
         """
-        if self.allow_cache and len(self.caches[idx]) != 0:
-            return self.caches[idx]
-        x, y = np.load(self.in_paths[idx]), np.load(self.out_paths[idx])
+        if self.allow_cache and len(self.caches[index]) != 0:
+            return self.caches[index]
+        x, y = np.load(self.in_paths[index]), np.load(self.out_paths[index])
         if self.allow_cache:
-            self.caches[idx] = (x, y)
+            self.caches[index] = (x, y)
 
         return x, y
 
-    def num_tokens(self, index):
+    def num_tokens(self, index: int) -> int:
         return self.lengths[index]
 
-    def ordered_indices(self):
+    def ordered_indices(self) -> np.ndarray:
         """Return an ordered list of indices. Batches will be constructed based
         on this order.
         """
@@ -277,7 +304,7 @@ class Dataset(data_utils.Dataset):  # type: ignore
             indices = np.arange(len(self))
         return indices
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the size of the dataset
 
         Returns:
@@ -287,7 +314,7 @@ class Dataset(data_utils.Dataset):  # type: ignore
         return len(self.in_paths)
 
 
-def ensure_divisible_by(feats, N):
+def ensure_divisible_by(feats: np.ndarray, N: int) -> np.ndarray:
     """Ensure that the number of frames is divisible by N.
 
     Args:
@@ -306,7 +333,12 @@ def ensure_divisible_by(feats, N):
     return feats
 
 
-def collate_fn_default(batch, reduction_factor=1, stream_sizes=None, streams=None):
+def collate_fn_default(
+    batch: list[tuple[np.ndarray, np.ndarray]],
+    reduction_factor: int = 1,
+    stream_sizes: list[int] | None = None,
+    streams: list[bool] | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Create batch
 
     Args:
@@ -362,7 +394,9 @@ def collate_fn_default(batch, reduction_factor=1, stream_sizes=None, streams=Non
     return x_batch, y_batch, l_batch
 
 
-def collate_fn_random_segments(batch, max_time_frames=256):
+def collate_fn_random_segments(
+    batch: list[tuple[np.ndarray, np.ndarray]], max_time_frames: int = 256
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Collate function with random segments
 
     Use segmented frames instead of padded entire frames. No padding is performed.
@@ -392,8 +426,12 @@ def collate_fn_random_segments(batch, max_time_frames=256):
     )
     starts = start_frames
     ends = starts + max_time_frames
-    x_cut = [torch.from_numpy(x[s:e]) for x, s, e in zip(xs, starts, ends)]
-    y_cut = [torch.from_numpy(y[s:e]) for y, s, e in zip(ys, starts, ends)]
+    x_cut = [
+        torch.from_numpy(x[s:e]) for x, s, e in zip(xs, starts, ends, strict=False)
+    ]
+    y_cut = [
+        torch.from_numpy(y[s:e]) for y, s, e in zip(ys, starts, ends, strict=False)
+    ]
 
     x_batch = torch.stack(x_cut).float()
     y_batch = torch.stack(y_cut).float()
@@ -404,7 +442,9 @@ def collate_fn_random_segments(batch, max_time_frames=256):
     return x_batch, y_batch, l_batch
 
 
-def get_data_loaders(data_config, collate_fn, logger):
+def get_data_loaders(
+    data_config: DictConfig, collate_fn: Callable, logger: logging.Logger
+) -> tuple[dict[str, data_utils.DataLoader], dict[str, DistributedSampler | None]]:
     """Get data loaders for training and validation.
 
     Args:
@@ -436,7 +476,7 @@ def get_data_loaders(data_config, collate_fn, logger):
         filter_min_num_frames = data_config.filter_min_num_frames
 
     data_loaders = {}
-    samplers = {}
+    samplers: dict[str, DistributedSampler | None] = {}
     for phase in ["train_no_dev", "dev"]:
         in_dir = to_absolute_path(data_config[phase].in_dir)
         out_dir = to_absolute_path(data_config[phase].out_dir)
@@ -496,7 +536,7 @@ def get_data_loaders(data_config, collate_fn, logger):
                 logger.debug(f"Batch-size: {len(batch)}, Lens: {sizes}")
             logger.info(f"Average batch size: {np.mean([len(b) for b in batches])}")
 
-            data_loader_extra_kwargs = {
+            data_loader_extra_kwargs: dict[str, Any] = {
                 "batch_sampler": ShuffleBatchSampler(batches) if train else batches,
             }
             sampler = None
@@ -511,7 +551,7 @@ def get_data_loaders(data_config, collate_fn, logger):
             else:
                 sampler = None
                 shuffle = train
-            data_loader_extra_kwargs = {
+            data_loader_extra_kwargs: dict[str, Any] = {
                 "batch_size": data_config.batch_size,
                 "sampler": sampler,
                 "shuffle": shuffle,
@@ -529,7 +569,9 @@ def get_data_loaders(data_config, collate_fn, logger):
     return data_loaders, samplers
 
 
-def set_epochs_based_on_max_steps_(train_config, steps_per_epoch, logger):
+def set_epochs_based_on_max_steps_(
+    train_config: DictConfig, steps_per_epoch: int, logger: logging.Logger
+) -> None:
     """Set epochs based on max steps.
 
     Args:
@@ -563,15 +605,15 @@ def set_epochs_based_on_max_steps_(train_config, steps_per_epoch, logger):
 
 
 def save_checkpoint(
-    logger,
-    out_dir,
-    model,
-    optimizer,
-    lr_scheduler,
-    epoch,
-    is_best=False,
-    postfix="",
-):
+    logger: logging.Logger,
+    out_dir: Path,
+    model: nn.Module,
+    optimizer: Optimizer,
+    lr_scheduler: LRScheduler,
+    epoch: int,
+    is_best: bool = False,
+    postfix: str = "",
+) -> None:
     """Save a checkpoint.
 
     Args:
@@ -589,7 +631,7 @@ def save_checkpoint(
     if dist.is_initialized() and dist.get_rank() != 0:
         return
 
-    if isinstance(model, nn.DataParallel) or isinstance(model, DDP):
+    if isinstance(model, (nn.DataParallel, DDP)):
         model = model.module
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -611,7 +653,9 @@ def save_checkpoint(
         shutil.copyfile(path, out_dir / f"latest{postfix}.pth")
 
 
-def get_stream_weight(stream_weights, stream_sizes):
+def get_stream_weight(
+    stream_weights: list[float] | None, stream_sizes: list[int]
+) -> torch.Tensor:
     if stream_weights is not None:
         assert len(stream_weights) == len(stream_sizes)
         return torch.tensor(stream_weights)
@@ -621,7 +665,9 @@ def get_stream_weight(stream_weights, stream_sizes):
     return w
 
 
-def _instantiate_optim(optim_config, model):
+def _instantiate_optim(
+    optim_config: DictConfig, model: nn.Module
+) -> tuple[Optimizer, LRScheduler]:
     # Optimizer
     optimizer_class = getattr(optim, optim_config.optimizer.name)
     optimizer = optimizer_class(model.parameters(), **optim_config.optimizer.params)
@@ -633,7 +679,13 @@ def _instantiate_optim(optim_config, model):
     return optimizer, lr_scheduler
 
 
-def _resume(logger, resume_config, model, optimizer, lr_scheduler):
+def _resume(
+    logger: logging.Logger,
+    resume_config: DictConfig,
+    model: nn.Module,
+    optimizer: Optimizer,
+    lr_scheduler: LRScheduler,
+) -> None:
     if resume_config.checkpoint is not None and len(resume_config.checkpoint) > 0:
         logger.info("Load weights from %s", resume_config.checkpoint)
         checkpoint = torch.load(to_absolute_path(resume_config.checkpoint))
@@ -649,7 +701,7 @@ def _resume(logger, resume_config, model, optimizer, lr_scheduler):
             k: v for k, v in state_dict.items() if k not in valid_state_dict
         }
         if len(non_valid_state_dict) > 0:
-            for k, _ in non_valid_state_dict.items():
+            for k in non_valid_state_dict:
                 logger.warning(f"Skip loading {k} from checkpoint")
         model_dict.update(valid_state_dict)
         model.load_state_dict(model_dict)
@@ -660,7 +712,22 @@ def _resume(logger, resume_config, model, optimizer, lr_scheduler):
             lr_scheduler.load_state_dict(checkpoint["lr_scheduler_state"])
 
 
-def setup(config, device, collate_fn=collate_fn_default):
+def setup(
+    config: DictConfig,
+    device: torch.device,
+    collate_fn: Callable = collate_fn_default,
+) -> tuple[
+    Model,
+    Optimizer,
+    LRScheduler,
+    GradScaler | None,
+    dict[str, data_utils.DataLoader],
+    dict[str, DistributedSampler | None],
+    SummaryWriter | None,
+    logging.Logger,
+    MinMaxScaler | None,
+    StandardScaler | None,
+]:
     """Setup for training
 
     Args:
@@ -676,7 +743,7 @@ def setup(config, device, collate_fn=collate_fn_default):
     if dist.is_initialized():
         rank = dist.get_rank()
         logger = getLogger(config.verbose) if rank == 0 else getLogger(0)
-        sys.stdout = open(os.devnull, "w") if rank != 0 else sys.stdout
+        sys.stdout = open(os.devnull, "w") if rank != 0 else sys.stdout  # noqa: SIM115  # kept open for the process lifetime
     else:
         logger = getLogger(config.verbose)
         rank = 0
@@ -704,7 +771,7 @@ def setup(config, device, collate_fn=collate_fn_default):
 
     if "use_amp" in config.train and config.train.use_amp:
         logger.info("Use mixed precision training")
-        grad_scaler = GradScaler()
+        grad_scaler = GradScaler("cuda")
     else:
         grad_scaler = None
 
@@ -791,7 +858,21 @@ def setup(config, device, collate_fn=collate_fn_default):
     )
 
 
-def setup_gan(config, device, collate_fn=collate_fn_default):
+def setup_gan(
+    config: DictConfig,
+    device: torch.device,
+    collate_fn: Callable = collate_fn_default,
+) -> tuple[
+    tuple[Model, Optimizer, LRScheduler],
+    tuple[nn.Module, Optimizer, LRScheduler],
+    GradScaler | None,
+    dict[str, data_utils.DataLoader],
+    dict[str, DistributedSampler | None],
+    SummaryWriter | None,
+    logging.Logger,
+    MinMaxScaler | None,
+    StandardScaler | None,
+]:
     """Setup for training GAN
 
     Args:
@@ -807,7 +888,7 @@ def setup_gan(config, device, collate_fn=collate_fn_default):
     if dist.is_initialized():
         rank = dist.get_rank()
         logger = getLogger(config.verbose) if rank == 0 else getLogger(0)
-        sys.stdout = open(os.devnull, "w") if rank != 0 else sys.stdout
+        sys.stdout = open(os.devnull, "w") if rank != 0 else sys.stdout  # noqa: SIM115  # kept open for the process lifetime
     else:
         logger = getLogger(config.verbose)
         rank = 0
@@ -835,7 +916,7 @@ def setup_gan(config, device, collate_fn=collate_fn_default):
 
     if "use_amp" in config.train and config.train.use_amp:
         logger.info("Use mixed precision training")
-        grad_scaler = GradScaler()
+        grad_scaler = GradScaler("cuda")
     else:
         grad_scaler = None
 
@@ -926,7 +1007,7 @@ def setup_gan(config, device, collate_fn=collate_fn_default):
     )
 
 
-def save_configs(config):
+def save_configs(config: DictConfig) -> None:
     out_dir = Path(to_absolute_path(config.train.out_dir))
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "model.yaml", "w") as f:
@@ -935,12 +1016,18 @@ def save_configs(config):
         OmegaConf.save(config, f)
 
 
-def check_resf0_config(logger, model, config, in_scaler, out_scaler):
+def check_resf0_config(
+    logger: logging.Logger,
+    model: Any,  # noqa: ANN401  # model-specific lf0 attributes are probed via hasattr
+    config: DictConfig,
+    in_scaler: MinMaxScaler | None,
+    out_scaler: StandardScaler | None,
+) -> None:
     logger.info("Checking model configs for residual F0 prediction")
     if in_scaler is None or out_scaler is None:
         raise ValueError("in_scaler and out_scaler must be specified")
 
-    if isinstance(model, nn.DataParallel) or isinstance(model, DDP):
+    if isinstance(model, (nn.DataParallel, DDP)):
         model = model.module
 
     in_lf0_idx = config.data.in_lf0_idx
@@ -954,24 +1041,23 @@ def check_resf0_config(logger, model, config, in_scaler, out_scaler):
     logger.info("out_lf0_idx: %s", out_lf0_idx)
 
     ok = True
-    if hasattr(model, "in_lf0_idx"):
-        if model.in_lf0_idx != in_lf0_idx:
-            logger.warning(
-                "in_lf0_idx in model and data config must be same",
-                model.in_lf0_idx,
-                in_lf0_idx,
-            )
-            ok = False
-    if hasattr(model, "out_lf0_idx"):
-        if model.out_lf0_idx != out_lf0_idx:
-            logger.warning(
-                "out_lf0_idx in model and data config must be same",
-                model.out_lf0_idx,
-                out_lf0_idx,
-            )
-            ok = False
+    if hasattr(model, "in_lf0_idx") and model.in_lf0_idx != in_lf0_idx:
+        logger.warning(
+            "in_lf0_idx in model and data config must be same",
+            model.in_lf0_idx,
+            in_lf0_idx,
+        )
+        ok = False
+    if hasattr(model, "out_lf0_idx") and model.out_lf0_idx != out_lf0_idx:
+        logger.warning(
+            "out_lf0_idx in model and data config must be same",
+            model.out_lf0_idx,
+            out_lf0_idx,
+        )
+        ok = False
 
     if hasattr(model, "in_lf0_min") and hasattr(model, "in_lf0_max"):
+        assert in_scaler.data_min_ is not None and in_scaler.data_max_ is not None
         # Inject values from the input scaler
         if model.in_lf0_min is None or model.in_lf0_max is None:
             model.in_lf0_min = in_scaler.data_min_[in_lf0_idx]
@@ -1014,6 +1100,7 @@ def check_resf0_config(logger, model, config, in_scaler, out_scaler):
             ok = False
 
     if not ok:
+        assert in_scaler.data_min_ is not None and in_scaler.data_max_ is not None
         if (
             model.in_lf0_idx == in_lf0_idx
             and hasattr(model, "in_lf0_min")
@@ -1040,7 +1127,9 @@ Please consider the following parameters in your model config:
             config.model.netG[key] = float(getattr(model, key))
 
 
-def compute_pitch_regularization_weight(segments, N, decay_size=25, max_w=0.5):
+def compute_pitch_regularization_weight(
+    segments: list[tuple[int, int]], N: int, decay_size: int = 25, max_w: float = 0.5
+) -> torch.Tensor:
     """Compute pitch regularization weight given note segments
 
     Args:
@@ -1068,7 +1157,9 @@ def compute_pitch_regularization_weight(segments, N, decay_size=25, max_w=0.5):
     return w
 
 
-def compute_batch_pitch_regularization_weight(lf0_score_denorm, decay_size):
+def compute_batch_pitch_regularization_weight(
+    lf0_score_denorm: torch.Tensor, decay_size: int
+) -> torch.Tensor:
     """Batch version of computing pitch regularization weight
 
     Args:
@@ -1078,7 +1169,7 @@ def compute_batch_pitch_regularization_weight(lf0_score_denorm, decay_size):
         Tensor: weights of shape (B, N, 1)
 
     """
-    B, T = lf0_score_denorm.shape
+    _, T = lf0_score_denorm.shape
     w = torch.zeros_like(lf0_score_denorm)
     for idx in range(len(lf0_score_denorm)):
         segments = note_segments(lf0_score_denorm[idx])
@@ -1090,7 +1181,13 @@ def compute_batch_pitch_regularization_weight(lf0_score_denorm, decay_size):
 
 
 @torch.no_grad()
-def compute_distortions(pred_out_feats, out_feats, lengths, out_scaler, model_config):
+def compute_distortions(
+    pred_out_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    out_scaler: PyTorchStandardScaler,
+    model_config: DictConfig,
+) -> dict[str, float]:
     """Compute distortion measures between predicted and ground-truth acoustic features
 
     Args:
@@ -1167,19 +1264,19 @@ def compute_distortions(pred_out_feats, out_feats, lengths, out_scaler, model_co
 
 @torch.no_grad()
 def eval_pitch_model(
-    phase,
-    step,
-    netG,
-    in_feats,
-    out_feats,
-    lengths,
-    model_config,
-    out_scaler,
-    writer,
-    sr,
-    lf0_score_denorm,
-    max_num_eval_utts=10,
-):
+    phase: str,
+    step: int,
+    netG: Model,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    model_config: DictConfig,
+    out_scaler: PyTorchStandardScaler,
+    writer: SummaryWriter | None,
+    sr: int,
+    lf0_score_denorm: torch.Tensor,
+    max_num_eval_utts: int = 10,
+) -> None:
     if dist.is_initialized() and dist.get_rank() != 0:
         return
     if writer is None:
@@ -1189,7 +1286,7 @@ def eval_pitch_model(
     netG.eval()
     prediction_type = (
         netG.module.prediction_type()
-        if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP)
+        if isinstance(netG, (nn.DataParallel, DDP))
         else netG.prediction_type()
     )
 
@@ -1215,7 +1312,7 @@ def eval_pitch_model(
         )
 
         # ResF0 case
-        if netG.has_residual_lf0_prediction():
+        if netG.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped netG
             outs, _ = outs
 
         if prediction_type == PredictionType.PROBABILISTIC:
@@ -1234,7 +1331,7 @@ def eval_pitch_model(
 
         # Run inference
         if prediction_type == PredictionType.PROBABILISTIC:
-            if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP):
+            if isinstance(netG, (nn.DataParallel, DDP)):
                 inference_out_feats, _ = netG.module.inference(
                     in_feats[utt_idx, : lengths[utt_idx]].unsqueeze(0),
                     [lengths[utt_idx]],
@@ -1245,7 +1342,7 @@ def eval_pitch_model(
                     [lengths[utt_idx]],
                 )
         else:
-            if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP):
+            if isinstance(netG, (nn.DataParallel, DDP)):
                 inference_out_feats = netG.module.inference(
                     in_feats[utt_idx, : lengths[utt_idx]].unsqueeze(0),
                     [lengths[utt_idx]],
@@ -1354,19 +1451,20 @@ def eval_pitch_model(
 
 
 def synthesize(
-    device,
-    mgc,
-    lf0,
-    vuv,
-    bap,
-    sr,
-    use_world_codec=False,
-    vuv_threshold=0.3,
-    vocoder=None,
-    vocoder_in_scaler=None,
-    vocoder_config=None,
-):
+    device: torch.device,
+    mgc: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    bap: np.ndarray,
+    sr: int,
+    use_world_codec: bool = False,
+    vuv_threshold: float = 0.3,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None = None,
+    vocoder_config: DictConfig | None = None,
+) -> np.ndarray:
     if vocoder is not None:
+        assert vocoder_config is not None
         is_usfgan = "generator" in vocoder_config and "discriminator" in vocoder_config
         assert vocoder_in_scaler is not None
         if not is_usfgan:
@@ -1383,7 +1481,7 @@ def synthesize(
             )
             wav = vocoder.inference(voc_inp).view(-1).to("cpu").numpy()
         else:
-            fftlen = pyworld.get_cheaptrick_fft_size(sr)
+            fftlen = pyworld.get_cheaptrick_fft_size(sr)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             use_mcep_aperiodicity = bap.shape[-1] > 5
             if use_mcep_aperiodicity:
                 mcep_aperiodicity_order = bap.shape[-1] - 1
@@ -1394,7 +1492,7 @@ def synthesize(
                     alpha=alpha,
                 )
             else:
-                aperiodicity = pyworld.decode_aperiodicity(
+                aperiodicity = pyworld.decode_aperiodicity(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                     np.ascontiguousarray(bap).astype(np.float64), sr, fftlen
                 )
             # fill aperiodicity with ones for unvoiced regions
@@ -1409,7 +1507,7 @@ def synthesize(
                     alpha=alpha,
                 )
             else:
-                bap = pyworld.code_aperiodicity(aperiodicity, sr).astype(np.float32)
+                bap = pyworld.code_aperiodicity(aperiodicity, sr).astype(np.float32)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
 
             aux_feats = (
                 torch.from_numpy(
@@ -1435,23 +1533,24 @@ def synthesize(
             sr,
             use_world_codec=use_world_codec,
         )
-        wav = pyworld.synthesize(f0, spectrogram, aperiodicity, sr, 5)
+        wav = pyworld.synthesize(f0, spectrogram, aperiodicity, sr, 5)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
 
     return wav
 
 
 def synthesize_from_mel(
-    device,
-    logmel,
-    lf0,
-    vuv,
-    sr,
-    vuv_threshold=0.3,
-    vocoder=None,
-    vocoder_in_scaler=None,
-    vocoder_config=None,
-):
+    device: torch.device,
+    logmel: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    sr: int,
+    vuv_threshold: float = 0.3,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None = None,
+    vocoder_config: DictConfig | None = None,
+) -> np.ndarray:
     if vocoder is not None:
+        assert vocoder_config is not None
         is_usfgan = "generator" in vocoder_config and "discriminator" in vocoder_config
         assert vocoder_in_scaler is not None
         if not is_usfgan:
@@ -1488,27 +1587,27 @@ def synthesize_from_mel(
 
 @torch.no_grad()
 def eval_model(
-    phase,
-    step,
-    netG,
-    in_feats,
-    out_feats,
-    lengths,
-    model_config,
-    out_scaler,
-    writer,
-    sr,
-    lf0_score_denorm=None,
-    trajectory_smoothing=True,
-    trajectory_smoothing_cutoff=50,
-    trajectory_smoothing_cutoff_f0=20,
-    use_world_codec=False,
-    vocoder=None,
-    vocoder_in_scaler=None,
-    vocoder_config=None,
-    vuv_threshold=0.3,
-    max_num_eval_utts=10,
-):
+    phase: str,
+    step: int,
+    netG: Model,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    model_config: DictConfig,
+    out_scaler: PyTorchStandardScaler,
+    writer: SummaryWriter | None,
+    sr: int,
+    lf0_score_denorm: torch.Tensor | None = None,
+    trajectory_smoothing: bool = True,
+    trajectory_smoothing_cutoff: float = 50,
+    trajectory_smoothing_cutoff_f0: float = 20,
+    use_world_codec: bool = False,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None = None,
+    vocoder_config: DictConfig | None = None,
+    vuv_threshold: float = 0.3,
+    max_num_eval_utts: int = 10,
+) -> None:
     if len(model_config.stream_sizes) >= 4:
         return eval_spss_model(
             phase=phase,
@@ -1555,27 +1654,27 @@ def eval_model(
 
 @torch.no_grad()
 def eval_spss_model(
-    phase,
-    step,
-    netG,
-    in_feats,
-    out_feats,
-    lengths,
-    model_config,
-    out_scaler,
-    writer,
-    sr,
-    lf0_score_denorm=None,
-    trajectory_smoothing=True,
-    trajectory_smoothing_cutoff=50,
-    trajectory_smoothing_cutoff_f0=20,
-    use_world_codec=False,
-    vocoder=None,
-    vocoder_in_scaler=None,
-    vocoder_config=None,
-    vuv_threshold=0.3,
-    max_num_eval_utts=10,
-):
+    phase: str,
+    step: int,
+    netG: Model,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    model_config: DictConfig,
+    out_scaler: PyTorchStandardScaler,
+    writer: SummaryWriter | None,
+    sr: int,
+    lf0_score_denorm: torch.Tensor | None = None,
+    trajectory_smoothing: bool = True,
+    trajectory_smoothing_cutoff: float = 50,
+    trajectory_smoothing_cutoff_f0: float = 20,
+    use_world_codec: bool = False,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None = None,
+    vocoder_config: DictConfig | None = None,
+    vuv_threshold: float = 0.3,
+    max_num_eval_utts: int = 10,
+) -> None:
     if dist.is_initialized() and dist.get_rank() != 0:
         return
     if writer is None:
@@ -1585,7 +1684,7 @@ def eval_spss_model(
     netG.eval()
     prediction_type = (
         netG.module.prediction_type()
-        if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP)
+        if isinstance(netG, (nn.DataParallel, DDP))
         else netG.prediction_type()
     )
     utt_indices = list(range(max_num_eval_utts))
@@ -1628,7 +1727,7 @@ def eval_spss_model(
         if rawsp_output:
             sp = np.exp(mgc)
             # NOTE: 60-dim mgc is asummed
-            mgc = pyworld.code_spectral_envelope(sp, sr, 60)
+            mgc = pyworld.code_spectral_envelope(sp, sr, 60)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             assert use_world_codec
         else:
             sp = None
@@ -1658,7 +1757,7 @@ def eval_spss_model(
         )
 
         # ResF0 case
-        if netG.has_residual_lf0_prediction():
+        if netG.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped netG
             outs, _ = outs
 
         # Hybrid
@@ -1696,7 +1795,7 @@ def eval_spss_model(
             PredictionType.PROBABILISTIC,
             PredictionType.MULTISTREAM_HYBRID,
         ]:
-            if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP):
+            if isinstance(netG, (nn.DataParallel, DDP)):
                 inference_out_feats, _ = netG.module.inference(
                     in_feats[utt_idx, : lengths[utt_idx]].unsqueeze(0),
                     [lengths[utt_idx]],
@@ -1707,7 +1806,7 @@ def eval_spss_model(
                     [lengths[utt_idx]],
                 )
         else:
-            if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP):
+            if isinstance(netG, (nn.DataParallel, DDP)):
                 inference_out_feats = netG.module.inference(
                     in_feats[utt_idx, : lengths[utt_idx]].unsqueeze(0),
                     [lengths[utt_idx]],
@@ -1746,7 +1845,7 @@ def eval_spss_model(
             if rawsp_output:
                 pred_sp = np.exp(pred_mgc)
                 # NOTE: 60-dim mgc is asummed
-                pred_mgc = pyworld.code_spectral_envelope(pred_sp, sr, 60)
+                pred_mgc = pyworld.code_spectral_envelope(pred_sp, sr, 60)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             else:
                 pred_sp = None
 
@@ -1814,23 +1913,23 @@ def eval_spss_model(
 
 @torch.no_grad()
 def eval_mel_model(
-    phase,
-    step,
-    netG,
-    in_feats,
-    out_feats,
-    lengths,
-    model_config,
-    out_scaler,
-    writer,
-    sr,
-    lf0_score_denorm=None,
-    vocoder=None,
-    vocoder_in_scaler=None,
-    vocoder_config=None,
-    vuv_threshold=0.3,
-    max_num_eval_utts=10,
-):
+    phase: str,
+    step: int,
+    netG: Model,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    model_config: DictConfig,
+    out_scaler: PyTorchStandardScaler,
+    writer: SummaryWriter | None,
+    sr: int,
+    lf0_score_denorm: torch.Tensor | None = None,
+    vocoder: Any = None,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
+    vocoder_in_scaler: StandardScaler | None = None,
+    vocoder_config: DictConfig | None = None,
+    vuv_threshold: float = 0.3,
+    max_num_eval_utts: int = 10,
+) -> None:
     if dist.is_initialized() and dist.get_rank() != 0:
         return
     if writer is None:
@@ -1840,7 +1939,7 @@ def eval_mel_model(
     netG.eval()
     prediction_type = (
         netG.module.prediction_type()
-        if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP)
+        if isinstance(netG, (nn.DataParallel, DDP))
         else netG.prediction_type()
     )
     utt_indices = list(range(max_num_eval_utts))
@@ -1892,7 +1991,7 @@ def eval_mel_model(
         )
 
         # ResF0 case
-        if netG.has_residual_lf0_prediction():
+        if netG.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped netG
             outs, _ = outs
 
         # Hybrid
@@ -1926,7 +2025,7 @@ def eval_mel_model(
             PredictionType.PROBABILISTIC,
             PredictionType.MULTISTREAM_HYBRID,
         ]:
-            if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP):
+            if isinstance(netG, (nn.DataParallel, DDP)):
                 inference_out_feats, _ = netG.module.inference(
                     in_feats[utt_idx, : lengths[utt_idx]].unsqueeze(0),
                     [lengths[utt_idx]],
@@ -1937,7 +2036,7 @@ def eval_mel_model(
                     [lengths[utt_idx]],
                 )
         else:
-            if isinstance(netG, nn.DataParallel) or isinstance(netG, DDP):
+            if isinstance(netG, (nn.DataParallel, DDP)):
                 inference_out_feats = netG.module.inference(
                     in_feats[utt_idx, : lengths[utt_idx]].unsqueeze(0),
                     [lengths[utt_idx]],
@@ -2004,7 +2103,9 @@ def eval_mel_model(
                 print(str(e))
 
 
-def _colorbar_wrap(fig, mesh, ax, format="%+2.f dB"):
+def _colorbar_wrap(
+    fig: Figure, mesh: QuadMesh, ax: Axes, format: str = "%+2.f dB"
+) -> None:
     try:
         fig.colorbar(mesh, ax=ax, format=format)
     except IndexError as e:
@@ -2015,23 +2116,23 @@ def _colorbar_wrap(fig, mesh, ax, format="%+2.f dB"):
 
 @torch.no_grad()
 def plot_spsvs_params(
-    step,
-    writer,
-    mgc,
-    lf0,
-    vuv,
-    bap,
-    pred_mgc,
-    pred_lf0,
-    pred_vuv,
-    pred_bap,
-    lf0_score,
-    group,
-    sr,
-    use_world_codec=False,
-    sp=None,
-    pred_sp=None,
-):
+    step: int,
+    writer: SummaryWriter | None,
+    mgc: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    bap: np.ndarray,
+    pred_mgc: np.ndarray,
+    pred_lf0: np.ndarray,
+    pred_vuv: np.ndarray,
+    pred_bap: np.ndarray,
+    lf0_score: np.ndarray | None,
+    group: str,
+    sr: int,
+    use_world_codec: bool = False,
+    sp: np.ndarray | None = None,
+    pred_sp: np.ndarray | None = None,
+) -> None:
     """Plot acoustic parameters of parametric SVS
 
     Args:
@@ -2055,7 +2156,7 @@ def plot_spsvs_params(
         return
     assert writer is not None
 
-    fftlen = pyworld.get_cheaptrick_fft_size(sr)
+    fftlen = pyworld.get_cheaptrick_fft_size(sr)  # ty: ignore[missing-attribute]  # compiled module lacks stubs
     alpha = pysptk.util.mcepalpha(sr)
     hop_length = int(sr * 0.005)
     use_mcep_aperiodicity = bap.shape[-1] > 5
@@ -2156,7 +2257,7 @@ def plot_spsvs_params(
         if sp is not None:
             spectrogram = sp.T
         else:
-            spectrogram = pyworld.decode_spectral_envelope(
+            spectrogram = pyworld.decode_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                 np.ascontiguousarray(mgc), sr, fftlen
             ).T
     else:
@@ -2175,7 +2276,7 @@ def plot_spsvs_params(
         if pred_sp is not None:
             pred_spectrogram = pred_sp.T
         else:
-            pred_spectrogram = pyworld.decode_spectral_envelope(
+            pred_spectrogram = pyworld.decode_spectral_envelope(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
                 np.ascontiguousarray(pred_mgc), sr, fftlen
             ).T
     else:
@@ -2205,7 +2306,7 @@ def plot_spsvs_params(
     if use_mcep_aperiodicity:
         aperiodicity = pysptk.mc2sp(bap, fftlen=fftlen, alpha=alpha).T
     else:
-        aperiodicity = pyworld.decode_aperiodicity(bap.astype(np.float64), sr, fftlen).T
+        aperiodicity = pyworld.decode_aperiodicity(bap.astype(np.float64), sr, fftlen).T  # ty: ignore[missing-attribute]  # compiled module lacks stubs
     mesh = librosa.display.specshow(
         20 * np.log10(aperiodicity),
         sr=sr,
@@ -2221,7 +2322,7 @@ def plot_spsvs_params(
             np.ascontiguousarray(pred_bap), fftlen=fftlen, alpha=alpha
         ).T
     else:
-        pred_aperiodicity = pyworld.decode_aperiodicity(
+        pred_aperiodicity = pyworld.decode_aperiodicity(  # ty: ignore[missing-attribute]  # compiled module lacks stubs
             np.ascontiguousarray(pred_bap).astype(np.float64), sr, fftlen
         ).T
     mesh = librosa.display.specshow(
@@ -2269,18 +2370,18 @@ def plot_spsvs_params(
 
 @torch.no_grad()
 def plot_mel_params(
-    step,
-    writer,
-    logmel,
-    lf0,
-    vuv,
-    pred_logmel,
-    pred_lf0,
-    pred_vuv,
-    lf0_score,
-    group,
-    sr,
-):
+    step: int,
+    writer: SummaryWriter | None,
+    logmel: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    pred_logmel: np.ndarray,
+    pred_lf0: np.ndarray,
+    pred_vuv: np.ndarray,
+    lf0_score: np.ndarray | None,
+    group: str,
+    sr: int,
+) -> None:
     if dist.is_initialized() and dist.get_rank() != 0:
         return
     assert writer is not None
