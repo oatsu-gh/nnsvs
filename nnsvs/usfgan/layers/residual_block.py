@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2022 Reo Yoneyama (Nagoya University)
 #  MIT License (https://opensource.org/licenses/MIT)
 
@@ -18,6 +16,7 @@ from logging import getLogger
 
 import torch
 import torch.nn as nn
+
 from nnsvs.usfgan.utils import pd_indexing
 
 # A logger for this file
@@ -29,7 +28,7 @@ class Conv1d(nn.Conv1d):
 
     def __init__(self, *args, **kwargs):
         """Initialize Conv1d module."""
-        super(Conv1d, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def reset_parameters(self):
         """Reset parameters."""
@@ -43,7 +42,7 @@ class Conv1d1x1(Conv1d):
 
     def __init__(self, in_channels, out_channels, bias=True):
         """Initialize 1x1 Conv1d module."""
-        super(Conv1d1x1, self).__init__(
+        super().__init__(
             in_channels, out_channels, kernel_size=1, padding=0, dilation=1, bias=bias
         )
 
@@ -53,7 +52,7 @@ class Conv2d(nn.Conv2d):
 
     def __init__(self, *args, **kwargs):
         """Initialize Conv2d module."""
-        super(Conv2d, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def reset_parameters(self):
         """Reset parameters."""
@@ -67,7 +66,7 @@ class Conv2d1x1(Conv2d):
 
     def __init__(self, in_channels, out_channels, bias=True):
         """Initialize 1x1 Conv2d module."""
-        super(Conv2d1x1, self).__init__(
+        super().__init__(
             in_channels, out_channels, kernel_size=1, padding=0, dilation=1, bias=bias
         )
 
@@ -95,7 +94,7 @@ class FixedBlock(nn.Module):
             bias (bool): Whether to add bias parameter in convolution layers.
 
         """
-        super(FixedBlock, self).__init__()
+        super().__init__()
         padding = (kernel_size - 1) // 2 * dilation
 
         # dilation conv
@@ -177,7 +176,7 @@ class AdaptiveBlock(nn.Module):
             bias (bool): Whether to add bias parameter in convolution layers.
 
         """
-        super(AdaptiveBlock, self).__init__()
+        super().__init__()
 
         # pitch-dependent dilation conv
         self.convP = Conv1d1x1(residual_channels, gate_channels, bias=bias)  # past
@@ -263,7 +262,7 @@ class ResidualBlocks(nn.Module):
             aux_channels (int): Number of channels for auxiliary feature conv.
 
         """
-        super(ResidualBlocks, self).__init__()
+        super().__init__()
 
         # check the number of blocks and cycles
         cycleA = max(cycleA, 1)
@@ -359,7 +358,7 @@ class PeriodicityEstimator(nn.Module):
             padding_mode (str): Padding mode.
 
         """
-        super(PeriodicityEstimator, self).__init__()
+        super().__init__()
 
         modules = []
         for idx in range(conv_layers):

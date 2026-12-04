@@ -1,7 +1,6 @@
 """This module provides functionality for pitch analysis.
 
 References:
-
 Nakano et al, "An Automatic Singing Skill Evaluation Method
 for Unknown Melodies Using Pitch Interval Accuracy and Vibrato Features"
 Proc. Interspeech 2006.
@@ -18,12 +17,15 @@ window size, min/max extent, cut-off frequency, etc.).
 If you want to get maximum performance, you might want to tune these
 parameters with your dataset.
 I tested this code with kiritan_singing and nit-song070 database.
+
 """
+
 import librosa
 import numpy as np
 import torch
-from nnsvs.dsp import lowpass_filter
 from scipy.signal import argrelmax, argrelmin
+
+from nnsvs.dsp import lowpass_filter
 
 _c4_hz = 440 * 2 ** (3 / 12 - 1)
 _c4_cent = 4800
@@ -37,6 +39,7 @@ def hz_to_cent_based_c4(hz):
 
     Returns:
         np.ndarray: array of cent
+
     """
     out = hz.copy()
     nonzero_indices = np.where(hz > 0)[0]
@@ -54,6 +57,7 @@ def cent_to_hz_based_c4(cent):
 
     Returns:
         np.ndarray: array of Hz
+
     """
     out = cent.copy()
     nonzero_indices = np.where(cent > 0)[0]
@@ -71,6 +75,7 @@ def nonzero_segments(f0):
 
     Returns:
         list: list of (start, end)
+
     """
     vuv = f0 > 0
     started = False
@@ -103,6 +108,7 @@ def note_segments(lf0_score_denorm):
 
     Returns:
         list: list of note (start, end) indices
+
     """
     segments = []
     for s, e in nonzero_segments(lf0_score_denorm):
@@ -144,6 +150,7 @@ def compute_f0_correction_ratio(
 
     Returns:
         float: correction ratio to multiplied to F0 (i.e. f0 * ratio)
+
     """
     segments = note_segments(torch.from_numpy(f0_score))
 
@@ -152,7 +159,7 @@ def compute_f0_correction_ratio(
     # edges_to_be_excluded = 50  # 0.25 sec for excluding overshoot/preparation
     for s, e in segments:
         L = e - s
-        if L > edges_to_be_excluded * 2:
+        if edges_to_be_excluded * 2 < L:
             center_f0s.append(f0[s + edges_to_be_excluded : e - edges_to_be_excluded])
             center_score_f0s.append(
                 f0_score[s + edges_to_be_excluded : e - edges_to_be_excluded]
@@ -205,6 +212,7 @@ def extract_vibrato_parameters_impl(pitch_seg, sr):
 
     Returns:
         tuple: (R, E, m_a, m_f)
+
     """
     peak_high_pos = argrelmax(pitch_seg)[0]
     peak_low_pos = argrelmin(pitch_seg)[0]
@@ -256,6 +264,7 @@ def compute_extent(pitch_seg):
 
     Returns:
         np.ndarray: array of extent
+
     """
     peak_high_pos = argrelmax(pitch_seg)[0]
     peak_low_pos = argrelmin(pitch_seg)[0]
@@ -297,6 +306,7 @@ def extract_smoothed_f0(f0, sr, cutoff=8):
 
     Returns:
         np.ndarray: array of smoothed f0
+
     """
     segments = nonzero_segments(f0)
 
@@ -319,6 +329,7 @@ def extract_smoothed_continuous_f0(f0, sr, cutoff=20):
 
     Returns:
         np.ndarray: array of smoothed continuous f0
+
     """
     is_2d = len(f0.shape) == 2
     f0 = f0.reshape(-1) if is_2d else f0
@@ -352,6 +363,7 @@ def extract_vibrato_likelihood(
 
     Returns:
         np.ndarray: array of vibrato likelihood
+
     """
     # STFT on 1st order diffference of F0
     X = np.abs(
@@ -385,6 +397,7 @@ def interp_vibrato(m_f):
 
     Returns:
         np.ndarray: array of vibrato parameter
+
     """
     nonzero_indices = np.where(m_f > 0)[0]
     nonzero_indices = [0] + list(nonzero_indices) + [len(m_f) - 1]
@@ -422,6 +435,7 @@ def extract_vibrato_parameters(
 
     Returns:
         tuple: tuple of vibrato parameters
+
     """
     T = len(vibrato_likelihood)
 
@@ -499,7 +513,7 @@ def extract_vibrato_parameters(
                 # Find the start_index so that the vibrato section has more than 5 crossing
                 E = compute_extent(f0_seg)
                 extent = 0.5 * E.mean()
-                having_large_deviation = ((0.5 * E) > max_extent * 2).any()
+                having_large_deviation = (max_extent * 2 < (0.5 * E)).any()
                 if (
                     cross_count >= min_cross_count
                     and cross_count >= rate
@@ -560,6 +574,7 @@ def gen_sine_vibrato(f0, sr, m_a, m_f, scale=1.0):
 
     Returns:
         ndarray: F0 with sine-based vibrato
+
     """
     f0_gen = f0.copy()
 

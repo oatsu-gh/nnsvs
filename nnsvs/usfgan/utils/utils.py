@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2020 Yi-Chiao Wu (Nagoya University)
 # based on a Parallel WaveGAN script by Tomoki Hayashi (Nagoya University)
 # (https://github.com/kan-bayashi/ParallelWaveGAN)
@@ -142,7 +140,7 @@ def read_txt(file_list):
         (list): list of read lines
 
     """
-    with open(file_list, "r") as f:
+    with open(file_list) as f:
         filenames = f.readlines()
     return [filename.replace("\n", "") for filename in filenames]
 

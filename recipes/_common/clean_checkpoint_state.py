@@ -22,7 +22,7 @@ if __name__ == "__main__":
     checkpoint = torch.load(args.input_file, map_location=torch.device("cpu"))
     size = os.path.getsize(args.input_file)
     print("Processisng:", args.input_file)
-    print(f"File size (before): {size / 1024/1024:.3f} MB")
+    print(f"File size (before): {size / 1024 / 1024:.3f} MB")
     for k in ["optimizer_state", "lr_scheduler_state"]:
         if k in checkpoint.keys():
             del checkpoint[k]
@@ -36,4 +36,4 @@ if __name__ == "__main__":
 
     torch.save(checkpoint, args.output_file)
     size = os.path.getsize(args.output_file)
-    print(f"File size (after): {size / 1024/1024:.3f} MB")
+    print(f"File size (after): {size / 1024 / 1024:.3f} MB")

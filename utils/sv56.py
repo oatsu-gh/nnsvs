@@ -11,6 +11,7 @@ Sv56 has been used for gain normalization in several speech research including:
 
 sv56demo: https://github.com/foss-for-synopsys-dwc-arc-processors/G722
 """
+
 import argparse
 import os
 import sys
@@ -44,17 +45,18 @@ def sv56(x, sr, ndb):
         sr (int): Sampling rate
         ndb (int): Gain level in dB
 
-    Return
+    Return:
         array: gain-normalized waveform
+
     """
     assert x.dtype == np.int16
     with tempfile.TemporaryDirectory() as f:
         tmp_dir = f
         name = "gen0001"
-        pcm_path = join(tmp_dir, "{}.pcm".format(name))
-        out_path = join(tmp_dir, "{}_norm.pcm".format(name))
+        pcm_path = join(tmp_dir, f"{name}.pcm")
+        out_path = join(tmp_dir, f"{name}_norm.pcm")
         x.tofile(pcm_path)
-        cmd = "sv56demo -qq -lev {} -sf {} {} {}".format(ndb, sr, pcm_path, out_path)
+        cmd = f"sv56demo -qq -lev {ndb} -sf {sr} {pcm_path} {out_path}"
         p = Popen(cmd, shell=True, stdout=PIPE)
         r = p.wait()
         if r != 0:

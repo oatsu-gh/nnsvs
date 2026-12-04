@@ -7,13 +7,13 @@ The others are used as intermedieate feature maps.
 
 import numpy as np
 import torch
-from nnsvs.util import init_weights
 from torch import nn
+
+from nnsvs.util import init_weights
 
 
 class Conv2dD(nn.Module):
     """Conv2d-based discriminator
-
 
     The implementation follows the discrimiantor of the GAN-based post-filters
     in :cite:t:`Kaneko2017Interspeech`.
@@ -26,6 +26,7 @@ class Conv2dD(nn.Module):
         last_sigmoid (bool): If True, apply sigmoid on the output
         init_type (str): Initialization type
         padding_mode (str): Padding mode
+
     """
 
     def __init__(
@@ -118,6 +119,7 @@ class Conv2dD(nn.Module):
 
         Returns:
             list: List of output tensors
+
         """
         outs = []
         # (B, T, C) -> (B, 1, T, C):

@@ -3,14 +3,15 @@ import unittest
 import numpy as np
 import torch
 import torch.optim as optim
+from torch import nn
+
 from nnsvs import mdn
 from nnsvs.util import init_seed
-from torch import nn
 
 
 class MDN(nn.Module):
     def __init__(self, in_dim, hidden_dim, out_dim, num_layers=1, num_gaussians=30):
-        super(MDN, self).__init__()
+        super().__init__()
         self.first_linear = nn.Linear(in_dim, hidden_dim)
         self.hidden_layers = nn.ModuleList(
             [nn.Linear(hidden_dim, hidden_dim) for _ in range(num_layers)]
@@ -75,14 +76,10 @@ class TestMDN(unittest.TestCase):
         # wrap up the inverse data as Variables
         x = torch.from_numpy(
             self.x_train_inv.reshape(self.batch_size, -1, self.d_in)
-        ).to(
-            self.device
-        )  # (B, max(T), D_in)
+        ).to(self.device)  # (B, max(T), D_in)
         y = torch.from_numpy(
             self.y_train_inv.reshape(self.batch_size, -1, self.d_out)
-        ).to(
-            self.device
-        )  # (B, max(T), D_out)
+        ).to(self.device)  # (B, max(T), D_out)
         for e in range(1000):
             self.model.zero_grad()
             pi, sigma, mu = self.model(x)

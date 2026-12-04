@@ -1,4 +1,3 @@
-# coding: utf-8
 import os
 from concurrent.futures import ProcessPoolExecutor
 from os.path import basename, join, splitext
@@ -7,6 +6,9 @@ import hydra
 import numpy as np
 from hydra.utils import to_absolute_path
 from nnmnkwii.datasets import FileSourceDataset
+from omegaconf import DictConfig, OmegaConf
+from tqdm import tqdm
+
 from nnsvs.data import (
     DurationFeatureSource,
     MelF0AcousticSource,
@@ -15,8 +17,6 @@ from nnsvs.data import (
     WORLDAcousticSource,
 )
 from nnsvs.logger import getLogger
-from omegaconf import DictConfig, OmegaConf
-from tqdm import tqdm
 
 logger = None
 
@@ -28,7 +28,7 @@ def _prepare_timelag_feature(
     out_timelag: FileSourceDataset,
     idx: int,
 ) -> None:
-    """prepare timelag feature for one item of in_duration"""
+    """Prepare timelag feature for one item of in_duration"""
     x, y = in_timelag[idx], out_timelag[idx]
     name = splitext(basename(in_timelag.collected_files[idx][0]))[0]
     xpath = join(in_timelag_root, name + "-feats.npy")
@@ -44,7 +44,7 @@ def _prepare_duration_feature(
     out_duration: FileSourceDataset,
     idx: int,
 ) -> None:
-    """prepare duration feature for one item of in_duration"""
+    """Prepare duration feature for one item of in_duration"""
     x, y = in_duration[idx], out_duration[idx]
     name = splitext(basename(in_duration.collected_files[idx][0]))[0]
     xpath = join(in_duration_root, name + "-feats.npy")
@@ -61,7 +61,7 @@ def _prepare_acoustic_feature(
     out_acoustic: FileSourceDataset,
     idx: int,
 ) -> None:
-    """prepare acoustic feature for one item of in_acoustic"""
+    """Prepare acoustic feature for one item of in_acoustic"""
     x, (y, wave, y_pf) = in_acoustic[idx], out_acoustic[idx]
     name = splitext(basename(in_acoustic.collected_files[idx][0]))[0]
     if y is None:
@@ -205,9 +205,7 @@ def my_app(config: DictConfig) -> None:
             num_mels=config.acoustic.num_mels,
         )
     else:
-        raise ValueError(
-            "Unknown feature type: {}".format(config.acoustic.feature_type)
-        )
+        raise ValueError(f"Unknown feature type: {config.acoustic.feature_type}")
 
     in_acoustic = FileSourceDataset(in_acoustic_source)
     out_acoustic = FileSourceDataset(out_acoustic_source)

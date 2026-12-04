@@ -4,7 +4,7 @@ __all__ = ["WaveNet", "receptive_field_size"]
 
 
 def receptive_field_size(
-    total_layers, num_cycles, kernel_size, dilation=lambda x: 2 ** x
+    total_layers, num_cycles, kernel_size, dilation=lambda x: 2**x
 ):
     """Compute receptive field size of WaveNet
 
@@ -26,6 +26,7 @@ def receptive_field_size(
 
         In [2]: receptive_field_size(30, 3, 2)
         Out[2]: 3070
+
     """
     assert total_layers % num_cycles == 0
     layers_per_cycle = total_layers // num_cycles

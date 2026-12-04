@@ -15,6 +15,7 @@ class Postnet(nn.Module):
         channels (int): number of channels
         kernel_size (int): kernel size
         dropout (float): dropout rate
+
     """
 
     def __init__(
@@ -54,5 +55,6 @@ class Postnet(nn.Module):
 
         Returns:
             torch.Tensor: output sequence
+
         """
         return self.postnet(xs)

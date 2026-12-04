@@ -5,8 +5,9 @@ from os.path import join
 from pathlib import Path
 from urllib.request import urlretrieve
 
-from nnsvs.util import dynamic_import
 from tqdm.auto import tqdm
+
+from nnsvs.util import dynamic_import
 
 DEFAULT_CACHE_DIR = join(os.path.expanduser("~"), ".cache", "nnsvs")
 CACHE_DIR = os.environ.get("NNSVS_CACHE_DIR", DEFAULT_CACHE_DIR)
@@ -34,6 +35,7 @@ def create_svs_engine(name, *args, **kwargs):
 
     Returns:
         object: instance of SVS engine
+
     """
     if name not in model_registry:
         s = ""
@@ -59,6 +61,7 @@ def get_available_model_ids():
 
     Returns:
         list: List of available pretrained model names.
+
     """
     return list(model_registry.keys())
 
@@ -89,6 +92,7 @@ def retrieve_pretrained_model(name):
 
     Raises:
         ValueError: If the pretrained model is not found.
+
     """
     global model_registry
     if name not in model_registry:
@@ -115,7 +119,7 @@ Available models:
         shutil.rmtree(out_dir)
 
     if not out_dir.exists():
-        print('Downloading: "{}"'.format(url))
+        print(f'Downloading: "{url}"')
         with _TqdmUpTo(
             unit="B",
             unit_scale=True,

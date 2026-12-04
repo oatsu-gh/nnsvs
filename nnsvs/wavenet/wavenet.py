@@ -1,7 +1,8 @@
 import torch
-from nnsvs.wavenet.modules import Conv1d1x1, ResSkipBlock
 from torch import nn
 from torch.nn import functional as F
+
+from nnsvs.wavenet.modules import Conv1d1x1, ResSkipBlock
 
 
 class WaveNet(nn.Module):
@@ -16,6 +17,7 @@ class WaveNet(nn.Module):
         gate_channels (int): the number of channels for the gating function
         skip_out_channels (int): the number of channels in the skip output
         kernel_size (int): the size of the convolutional kernel
+
     """
 
     def __init__(
@@ -66,6 +68,7 @@ class WaveNet(nn.Module):
 
         Returns:
             torch.Tensor: the output waveform
+
         """
         x = x.transpose(1, 2)
         c = c.transpose(1, 2)
@@ -96,6 +99,7 @@ class WaveNet(nn.Module):
 
         Returns:
             torch.Tensor: the output waveform
+
         """
         self.clear_buffer()
 

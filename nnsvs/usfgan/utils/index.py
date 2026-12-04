@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2020 Yi-Chiao Wu (Nagoya University)
 #  MIT License (https://opensource.org/licenses/MIT)
 
@@ -33,7 +31,7 @@ def pd_indexing(x, d, dilation, batch_index, ch_index):
         idxP = idxP.cuda()
     idxP = torch.add(-dilations, idxP)
     idxP = idxP.round().long()
-    maxP = -((torch.min(idxP) + batch_length))
+    maxP = -(torch.min(idxP) + batch_length)
     assert maxP >= 0
     idxP = (batch_index, ch_index, idxP)
     # padding past tensor

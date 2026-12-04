@@ -1,12 +1,13 @@
 import numpy as np
-import pyworld
 import pytest
+import pyworld
 import torch
 from hydra.utils import instantiate
+from omegaconf import OmegaConf
+
 from nnsvs.gen import predict_waveform
 from nnsvs.util import load_vocoder
 from nnsvs.wavehax import WavehaxWrapper
-from omegaconf import OmegaConf
 
 pytest.importorskip("wavehax")
 

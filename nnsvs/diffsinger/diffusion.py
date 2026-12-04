@@ -3,8 +3,9 @@ from functools import partial
 
 import numpy as np
 import torch
-from nnsvs.base import BaseModel, PredictionType
 from tqdm import tqdm
+
+from nnsvs.base import BaseModel, PredictionType
 
 
 def extract(a, t, x_shape):
@@ -25,16 +26,13 @@ def noise_like(shape, noise_fn, device, repeat=False):
 
 
 def linear_beta_schedule(timesteps, min_beta=1e-4, max_beta=0.06):
-    """
-    linear schedule
-    """
+    """Linear schedule"""
     betas = np.linspace(min_beta, max_beta, timesteps)
     return betas
 
 
 def cosine_beta_schedule(timesteps, s=0.008):
-    """
-    cosine schedule
+    """Cosine schedule
     as proposed in https://openreview.net/forum?id=-NEXDKk8gZ
     """
     steps = timesteps + 1
@@ -205,8 +203,7 @@ class GaussianDiffusion(BaseModel):
 
     @torch.no_grad()
     def p_sample_plms(self, x, t, interval, cond):
-        """
-        Use the PLMS method from Pseudo Numerical Methods for Diffusion Models on Manifolds
+        """Use the PLMS method from Pseudo Numerical Methods for Diffusion Models on Manifolds
         https://arxiv.org/abs/2202.09778.
         """
 
@@ -276,6 +273,7 @@ class GaussianDiffusion(BaseModel):
 
         Returns:
             tuple of tensors (B, T, in_dim), (B, T, in_dim)
+
         """
         B = cond.shape[0]
         device = cond.device

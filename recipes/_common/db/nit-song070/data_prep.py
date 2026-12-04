@@ -8,6 +8,7 @@ import librosa
 import numpy as np
 import soundfile as sf
 from nnmnkwii.io import hts
+
 from nnsvs.io.hts import get_note_indices
 
 
@@ -190,7 +191,7 @@ for lab_align_path in full_lab_align_files:
     else:
         assert raw_path
         wav = np.fromfile(raw_path, dtype=np.int16)
-        wav = wav.astype(np.float32) / 2 ** 15
+        wav = wav.astype(np.float32) / 2**15
         sr = 48000
 
     if gain_normalize:

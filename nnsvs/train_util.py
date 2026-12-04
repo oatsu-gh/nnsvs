@@ -21,6 +21,15 @@ import torch
 import torch.distributed as dist
 from hydra.utils import get_original_cwd, to_absolute_path
 from nnmnkwii import metrics
+from omegaconf import DictConfig, ListConfig, OmegaConf
+from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
+from torch import nn
+from torch.cuda.amp import GradScaler
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils import data as data_utils
+from torch.utils.data.sampler import BatchSampler
+from torch.utils.tensorboard import SummaryWriter
+
 from nnsvs import optimizers as optim
 from nnsvs.base import PredictionType
 from nnsvs.gen import gen_world_params
@@ -36,14 +45,6 @@ from nnsvs.multistream import (
 )
 from nnsvs.pitch import lowpass_filter, note_segments
 from nnsvs.util import MinMaxScaler, StandardScaler, init_seed, pad_2d
-from omegaconf import DictConfig, ListConfig, OmegaConf
-from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
-from torch import nn
-from torch.cuda.amp import GradScaler
-from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.utils import data as data_utils
-from torch.utils.data.sampler import BatchSampler
-from torch.utils.tensorboard import SummaryWriter
 
 plt.style.use("seaborn-v0_8-whitegrid")
 
@@ -95,6 +96,7 @@ def num_trainable_params(model):
 
     Returns:
         int: Number of trainable parameters.
+
     """
     parameters = filter(lambda p: p.requires_grad, model.parameters())
     return sum([np.prod(p.size()) for p in parameters])
@@ -167,8 +169,7 @@ def batch_by_size(
     max_sentences=None,
     required_batch_size_multiple=1,
 ):
-    """
-    Yield mini-batches of indices bucketed by size. Batches may contain
+    """Yield mini-batches of indices bucketed by size. Batches may contain
     sequences of different lengths.
 
     Args:
@@ -181,6 +182,7 @@ def batch_by_size(
             batch (default: None).
         required_batch_size_multiple (int, optional): require batch size to
             be a multiple of N (default: 1).
+
     """
     max_tokens = max_tokens if max_tokens is not None else sys.maxsize
     max_sentences = max_sentences if max_sentences is not None else sys.maxsize
@@ -198,10 +200,9 @@ def batch_by_size(
         num_tokens = num_tokens_fn(idx)
         sample_lens.append(num_tokens)
         sample_len = max(sample_len, num_tokens)
-        assert (
-            sample_len <= max_tokens
-        ), "sentence at index {} of size {} exceeds max_tokens " "limit of {}!".format(
-            idx, sample_len, max_tokens
+        assert sample_len <= max_tokens, (
+            f"sentence at index {idx} of size {sample_len} exceeds max_tokens "
+            f"limit of {max_tokens}!"
         )
         num_tokens = (len(batch) + 1) * sample_len
 
@@ -226,6 +227,7 @@ class Dataset(data_utils.Dataset):  # type: ignore
     Args:
         in_paths (list): List of paths to input files
         out_paths (list): List of paths to output files
+
     """
 
     def __init__(self, in_paths, out_paths, lengths, shuffle=False, allow_cache=True):
@@ -248,6 +250,7 @@ class Dataset(data_utils.Dataset):  # type: ignore
 
         Returns:
             tuple: input and target in numpy format
+
         """
         if self.allow_cache and len(self.caches[idx]) != 0:
             return self.caches[idx]
@@ -279,6 +282,7 @@ class Dataset(data_utils.Dataset):  # type: ignore
 
         Returns:
             int: size of the dataset
+
         """
         return len(self.in_paths)
 
@@ -292,6 +296,7 @@ def ensure_divisible_by(feats, N):
 
     Returns:
         np.ndarray: Input features with number of frames divisible by N.
+
     """
     if N == 1:
         return feats
@@ -315,6 +320,7 @@ def collate_fn_default(batch, reduction_factor=1, stream_sizes=None, streams=Non
             - x (FloatTensor) : Network inputs (B, max(T), D_in)
             - y (FloatTensor)  : Network targets (B, max(T), D_out)
             - lengths (LongTensor): Input lengths
+
     """
     lengths = [len(ensure_divisible_by(x[0], reduction_factor)) for x in batch]
     max_len = max(lengths)
@@ -376,6 +382,7 @@ def collate_fn_random_segments(batch, max_time_frames=256):
             - x (FloatTensor) : Network inputs (B, max(T), D_in)
             - y (FloatTensor)  : Network targets (B, max(T), D_out)
             - lengths (LongTensor): Input lengths
+
     """
     xs, ys = [b[0] for b in batch], [b[1] for b in batch]
     lengths = [len(x[0]) for x in batch]
@@ -407,6 +414,7 @@ def get_data_loaders(data_config, collate_fn, logger):
 
     Returns:
         dict: Data loaders.
+
     """
     if "filter_long_segments" not in data_config:
         logger.warning(
@@ -528,6 +536,7 @@ def set_epochs_based_on_max_steps_(train_config, steps_per_epoch, logger):
         train_config (TrainConfig): Train config.
         steps_per_epoch (int): Number of steps per epoch.
         logger (logging.Logger): Logger.
+
     """
     if "max_train_steps" not in train_config:
         logger.warning("max_train_steps is not found in the train config.")
@@ -540,18 +549,14 @@ def set_epochs_based_on_max_steps_(train_config, steps_per_epoch, logger):
         max_train_steps = train_config.nepochs * steps_per_epoch
         train_config.max_train_steps = max_train_steps
         logger.info(
-            "Number of max_train_steps is set based on nepochs: {}".format(
-                max_train_steps
-            )
+            f"Number of max_train_steps is set based on nepochs: {max_train_steps}"
         )
     else:
         # Set nepochs based on max_train_steps
         max_train_steps = train_config.max_train_steps
         epochs = int(np.ceil(max_train_steps / steps_per_epoch))
         train_config.nepochs = epochs
-        logger.info(
-            "Number of epochs is set based on max_train_steps: {}".format(epochs)
-        )
+        logger.info(f"Number of epochs is set based on max_train_steps: {epochs}")
 
     logger.info(f"Number of epochs: {train_config.nepochs}")
     logger.info(f"Number of iterations: {train_config.max_train_steps}")
@@ -579,6 +584,7 @@ def save_checkpoint(
         is_best (bool, optional): Whether or not the current model is the best.
             Defaults to False.
         postfix (str, optional): Postfix. Defaults to "".
+
     """
     if dist.is_initialized() and dist.get_rank() != 0:
         return
@@ -590,7 +596,7 @@ def save_checkpoint(
     if is_best:
         path = out_dir / f"best_loss{postfix}.pth"
     else:
-        path = out_dir / "epoch{:04d}{}.pth".format(epoch, postfix)
+        path = out_dir / f"epoch{epoch:04d}{postfix}.pth"
     torch.save(
         {
             "state_dict": model.state_dict(),
@@ -665,6 +671,7 @@ def setup(config, device, collate_fn=collate_fn_default):
     Returns:
         (tuple): tuple containing model, optimizer, learning rate scheduler,
             data loaders, tensorboard writer, logger, and scalers.
+
     """
     if dist.is_initialized():
         rank = dist.get_rank()
@@ -705,9 +712,7 @@ def setup(config, device, collate_fn=collate_fn_default):
     model = hydra.utils.instantiate(config.model.netG).to(device)
     logger.info(model)
     logger.info(
-        "Number of trainable params: {:.3f} million".format(
-            num_trainable_params(model) / 1000000.0
-        )
+        f"Number of trainable params: {num_trainable_params(model) / 1000000.0:.3f} million"
     )
 
     # Distributed training
@@ -797,6 +802,7 @@ def setup_gan(config, device, collate_fn=collate_fn_default):
     Returns:
         (tuple): tuple containing model, optimizer, learning rate scheduler,
             data loaders, tensorboard writer, logger, and scalers.
+
     """
     if dist.is_initialized():
         rank = dist.get_rank()
@@ -837,9 +843,7 @@ def setup_gan(config, device, collate_fn=collate_fn_default):
     netG = hydra.utils.instantiate(config.model.netG).to(device)
     logger.info(netG)
     logger.info(
-        "[Generator] Number of trainable params: {:.3f} million".format(
-            num_trainable_params(netG) / 1000000.0
-        )
+        f"[Generator] Number of trainable params: {num_trainable_params(netG) / 1000000.0:.3f} million"
     )
 
     if dist.is_initialized():
@@ -853,9 +857,7 @@ def setup_gan(config, device, collate_fn=collate_fn_default):
     netD = hydra.utils.instantiate(config.model.netD).to(device)
     logger.info(netD)
     logger.info(
-        "[Discriminator] Number of trainable params: {:.3f} million".format(
-            num_trainable_params(netD) / 1000000.0
-        )
+        f"[Discriminator] Number of trainable params: {num_trainable_params(netD) / 1000000.0:.3f} million"
     )
 
     if dist.is_initialized():
@@ -1049,13 +1051,14 @@ def compute_pitch_regularization_weight(segments, N, decay_size=25, max_w=0.5):
 
     Returns:
         Tensor: weights of shape (N,)
+
     """
     w = torch.zeros(N)
 
     for s, e in segments:
         L = e - s
         w[s:e] = max_w
-        if L > decay_size * 2:
+        if decay_size * 2 < L:
             w[s : s + decay_size] *= torch.arange(decay_size) / decay_size
             w[e - decay_size : e] *= torch.arange(decay_size - 1, -1, -1) / decay_size
         else:
@@ -1073,6 +1076,7 @@ def compute_batch_pitch_regularization_weight(lf0_score_denorm, decay_size):
 
     Returns:
         Tensor: weights of shape (B, N, 1)
+
     """
     B, T = lf0_score_denorm.shape
     w = torch.zeros_like(lf0_score_denorm)
@@ -1089,7 +1093,6 @@ def compute_batch_pitch_regularization_weight(lf0_score_denorm, decay_size):
 def compute_distortions(pred_out_feats, out_feats, lengths, out_scaler, model_config):
     """Compute distortion measures between predicted and ground-truth acoustic features
 
-
     Args:
         pred_out_feats (nn.Tensor): predicted acoustic features
         out_feats (nn.Tensor): ground-truth acoustic features
@@ -1099,6 +1102,7 @@ def compute_distortions(pred_out_feats, out_feats, lengths, out_scaler, model_co
 
     Returns:
         dict: a dict that includes MCD for mgc/bap, V/UV error and F0 RMSE
+
     """
     out_feats = out_scaler.inverse_transform(out_feats)
     pred_out_feats = out_scaler.inverse_transform(pred_out_feats)
@@ -1340,7 +1344,8 @@ def eval_pitch_model(
                     np.min(np.exp(pred_lf0)),
                 )
                 - 10,
-                max(np.max(lf0_score), np.max(np.exp(lf0)), np.max(np.exp(pred_lf0))) + 10,
+                max(np.max(lf0_score), np.max(np.exp(lf0)), np.max(np.exp(pred_lf0)))
+                + 10,
             )
             plt.legend(loc="upper right", borderaxespad=0, ncol=3)
             plt.tight_layout()
@@ -1728,7 +1733,7 @@ def eval_spss_model(
                 # (T, D_out) -> (T, static_dim)
                 pred_out_feats_denorm = multi_stream_mlpg(
                     pred_out_feats_denorm,
-                    (out_scaler.scale_ ** 2).cpu().numpy(),
+                    (out_scaler.scale_**2).cpu().numpy(),
                     get_windows(model_config.num_windows),
                     model_config.stream_sizes,
                     model_config.has_dynamic_features,
@@ -2044,6 +2049,7 @@ def plot_spsvs_params(
         group (str): group name
         sr (int): sampling rate
         use_world_codec (bool): use world codec for spectral envelope or not
+
     """
     if dist.is_initialized() and dist.get_rank() != 0:
         return
@@ -2117,7 +2123,9 @@ def plot_spsvs_params(
         ax.set_xlim(timeaxis[0], timeaxis[-1])
         ax.set_ylim(
             min(
-                np.min(f0_score[f0_score > 0]), np.min(np.exp(lf0)), np.min(np.exp(pred_lf0))
+                np.min(f0_score[f0_score > 0]),
+                np.min(np.exp(lf0)),
+                np.min(np.exp(pred_lf0)),
             )
             - 10,
             max(np.max(f0_score), np.max(np.exp(lf0)), np.max(np.exp(pred_lf0))) + 10,
@@ -2342,7 +2350,9 @@ def plot_mel_params(
         ax.set_xlim(timeaxis[0], timeaxis[-1])
         ax.set_ylim(
             min(
-                np.min(f0_score[f0_score > 0]), np.min(np.exp(lf0)), np.min(np.exp(pred_lf0))
+                np.min(f0_score[f0_score > 0]),
+                np.min(np.exp(lf0)),
+                np.min(np.exp(pred_lf0)),
             )
             - 10,
             max(np.max(f0_score), np.max(np.exp(lf0)), np.max(np.exp(pred_lf0))) + 10,

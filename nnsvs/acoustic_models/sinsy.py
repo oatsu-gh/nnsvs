@@ -1,10 +1,11 @@
 import torch
+from torch import nn
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
+
 from nnsvs.acoustic_models.util import predict_lf0_with_residual
 from nnsvs.base import BaseModel, PredictionType
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu
 from nnsvs.util import init_weights
-from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 __all__ = [
     "ResSkipF0FFConvLSTM",
@@ -36,6 +37,7 @@ class ResSkipF0FFConvLSTM(BaseModel):
         use_mdn (bool): whether to use MDN or not
         num_gaussians (int): number of gaussians in MDN
         dim_wise (bool): whether to use MDN with dim-wise or not
+
     """
 
     def __init__(
@@ -139,6 +141,7 @@ class ResSkipF0FFConvLSTM(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
@@ -190,6 +193,7 @@ class ResSkipF0FFConvLSTM(BaseModel):
 
         Returns:
             tuple: (mu, sigma) if use_mdn, (output, ) otherwise
+
         """
         if self.use_mdn:
             (log_pi, log_sigma, mu), _ = self(x, lengths)

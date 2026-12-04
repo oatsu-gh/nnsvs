@@ -22,6 +22,7 @@ class Encoder(nn.Module):
         conv_channels (int): number of convolutional channels
         conv_kernel_size (int): size of convolutional kernel
         dropout (float): dropout rate
+
     """
 
     def __init__(
@@ -33,7 +34,7 @@ class Encoder(nn.Module):
         conv_kernel_size=5,
         dropout=0.5,
     ):
-        super(Encoder, self).__init__()
+        super().__init__()
         convs = nn.ModuleList()
         for layer in range(conv_layers):
             in_channels = in_dim if layer == 0 else conv_channels
@@ -64,6 +65,7 @@ class Encoder(nn.Module):
 
         Returns:
             torch.Tensor: encoded sequences
+
         """
         out = self.convs(seqs.transpose(1, 2)).transpose(1, 2)
 

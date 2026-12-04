@@ -13,6 +13,7 @@ def get_windows(num_window=1):
 
     Returns:
         list: list of windows
+
     """
     windows = [(0, 0, np.array([1.0]))]
     if num_window >= 2:
@@ -42,6 +43,7 @@ def select_streams(
 
     Returns:
         array like: selected streams
+
     """
     if stream_sizes is None:
         stream_sizes = [60, 1, 1, 1]
@@ -76,6 +78,7 @@ def split_streams(inputs, stream_sizes=None):
 
     Returns:
         list: list of stream features
+
     """
     if stream_sizes is None:
         stream_sizes = [60, 1, 1, 1]
@@ -104,6 +107,7 @@ def get_static_stream_sizes(stream_sizes, has_dynamic_features, num_windows):
 
     Returns:
         list: stream sizes
+
     """
     static_stream_sizes = np.array(stream_sizes)
     static_stream_sizes[has_dynamic_features] = (
@@ -132,6 +136,7 @@ def get_static_features(
 
     Returns:
         list: list of static features
+
     """
     if stream_sizes is None:
         stream_sizes = [180, 3, 1, 15]
@@ -187,6 +192,7 @@ def multi_stream_mlpg(
 
     Returns:
         array like: generated static features
+
     """
     if stream_sizes is None:
         stream_sizes = [180, 3, 1, 3]
@@ -195,7 +201,7 @@ def multi_stream_mlpg(
     if streams is None:
         streams = [True] * len(stream_sizes)
     T, D = inputs.shape
-    if D != sum(stream_sizes):
+    if sum(stream_sizes) != D:
         raise RuntimeError("You probably have specified wrong dimension params.")
 
     # Straem indices for static+delta features

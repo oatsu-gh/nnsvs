@@ -1,5 +1,7 @@
 from functools import partial
 
+from torch import nn
+
 from nnsvs.acoustic_models.multistream import (
     MDNMultistreamSeparateF0MelModel,
     MultistreamSeparateF0MelModel,
@@ -25,7 +27,6 @@ from nnsvs.layers.conv import ResnetBlock, WNConv1d
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu
 from nnsvs.model import TransformerEncoder, VariancePredictor
 from nnsvs.util import init_weights
-from torch import nn
 
 __all__ = [
     # Non-autoregressive models
@@ -70,6 +71,7 @@ class ResF0Conv1dResnet(BaseModel):
         use_mdn (bool): whether to use MDN or not
         num_gaussians (int): number of gaussians in MDN
         dim_wise (bool): whether to use dimension-wise MDN or not
+
     """
 
     def __init__(
@@ -104,7 +106,7 @@ class ResF0Conv1dResnet(BaseModel):
             WNConv1d(in_dim, hidden_dim, kernel_size=7, padding=0),
         ]
         for n in range(num_layers):
-            model.append(ResnetBlock(hidden_dim, dilation=2 ** n))
+            model.append(ResnetBlock(hidden_dim, dilation=2**n))
 
         last_conv_out_dim = hidden_dim if use_mdn else out_dim
         model += [
@@ -146,6 +148,7 @@ class ResF0Conv1dResnet(BaseModel):
 
         Returns:
             tuple: (output features, residual log-F0)
+
         """
         out = self.model(x.transpose(1, 2)).transpose(1, 2)
 
@@ -185,6 +188,7 @@ class ResF0Conv1dResnet(BaseModel):
 
         Returns:
             tuple: (mu, sigma) if use_mdn, (output, ) otherwise
+
         """
         if self.use_mdn:
             (log_pi, log_sigma, mu), _ = self(x, lengths)
@@ -218,6 +222,7 @@ class ResF0VariancePredictor(VariancePredictor):
         use_mdn (bool): whether to use MDN or not
         num_gaussians (int): the number of gaussians
         dim_wise (bool): whether to use dim-wise or not
+
     """
 
     def __init__(
@@ -272,6 +277,7 @@ class ResF0VariancePredictor(VariancePredictor):
 
         Returns:
             tuple: (output features, residual log-F0)
+
         """
         out = super().forward(x, lengths, y)
         if self.use_mdn:
@@ -310,6 +316,7 @@ class ResF0VariancePredictor(VariancePredictor):
 
         Returns:
             tuple: (mu, sigma) if use_mdn, (output, ) otherwise
+
         """
         if self.use_mdn:
             (log_pi, log_sigma, mu), _ = self(x, lengths)
@@ -378,6 +385,7 @@ class ResF0TransformerEncoder(BaseModel):
 
         Returns:
             torch.Tensor: output tensor
+
         """
         outs = self.encoder(x, lengths)
 

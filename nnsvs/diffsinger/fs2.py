@@ -1,11 +1,12 @@
 import math
 
 import torch
-from nnsvs.base import BaseModel
-from nnsvs.util import make_pad_mask
 from torch import nn
 from torch.nn import Parameter
 from torch.nn import functional as F
+
+from nnsvs.base import BaseModel
+from nnsvs.util import make_pad_mask
 
 
 def softmax(x, dim):
@@ -14,16 +15,18 @@ def softmax(x, dim):
 
 class PositionalEncoding(torch.nn.Module):
     """Positional encoding.
+
     Args:
         d_model (int): Embedding dimension.
         dropout_rate (float): Dropout rate.
         max_len (int): Maximum input length.
         reverse (bool): Whether to reverse the input position.
+
     """
 
     def __init__(self, d_model, dropout_rate, max_len=5000, reverse=False):
         """Construct an PositionalEncoding object."""
-        super(PositionalEncoding, self).__init__()
+        super().__init__()
         self.d_model = d_model
         self.reverse = reverse
         self.xscale = math.sqrt(self.d_model)
@@ -56,10 +59,13 @@ class PositionalEncoding(torch.nn.Module):
 
     def forward(self, x: torch.Tensor):
         """Add positional encoding.
+
         Args:
             x (torch.Tensor): Input tensor (batch, time, `*`).
+
         Returns:
             torch.Tensor: Encoded tensor (batch, time, `*`).
+
         """
         self.extend_pe(x)
         x = x * self.xscale + self.pe[:, : x.size(1)]
@@ -81,11 +87,14 @@ class RelPositionalEncoding(PositionalEncoding):
 
     def forward(self, x):
         """Compute positional encoding.
+
         Args:
             x (torch.Tensor): Input tensor (batch, time, `*`).
+
         Returns:
             torch.Tensor: Encoded tensor (batch, time, `*`).
             torch.Tensor: Positional embedding tensor (1, time, `*`).
+
         """
         self.extend_pe(x)
         x = x * self.xscale
@@ -116,16 +125,16 @@ class MultiheadAttention(nn.Module):
         self.num_heads = num_heads
         self.dropout = dropout
         self.head_dim = embed_dim // num_heads
-        assert (
-            self.head_dim * num_heads == self.embed_dim
-        ), "embed_dim must be divisible by num_heads"
-        self.scaling = self.head_dim ** -0.5
+        assert self.head_dim * num_heads == self.embed_dim, (
+            "embed_dim must be divisible by num_heads"
+        )
+        self.scaling = self.head_dim**-0.5
 
         self.self_attention = self_attention
         self.encoder_decoder_attention = encoder_decoder_attention
 
         assert not self.self_attention or self.qkv_same_dim, (
-            "Self-attention requires query, key and " "value to be of the same size"
+            "Self-attention requires query, key and value to be of the same size"
         )
 
         if self.qkv_same_dim:
@@ -207,6 +216,7 @@ class MultiheadAttention(nn.Module):
             need_head_weights (bool, optional): return the attention
                 weights for each head. Implies *need_weights*. Default:
                 return the average attention weights over all heads.
+
         """
         if need_head_weights:
             need_weights = True
@@ -477,13 +487,11 @@ def LayerNorm(normalized_shape, eps=1e-5, elementwise_affine=True):
 
 class BatchNorm1dTBC(nn.Module):
     def __init__(self, c):
-        super(BatchNorm1dTBC, self).__init__()
+        super().__init__()
         self.bn = nn.BatchNorm1d(c)
 
     def forward(self, x):
-        """
-
-        :param x: [T, B, C]
+        """:param x: [T, B, C]
         :return: [T, B, C]
         """
         x = x.permute(1, 2, 0)  # [B, C, T]
@@ -552,7 +560,7 @@ class TransformerFFNLayer(nn.Module):
             assert incremental_state is None, "Nar-generation does not allow this."
 
         x = self.ffn_1(x.permute(1, 2, 0)).permute(2, 0, 1)
-        x = x * self.kernel_size ** -0.5
+        x = x * self.kernel_size**-0.5
 
         if incremental_state is not None:
             x = x[-1:]
@@ -610,14 +618,17 @@ class EncSALayer(nn.Module):
         )
 
     def forward(self, x, encoder_padding_mask=None, **kwargs):
-        layer_norm_training = kwargs.get("layer_norm_training", None)
+        layer_norm_training = kwargs.get("layer_norm_training")
         if layer_norm_training is not None:
             self.layer_norm1.training = layer_norm_training
             self.layer_norm2.training = layer_norm_training
         if self.num_heads > 0:
             residual = x
             x = self.layer_norm1(x)
-            x, _, = self.self_attn(
+            (
+                x,
+                _,
+            ) = self.self_attn(
                 query=x, key=x, value=x, key_padding_mask=encoder_padding_mask
             )
             x = F.dropout(x, self.dropout, training=self.training)
@@ -711,8 +722,7 @@ class FFTBlocks(nn.Module):
             self.layer_norm = None
 
     def forward(self, x, lengths, padding_mask=None):
-        """
-        :param x: [B, T, C]
+        """:param x: [B, T, C]
         :param padding_mask: [B, T]
         :return: [B, T, C] or [L, B, T, C]
         """

@@ -10,7 +10,7 @@ version = version_module.version
 
 packages = find_packages()
 if exists("README.md"):
-    with open("README.md", "r", encoding="UTF-8") as fh:
+    with open("README.md", encoding="UTF-8") as fh:
         LONG_DESC = LONG_DESC = fh.read()
 else:
     LONG_DESC = ""

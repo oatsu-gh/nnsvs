@@ -8,6 +8,8 @@ import torch
 from hydra.utils import instantiate
 from nnmnkwii.io import hts
 from nnmnkwii.preprocessing.f0 import interp1d
+from omegaconf import OmegaConf
+
 from nnsvs.gen import (
     postprocess_acoustic,
     postprocess_duration,
@@ -28,12 +30,11 @@ from nnsvs.io.hts import (
 )
 from nnsvs.logger import getLogger
 from nnsvs.usfgan import USFGANWrapper
-from nnsvs.wavehax import WavehaxWrapper
 from nnsvs.util import MinMaxScaler, StandardScaler, extract_static_scaler, load_vocoder
-from omegaconf import OmegaConf
+from nnsvs.wavehax import WavehaxWrapper
 
 
-class BaseSVS(object):
+class BaseSVS:
     """Base class for singing voice synthesis (SVS) inference
 
     All SVS engines should inherit from this class.
@@ -55,6 +56,7 @@ class BaseSVS(object):
 
         Returns:
             tuple: (waveform, sampling rate)
+
         """
         pass
 
@@ -72,7 +74,6 @@ class SPSVS(BaseSVS):
         verbose (int): verbosity level
 
     Examples:
-
     Synthesize wavefrom from a musicxml file
 
     .. plot::
@@ -108,6 +109,7 @@ class SPSVS(BaseSVS):
     With a uSFGAN or SiFiGAN vocoder:
 
     >>> wav, sr = engine.svs(labels, vocoder_type="usfgan")
+
     """
 
     def __init__(self, model_dir, device="cpu", verbose=0):
@@ -285,7 +287,8 @@ Acoustic model: {acoustic_str}
             else:
                 vocoder_params = {
                     "generator_type": self.vocoder_config.get(
-                        "generator_type", "ParallelWaveGANGenerator"  # type: ignore
+                        "generator_type",
+                        "ParallelWaveGANGenerator",  # type: ignore
                     ),
                     "generator_params": OmegaConf.to_container(
                         self.vocoder_config.generator_params
@@ -307,6 +310,7 @@ Acoustic model: {acoustic_str}
 
         Args:
             device (str): cpu or cuda.
+
         """
         self.logger.info(f"Set device to {device}")
         self.device = device
@@ -324,6 +328,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             ndarray: Predicted time-lag.
+
         """
         start_time = time.time()
         lag = predict_timelag(
@@ -355,6 +360,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             ndarray: Predicted durations.
+
         """
         start_time = time.time()
         durations = predict_duration(
@@ -386,6 +392,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             nnmnkwii.io.hts.HTSLabelFile: duration modified HTS labels.
+
         """
         start_time = time.time()
         duration_modified_labels = postprocess_duration(
@@ -404,6 +411,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             nnmnkwii.io.hts.HTSLabelFile: duration modified HTS labels.
+
         """
         lag = self.predict_timelag(labels)
         durations = self.predict_duration(labels)
@@ -421,6 +429,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             ndarray: Predicted acoustic features.
+
         """
         start_time = time.time()
         acoustic_features = predict_acoustic(
@@ -494,6 +503,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             tuple: Post-processed multi-stream acoustic features.
+
         """
         start_time = time.time()
         multistream_features = postprocess_acoustic(
@@ -543,6 +553,7 @@ Acoustic model: {acoustic_str}
 
         Returns:
             ndarray: Predicted waveform.
+
         """
         start_time = time.time()
         if vocoder_type in ["pwg", "usfgan", "wavehax"] and self.vocoder is None:
@@ -608,6 +619,7 @@ WORLD is only supported for waveform generation"""
 
         Returns:
             ndarray: Post-processed waveform.
+
         """
         start_time = time.time()
         wav = postprocess_waveform(
@@ -663,6 +675,7 @@ WORLD is only supported for waveform generation"""
             loudness_norm (bool): Whether to normalize the waveform by loudness.
             target_loudness (float): Target loudness in dB.
             segmneted_synthesis (bool): Whether to use segmented synthesis.
+
         """
         start_time = time.time()
         vocoder_type = vocoder_type.lower()
@@ -768,6 +781,7 @@ class NEUTRINO(SPSVS):
         model_dir (str): model directory
         device (str): device name
         verbose (int): verbose level
+
     """
 
     def __init__(self, model_dir, device="cpu", verbose=0):
@@ -787,6 +801,7 @@ class NEUTRINO(SPSVS):
 
         Args:
             input_file (str): musicXML file
+
         """
         import pysinsy
 
@@ -804,6 +819,7 @@ class NEUTRINO(SPSVS):
 
         Returns:
             int: number of phrases
+
         """
         phrases = label2phrases(labels)
         return len(phrases)
@@ -817,6 +833,7 @@ class NEUTRINO(SPSVS):
 
         Returns:
             str: phraselist
+
         """
         note_indices = get_note_indices(full_labels)
         phraselist = label2phrases_str(timing_labels, note_indices)
@@ -852,6 +869,7 @@ class NEUTRINO(SPSVS):
 
         Returns:
             tuple: (f0, mgc, bap)
+
         """
         if timing_labels is None:
             self.logger.warning("'timing_labels' is not provided.")
@@ -950,6 +968,7 @@ class NEUTRINO(SPSVS):
 
         Returns:
             ndarray: waveform
+
         """
         # Convert NEUTRINO-like features to NNSVS's one
         # (f0, mgc, bap) -> (mgc, lf0, vuv, bap)
@@ -981,6 +1000,7 @@ class NEUTRINO(SPSVS):
 
         Returns:
             tuple: (waveform, sample_rate)
+
         """
         self.logger.warning(
             "Use `predict_acoustic` and `predict_waveform` methods instead."

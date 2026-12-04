@@ -11,6 +11,8 @@ from nnmnkwii.frontend import merlin as fe
 from nnmnkwii.io import hts
 from nnmnkwii.postfilters import merlin_post_filter
 from nnmnkwii.preprocessing.f0 import interp1d
+from sklearn.preprocessing import MinMaxScaler
+
 from nnsvs.base import PredictionType
 from nnsvs.dsp import bandpass_filter
 from nnsvs.io.hts import (
@@ -27,7 +29,6 @@ from nnsvs.multistream import (
 )
 from nnsvs.pitch import gen_sine_vibrato, lowpass_filter
 from nnsvs.postfilters import variance_scaling
-from sklearn.preprocessing import MinMaxScaler
 
 
 def _midi_to_hz(x, idx, log_f0=False):
@@ -84,6 +85,7 @@ def predict_timelag(
 
     Returns;
         ndarray: time-lag predictions
+
     """
     hts_frame_shift = int(frame_period * 1e4)
     # make sure to set frame shift properly before calling round_ method
@@ -238,6 +240,7 @@ def predict_duration(
 
     Returns:
         np.ndarray: predicted durations
+
     """
     hts_frame_shift = int(frame_period * 1e4)
     if pitch_indices is None:
@@ -334,6 +337,7 @@ def postprocess_duration(labels, pred_durations, lag, frame_period=5):
 
     Returns:
         HTSLabelFile: labels with adjusted durations
+
     """
     hts_frame_shift = int(frame_period * 1e4)
 
@@ -387,7 +391,7 @@ def postprocess_duration(labels, pred_durations, lag, frame_period=5):
                 print(
                     f"Negative phoneme durations are predicted at {i}-th note. "
                     "The note duration: ",
-                    f"{round(float(L)*s,3)} sec -> {round(float(L_hat)*s,3)} sec",
+                    f"{round(float(L) * s, 3)} sec -> {round(float(L_hat) * s, 3)} sec",
                 )
                 print(
                     "It's likely that the model couldn't predict correct durations "
@@ -463,6 +467,7 @@ def predict_timing(
 
     Returns:
         nnmnkwii.io.hts.HTSLabelFile: duration modified labels
+
     """
     hts_frame_shift = int(frame_period * 1e4)
     labels.frame_shift = hts_frame_shift
@@ -548,6 +553,7 @@ def predict_acoustic(
 
     Returns:
         ndarray: predicted acoustic features
+
     """
     hts_frame_shift = int(frame_period * 1e4)
     if pitch_indices is None:
@@ -706,6 +712,7 @@ def postprocess_acoustic(
 
     Returns:
         tuple: Post-processed acoustic features.
+
     """
     hts_frame_shift = int(frame_period * 1e4)
     pitch_idx = get_pitch_index(binary_dict, numeric_dict)
@@ -894,6 +901,7 @@ def predict_waveform(
 
     Returns:
         np.ndarray: Predicted waveform
+
     """
     if feature_type == "world":
         mgc, lf0, vuv, bap = multistream_features
@@ -1104,6 +1112,7 @@ def postprocess_waveform(
 
     Returns:
         ndarray: The post-processed waveform
+
     """
     wav = bandpass_filter(wav, sample_rate)
 
@@ -1130,7 +1139,7 @@ def postprocess_waveform(
             wav = (wav * 32767.0).astype(np.int16)
         else:
             # may need to handle int32 data (if any)
-            warn("Unexpected waveform range: {} - {}".format(np.min(wav), np.max(wav)))
+            warn(f"Unexpected waveform range: {np.min(wav)} - {np.max(wav)}")
             warn("Failed to convert to int16. Returning waveform with floating point.")
     elif dtype is None:
         pass
@@ -1158,6 +1167,7 @@ def _get_nonrest_frame_soft_mask(
     Returns:
         ndarray: Soft mask for non-rest frames.
             1 for non-rest frames and 0 for otherwise.
+
     """
     mask = np.ones(len(linguistic_features))
 
@@ -1244,6 +1254,7 @@ def correct_vuv_by_phone(vuv, binary_dict, linguistic_features):
 
     Returns:
         ndarray: corrected V/UV flags
+
     """
     vuv = vuv.copy()
 
@@ -1317,6 +1328,7 @@ def gen_spsvs_static_features(
 
     Returns:
         tuple: tuple of mgc, lf0, vuv and bap.
+
     """
     hts_frame_shift = int(frame_period * 1e4)
     if pitch_idx is None:
@@ -1428,6 +1440,7 @@ def gen_world_params(
 
     Returns:
         tuple: tuple of f0, spectrogram and aperiodicity
+
     """
     fftlen = pyworld.get_cheaptrick_fft_size(sample_rate)
     alpha = pysptk.util.mcepalpha(sample_rate)

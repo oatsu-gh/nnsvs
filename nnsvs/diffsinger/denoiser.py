@@ -99,9 +99,7 @@ class DiffNet(nn.Module):
         nn.init.zeros_(self.output_projection.weight)
 
     def forward(self, spec, diffusion_step, cond):
-        """
-
-        :param spec: [B, 1, M, T]
+        """:param spec: [B, 1, M, T]
         :param diffusion_step: [B, 1]
         :param cond: [B, M, T]
         :return:

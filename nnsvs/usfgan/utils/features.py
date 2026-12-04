@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2022 Reo Yoneyama (Nagoya University)
 #  MIT License (https://opensource.org/licenses/MIT)
 
@@ -112,11 +110,11 @@ class SignalGenerator:
     def __call__(self, f0):
         signals = []
         for typ in self.signal_types:
-            if "noise" == typ:
+            if typ == "noise":
                 signals.append(self.random_noise(f0))
-            if "sine" == typ:
+            if typ == "sine":
                 signals.append(self.sinusoid(f0))
-            if "uv" == typ:
+            if typ == "uv":
                 signals.append(self.vuv_binary(f0))
 
         input_batch = signals[0]

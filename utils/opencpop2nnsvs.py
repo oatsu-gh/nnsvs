@@ -1,14 +1,15 @@
-"""Convert Opencpop's segmented data to NNSVS's structure
-"""
+"""Convert Opencpop's segmented data to NNSVS's structure"""
+
 import argparse
 import sys
 from pathlib import Path
 
 import numpy as np
 from nnmnkwii.io import hts
-from nnsvs.io.hts import get_note_indices
 from scipy.io import wavfile
 from tqdm.auto import tqdm
+
+from nnsvs.io.hts import get_note_indices
 
 
 def get_parser():
@@ -71,7 +72,7 @@ def create_label_score(phs, notes, note_durs, ph_durs, is_slurs, round=False):
             print(f"{utt_id}: ph={ph}, note={note}, note_dur={note_dur}")
 
         # p3,p12,d1,e1,e7,f1,e26
-        context = f"xx@xx^xx-{ph}+xx=xx_xx%-{p12}!/D:{d1}!/E:{e1}]@{int(note_dur_001sec)}#|{is_slur}]/F:{f1}#/J:xx~xx@xx"  # noqa
+        context = f"xx@xx^xx-{ph}+xx=xx_xx%-{p12}!/D:{d1}!/E:{e1}]@{int(note_dur_001sec)}#|{is_slur}]/F:{f1}#/J:xx~xx@xx"
         assert p12 < 5, "must be a bug"
 
         label = (1e7 * start_time, 1e7 * end_time, context)
@@ -132,7 +133,7 @@ def create_label_align(phs, notes, note_durs, ph_durs, is_slurs, round=True):
         f1 = notes[idx + 1] if idx < len(notes) - 1 else "xx"
 
         # p3,p12,d1,e1,e7,f1,e26
-        context = f"xx@xx^xx-{ph}+xx=xx_xx%-{p12}!/D:{d1}!/E:{e1}]@{int(note_dur_001sec)}#|{is_slur}]/F:{f1}#/J:xx~xx@xx"  # noqa
+        context = f"xx@xx^xx-{ph}+xx=xx_xx%-{p12}!/D:{d1}!/E:{e1}]@{int(note_dur_001sec)}#|{is_slur}]/F:{f1}#/J:xx~xx@xx"
         assert p12 < 5, "must be a bug"
 
         label = (1e7 * start_time, 1e7 * end_time, context)

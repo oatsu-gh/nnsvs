@@ -88,6 +88,7 @@ class BaseModel(nn.Module):
 
         Returns:
             tensor: output features
+
         """
         pass
 
@@ -105,6 +106,7 @@ class BaseModel(nn.Module):
 
         Returns:
             tensor: output features
+
         """
         return self(x, lengths)
 
@@ -122,6 +124,7 @@ class BaseModel(nn.Module):
 
         Returns:
             tensor: preprocessed target features
+
         """
         return y
 
@@ -132,6 +135,7 @@ class BaseModel(nn.Module):
 
         Returns:
             PredictionType: Determisitic or probabilistic. Default is deterministic.
+
         """
         return PredictionType.DETERMINISTIC
 
@@ -143,6 +147,7 @@ class BaseModel(nn.Module):
 
         Returns:
             bool: True if autoregressive. Default is False.
+
         """
         return False
 
@@ -153,5 +158,6 @@ class BaseModel(nn.Module):
 
         Returns:
             bool: True if the model has residual log-F0 prediction. Default is False.
+
         """
         return False

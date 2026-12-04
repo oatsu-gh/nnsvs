@@ -8,11 +8,12 @@ import numpy as np
 import pyworld
 import torch
 from hydra.utils import instantiate
+from omegaconf import OmegaConf
+from torch import nn
+
 from nnsvs.multistream import get_static_features, get_static_stream_sizes
 from nnsvs.usfgan import USFGANWrapper
 from nnsvs.wavehax import WavehaxWrapper
-from omegaconf import OmegaConf
-from torch import nn
 
 try:
     from parallel_wavegan.utils import load_model
@@ -36,6 +37,7 @@ def init_weights(net, init_type="normal", init_gain=0.02):
         init_type (str): the name of an initialization method:
             normal | xavier | kaiming | orthogonal | none.
         init_gain (float): scaling factor for normal, xavier and orthogonal.
+
     """
     if init_type == "none":
         return
@@ -85,6 +87,7 @@ def get_world_stream_info(
 
     Returns:
         list: stream sizes
+
     """
     # [mgc, lf0, vuv, bap]
     stream_sizes = [
@@ -105,7 +108,7 @@ def get_world_stream_info(
     elif vibrato_mode == "none":
         pass
     else:
-        raise RuntimeError("Unknown vibrato mode: {}".format(vibrato_mode))
+        raise RuntimeError(f"Unknown vibrato mode: {vibrato_mode}")
 
     return stream_sizes
 
@@ -118,6 +121,7 @@ def load_utt_list(utt_list):
 
     Returns:
         List[str]: list of utterances
+
     """
     with open(utt_list) as f:
         utt_ids = f.readlines()
@@ -137,6 +141,7 @@ def example_xml_file(key="haruga_kita"):
 
     Raises:
         FileNotFoundError: if the file is not found
+
     """
     return join(dirname(__file__), EXAMPLE_DIR, f"{key}.xml")
 
@@ -146,6 +151,7 @@ def init_seed(seed):
 
     Args:
         seed (int): random seed
+
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -162,6 +168,7 @@ def dynamic_import(name: str) -> Any:
 
     Returns:
         Any: class object
+
     """
     mod_name, class_name = name.split(":")
     mod = importlib.import_module(mod_name)
@@ -178,6 +185,7 @@ def pad_2d(x, max_len, constant_values=0):
 
     Returns:
         torch.Tensor: padded tensor
+
     """
     x = np.pad(
         x,
@@ -201,13 +209,14 @@ def make_pad_mask(lengths, xs=None, length_dim=-1, maxlen=None):
         Tensor: Mask tensor containing indices of padded part.
                 dtype=torch.uint8 in PyTorch 1.2-
                 dtype=torch.bool in PyTorch 1.2+ (including 1.2)
+
     """
     if length_dim == 0:
-        raise ValueError("length_dim cannot be 0: {}".format(length_dim))
+        raise ValueError(f"length_dim cannot be 0: {length_dim}")
 
     if not isinstance(lengths, list):
         lengths = lengths.tolist()
-    bs = int(len(lengths))
+    bs = len(lengths)
     if maxlen is None:
         if xs is None:
             maxlen = int(max(lengths))
@@ -245,6 +254,7 @@ def make_non_pad_mask(lengths, xs=None, length_dim=-1, maxlen=None):
         ByteTensor: mask tensor containing indices of padded part.
                     dtype=torch.uint8 in PyTorch 1.2-
                     dtype=torch.bool in PyTorch 1.2+ (including 1.2)
+
     """
     return ~make_pad_mask(lengths, xs, length_dim, maxlen)
 
@@ -255,6 +265,7 @@ class PyTorchStandardScaler(nn.Module):
     Args:
         mean (torch.Tensor): mean
         scale (torch.Tensor): scale
+
     """
 
     def __init__(self, mean, scale):
@@ -277,6 +288,7 @@ class StandardScaler:
         mean (np.ndarray): mean
         var (np.ndarray): variance
         scale (np.ndarray): scale
+
     """
 
     def __init__(self, mean, var, scale):
@@ -302,6 +314,7 @@ class MinMaxScaler:
         data_min (np.ndarray): minimum of input data
         data_max (np.ndarray): maximum of input data
         feature_range (tuple): (min, max)
+
     """
 
     def __init__(self, min, scale, data_min=None, data_max=None, feature_range=(0, 1)):
@@ -327,6 +340,7 @@ def extract_static_scaler(out_scaler, model_config):
 
     Returns:
         StandardScaler or MinMaxScaler: scaler for static features
+
     """
     mean_ = get_static_features(
         out_scaler.mean_.reshape(1, 1, out_scaler.mean_.shape[-1]),
@@ -365,6 +379,7 @@ def load_vocoder(path, device, acoustic_config):
 
     Returns:
         tuple: (vocoder, vocoder_in_scaler, vocoder_config)
+
     """
     if not _pwg_available:
         raise RuntimeError(

@@ -27,10 +27,11 @@ class MDNLayer(nn.Module):
         out_dim (int): the number of dimensions in the output
         num_gaussians (int): the number of mixture component
         dim_wise (bool): whether to model data for each dimension separately
+
     """
 
     def __init__(self, in_dim, out_dim, num_gaussians=30, dim_wise=False):
-        super(MDNLayer, self).__init__()
+        super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
         self.num_gaussians = num_gaussians
@@ -57,6 +58,7 @@ class MDNLayer(nn.Module):
                 the log of standard deviation of each Gaussians.
             torch.Tensor: Tensor of shape (B, T, G, D_out)
                 mean of each Gaussians
+
         """
         B = len(minibatch)
         if self.dim_wise:
@@ -99,6 +101,7 @@ def mdn_loss(
 
     Returns:
         loss (B) or (B, T): Negative Log Likelihood of Mixture Density Networks.
+
     """
     dim_wise = len(log_pi.shape) == 4
 
@@ -184,6 +187,7 @@ def mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu):
             torch.Tensor of shape (B, T, D_out). The standardd deviations
             of the most probable Gaussian component.
             torch.Tensor of shape (B, T, D_out). Means of the Gaussians.
+
     """
     dim_wise = len(log_pi.shape) == 4
     _, _, num_gaussians, _ = mu.shape
@@ -230,6 +234,7 @@ def mdn_get_sample(log_pi, log_sigma, mu):
     Returns:
         torch.Tensor: Tensor of shape (B, T, D_out)
             Sample from the mixture of the Gaussian component.
+
     """
     max_sigma, max_mu = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
 

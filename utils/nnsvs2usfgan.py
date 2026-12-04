@@ -1,5 +1,5 @@
-"""Convert NNSVS's pre-processed features to usfgan-friendly format
-"""
+"""Convert NNSVS's pre-processed features to usfgan-friendly format"""
+
 import argparse
 import os
 import sys
@@ -8,11 +8,12 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pyworld
-from nnsvs.util import StandardScaler
 from omegaconf import OmegaConf
 from parallel_wavegan.utils import write_hdf5
 from scipy.io import wavfile
 from tqdm.auto import tqdm
+
+from nnsvs.util import StandardScaler
 
 
 def split_streams(inputs, stream_sizes=None):
@@ -24,6 +25,7 @@ def split_streams(inputs, stream_sizes=None):
 
     Returns:
         list: list of stream features
+
     """
     if stream_sizes is None:
         stream_sizes = [60, 1, 1, 1]
@@ -47,6 +49,7 @@ def load_utt_list(utt_list):
 
     Returns:
         List[str]: list of utterances
+
     """
     with open(utt_list) as f:
         utt_ids = f.readlines()

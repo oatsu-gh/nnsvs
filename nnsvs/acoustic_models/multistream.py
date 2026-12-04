@@ -1,15 +1,16 @@
 import torch
+from torch import nn
+
 from nnsvs.acoustic_models.util import pad_inference
 from nnsvs.base import BaseModel, PredictionType
 from nnsvs.multistream import split_streams
-from torch import nn
 
 __all__ = [
-    "MultistreamSeparateF0ParametricModel",
-    "NPSSMultistreamParametricModel",
-    "NPSSMDNMultistreamParametricModel",
-    "MultistreamSeparateF0MelModel",
     "MDNMultistreamSeparateF0MelModel",
+    "MultistreamSeparateF0MelModel",
+    "MultistreamSeparateF0ParametricModel",
+    "NPSSMDNMultistreamParametricModel",
+    "NPSSMultistreamParametricModel",
 ]
 
 
@@ -41,6 +42,7 @@ class MultistreamSeparateF0ParametricModel(BaseModel):
         out_lf0_mean (float): mean of lf0 in the training data of output features
         out_lf0_scale (float): scale of lf0 in the training data of output features
         lf0_teacher_forcing (bool): Whether to use teacher forcing for F0 prediction.
+
     """
 
     def __init__(
@@ -419,6 +421,7 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             for V/UV prediction.
         vuv_model_lf0_conditioning (bool): If True, use log-F0 features for V/UV prediction.
         vuv_model_mgc_conditioning (bool): If True, use MGC features for V/UV prediction.
+
     """
 
     def __init__(
@@ -625,6 +628,7 @@ class MultistreamSeparateF0MelModel(BaseModel):
         out_lf0_idx (int): index of lf0 in output features. Typically 180.
         out_lf0_mean (float): mean of lf0 in the training data of output features
         out_lf0_scale (float): scale of lf0 in the training data of output features
+
     """
 
     def __init__(
@@ -787,6 +791,7 @@ class MDNMultistreamSeparateF0MelModel(BaseModel):
         out_lf0_scale (float): scale of lf0 in the training data of output features
         vuv_model_lf0_conditioning (bool): If True, use log-F0 features for V/UV prediction.
         vuv_model_mel_conditioning (bool): If True, use mel features for V/UV prediction.
+
     """
 
     def __init__(

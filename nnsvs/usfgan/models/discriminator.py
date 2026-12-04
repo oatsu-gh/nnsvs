@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2022 Reo Yoneyama (Nagoya University)
 #  MIT License (https://opensource.org/licenses/MIT)
 
@@ -21,8 +19,9 @@ logger = getLogger(__name__)
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from nnsvs.usfgan.layers import Conv1d, Conv2d
 from torchaudio.functional import spectrogram
+
+from nnsvs.usfgan.layers import Conv1d, Conv2d
 
 
 class PWGDiscriminator(nn.Module):
@@ -58,7 +57,7 @@ class PWGDiscriminator(nn.Module):
                 If set to true, it will be applied to all of the conv layers.
 
         """
-        super(PWGDiscriminator, self).__init__()
+        super().__init__()
         assert (kernel_size - 1) % 2 == 0, "Not support even number kernel size."
         assert dilation_factor > 0, "Dilation factor must be > 0."
         self.conv_layers = nn.ModuleList()
@@ -67,7 +66,7 @@ class PWGDiscriminator(nn.Module):
             if i == 0:
                 dilation = 1
             else:
-                dilation = i if dilation_factor == 1 else dilation_factor ** i
+                dilation = i if dilation_factor == 1 else dilation_factor**i
                 conv_in_channels = conv_channels
             padding = (kernel_size - 1) // 2 * dilation
             conv_layer = [

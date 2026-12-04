@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2022 Reo Yoneyama (Nagoya University)
 #  MIT License (https://opensource.org/licenses/MIT)
 
@@ -9,6 +7,7 @@ from logging import getLogger
 
 import torch
 import torch.nn as nn
+
 from nnsvs.usfgan.layers import Conv1d1x1, ResidualBlocks, upsample
 from nnsvs.usfgan.layers.residual_block import PeriodicityEstimator
 from nnsvs.usfgan.utils import index_initial
@@ -73,7 +72,7 @@ class USFGANGenerator(nn.Module):
         self.conv_first = Conv1d1x1(in_channels, residual_channels)
 
         # define upsampling network
-        self.upsample_net = getattr(upsample, "ConvInUpsampleNetwork")(
+        self.upsample_net = upsample.ConvInUpsampleNetwork(
             **upsample_params,
             aux_channels=aux_channels,
             aux_context_window=aux_context_window,
@@ -227,7 +226,7 @@ class CascadeHnUSFGANGenerator(nn.Module):
             upsample_params (dict): Upsampling network parameters.
 
         """
-        super(CascadeHnUSFGANGenerator, self).__init__()
+        super().__init__()
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.aux_channels = aux_channels
@@ -239,7 +238,7 @@ class CascadeHnUSFGANGenerator(nn.Module):
         self.conv_merge = Conv1d1x1(residual_channels * 2, residual_channels)
 
         # define upsampling network
-        self.upsample_net = getattr(upsample, "ConvInUpsampleNetwork")(
+        self.upsample_net = upsample.ConvInUpsampleNetwork(
             **upsample_params,
             aux_channels=aux_channels,
             aux_context_window=aux_context_window,
@@ -417,7 +416,7 @@ class ParallelHnUSFGANGenerator(nn.Module):
             upsample_params (dict): Upsampling network parameters.
 
         """
-        super(ParallelHnUSFGANGenerator, self).__init__()
+        super().__init__()
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.aux_channels = aux_channels
@@ -428,7 +427,7 @@ class ParallelHnUSFGANGenerator(nn.Module):
         self.conv_first_noise = Conv1d1x1(in_channels, residual_channels)
 
         # define upsampling network
-        self.upsample_net = getattr(upsample, "ConvInUpsampleNetwork")(
+        self.upsample_net = upsample.ConvInUpsampleNetwork(
             **upsample_params,
             aux_channels=aux_channels,
             aux_context_window=aux_context_window,

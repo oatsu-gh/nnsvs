@@ -20,7 +20,7 @@ def denorm_f0(
     if pitch_norm == "standard":
         f0 = f0 * f0_std + f0_mean
     elif pitch_norm == "log":
-        f0 = 2 ** f0
+        f0 = 2**f0
 
     if min is not None:
         f0 = f0.clamp(min=min)
@@ -56,7 +56,7 @@ class ConvNorm(torch.nn.Module):
         bias=True,
         w_init_gain="linear",
     ):
-        super(ConvNorm, self).__init__()
+        super().__init__()
         if padding is None:
             assert kernel_size % 2 == 1
             padding = int(dilation * (kernel_size - 1) / 2)
@@ -183,7 +183,7 @@ class FSLayerNorm(torch.nn.LayerNorm):
 
     def __init__(self, nout, dim=-1):
         """Construct an LayerNorm object."""
-        super(FSLayerNorm, self).__init__(nout, eps=1e-12)
+        super().__init__(nout, eps=1e-12)
         self.dim = dim
 
     def forward(self, x):
@@ -193,8 +193,8 @@ class FSLayerNorm(torch.nn.LayerNorm):
         :rtype torch.Tensor
         """
         if self.dim == -1:
-            return super(FSLayerNorm, self).forward(x)
-        return super(FSLayerNorm, self).forward(x.transpose(1, -1)).transpose(1, -1)
+            return super().forward(x)
+        return super().forward(x.transpose(1, -1)).transpose(1, -1)
 
 
 class PitchPredictor(torch.nn.Module):
@@ -209,14 +209,16 @@ class PitchPredictor(torch.nn.Module):
         padding="SAME",
     ):
         """Initialize pitch predictor module.
+
         Args:
             idim (int): Input dimension.
             n_layers (int, optional): Number of convolutional layers.
             n_chans (int, optional): Number of channels of convolutional layers.
             kernel_size (int, optional): Kernel size of convolutional layers.
             dropout_rate (float, optional): Dropout rate.
+
         """
-        super(PitchPredictor, self).__init__()
+        super().__init__()
         self.conv = torch.nn.ModuleList()
         self.kernel_size = kernel_size
         self.padding = padding
@@ -243,9 +245,7 @@ class PitchPredictor(torch.nn.Module):
         self.pos_embed_alpha = nn.Parameter(torch.Tensor([1]))
 
     def forward(self, xs):
-        """
-
-        :param xs: [B, T, H]
+        """:param xs: [B, T, H]
         :return: [B, T, H]
         """
         positions = self.pos_embed_alpha * self.embed_positions(xs[..., 0])
@@ -260,7 +260,7 @@ class PitchPredictor(torch.nn.Module):
 
 class Prenet(nn.Module):
     def __init__(self, in_dim=80, out_dim=256, kernel=5, n_layers=3, strides=None):
-        super(Prenet, self).__init__()
+        super().__init__()
         padding = kernel // 2
         self.layers = []
         self.strides = strides if strides is not None else [1] * n_layers
@@ -283,9 +283,7 @@ class Prenet(nn.Module):
         self.out_proj = nn.Linear(out_dim, out_dim)
 
     def forward(self, x):
-        """
-
-        :param x: [B, T, 80]
+        """:param x: [B, T, 80]
         :return: [L, B, T, H], [B, T, H]
         """
         padding_mask = x.abs().sum(-1).eq(0).data  # [B, T]
@@ -324,9 +322,7 @@ class ConvBlock(nn.Module):
         self.relu = nn.ReLU()
 
     def forward(self, x):
-        """
-
-        :param x: [B, C, T]
+        """:param x: [B, C, T]
         :return: [B, C, T]
         """
         x = self.conv(x)
@@ -378,9 +374,7 @@ class ConvStacks(nn.Module):
         self.out_proj = Linear(n_chans, odim)
 
     def forward(self, x, return_hiddens=False):
-        """
-
-        :param x: [B, T, H]
+        """:param x: [B, T, H]
         :return: [B, T, H]
         """
         x = self.in_proj(x)
@@ -448,7 +442,7 @@ class PitchExtractor(nn.Module):
         lf0, uv = pitch_pred[:, :, 0], pitch_pred[:, :, 1]
 
         # f0
-        f0 = 2 ** lf0
+        f0 = 2**lf0
 
         # log(f0)
         lf0 = torch.log(f0)

@@ -15,6 +15,7 @@ def full_to_mono(labels):
 
     Returns:
         nnmnkwii.io.hts.HTSLabelFile: Mono HTS labels
+
     """
     is_full_context = "@" in labels.contexts[0]
     if not is_full_context:
@@ -38,6 +39,7 @@ def get_note_frame_indices(binary_dict, numeric_dict, in_feats):
 
     Returns:
         np.ndarray: Note frame indices
+
     """
     pitch_idx = get_pitch_index(binary_dict, numeric_dict)
     score_f0 = in_feats[:, pitch_idx]
@@ -54,6 +56,7 @@ def get_pitch_index(binary_dict, numeric_dict):
 
     Returns:
         int: Pitch index
+
     """
     idx = 0
     pitch_idx = len(binary_dict)
@@ -74,6 +77,7 @@ def get_pitch_indices(binary_dict, numeric_dict):
 
     Returns:
         list: Pitch indices
+
     """
     idx = 0
     pitch_idx = len(binary_dict)
@@ -100,6 +104,7 @@ def get_note_indices(labels):
 
     Returns:
         list: Note start indices
+
     """
     note_indices = [0]
     last_start_time = labels.start_times[0]
@@ -172,7 +177,6 @@ def segment_labels(
     """Segment labels based on sil/pau
 
     Example:
-
     [a b c sil d e f pau g h i sil j k l]
     ->
     [a b c] [d e f] [g h i] [j k l]
@@ -262,6 +266,7 @@ def _label2phrases_neutrino(labels):
 
     Returns:
         list: phrases (i.e., list of HTS labels)
+
     """
     start_indices = []
     end_indices = []
@@ -284,8 +289,7 @@ def _label2phrases_neutrino(labels):
                 if (
                     not _is_silence(label)
                     and (idx > 0 and not _is_br(labels.contexts[idx - 1]))
-                    or (idx == 0 and not _is_silence(label))
-                ):
+                ) or (idx == 0 and not _is_silence(label)):
                     continue
 
         # reached the end of phrase
@@ -315,6 +319,7 @@ def fix_label_offset_to_zero(labels):
 
     Returns:
         nnmnkwii.io.hts.HTSLabelFile: HTS labels with fixed offset
+
     """
     offset = labels.start_times[0]
     if offset > 0:
@@ -351,6 +356,7 @@ def label2phrases_str(labels, note_indices):
 
     Returns:
         str: NEUTRINO-format phraselist
+
     """
     _, start_indices, end_indices = _label2phrases_neutrino(labels)
 
@@ -376,6 +382,7 @@ def label2phrases(labels, fix_offset=True):
 
     Returns:
         list: phrases (i.e., list of HTS labels)
+
     """
     phrases = _label2phrases_neutrino(labels)[0]
     if fix_offset:
@@ -392,8 +399,8 @@ def overwrite_phoneme_flags_(labels, flag):
 
     Returns:
         nnmnkwii.io.hts.HTSLabelFile: modified HTS labels
-    """
 
+    """
     contexts = labels.contexts
     for i in range(len(contexts)):
         n = len(_flag_re.findall(contexts[i]))

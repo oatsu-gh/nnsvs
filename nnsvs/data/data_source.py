@@ -10,6 +10,9 @@ from nnmnkwii.frontend import merlin as fe
 from nnmnkwii.io import hts
 from nnmnkwii.preprocessing.f0 import interp1d
 from nnmnkwii.util import apply_delta_windows
+from parallel_wavegan.bin.preprocess import logmelfilterbank
+from scipy.signal import firwin, lfilter
+
 from nnsvs.io.hts import get_pitch_index, get_pitch_indices
 from nnsvs.multistream import get_windows
 from nnsvs.pitch import (
@@ -22,8 +25,6 @@ from nnsvs.pitch import (
     lowpass_filter,
 )
 from nnsvs.util import init_seed
-from parallel_wavegan.bin.preprocess import logmelfilterbank
-from scipy.signal import firwin, lfilter
 
 
 def _collect_files(data_root, utt_list, ext):
@@ -264,9 +265,9 @@ class WORLDAcousticSource(FileDataSource):
         if self.f0_extractor == "parselmouth":
             import parselmouth
 
-            assert (
-                self.f0_floor is not None and self.f0_ceil is not None
-            ), "must be set manually"
+            assert self.f0_floor is not None and self.f0_ceil is not None, (
+                "must be set manually"
+            )
             harvest_num_frames = int(int(1000 * len(x) / fs) / self.frame_period) + 1
             f0 = (
                 parselmouth.Sound(x.astype(np.float64), fs)
@@ -409,7 +410,7 @@ class WORLDAcousticSource(FileDataSource):
         elif self.vibrato_mode == "none":
             vib, vib_flags = None, None
         else:
-            raise RuntimeError("Unknown vibrato mode: {}".format(self.vibrato_mode))
+            raise RuntimeError(f"Unknown vibrato mode: {self.vibrato_mode}")
 
         if self.use_world_codec:
             mgc = pyworld.code_spectral_envelope(spectrogram, fs, self.mgc_order + 1)
@@ -468,11 +469,7 @@ class WORLDAcousticSource(FileDataSource):
             # # F0 derived from the musical score
             f0_score = f0_score[:, None]
             if len(f0_score) > len(f0):
-                print(
-                    "Warning! likely to have mistakes in alignment in {}".format(
-                        label_path
-                    )
-                )
+                print(f"Warning! likely to have mistakes in alignment in {label_path}")
                 print(f0_score.shape, f0.shape)
                 f0_score = f0_score[: len(f0)]
 
@@ -663,9 +660,9 @@ class MelF0AcousticSource(FileDataSource):
         if self.f0_extractor == "parselmouth":
             import parselmouth
 
-            assert (
-                self.f0_floor is not None and self.f0_ceil is not None
-            ), "must be set manually"
+            assert self.f0_floor is not None and self.f0_ceil is not None, (
+                "must be set manually"
+            )
             harvest_num_frames = int(int(1000 * len(x) / fs) / self.frame_period) + 1
             f0 = (
                 parselmouth.Sound(x.astype(np.float64), fs)

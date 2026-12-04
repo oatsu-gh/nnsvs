@@ -3,15 +3,17 @@
 NOTE: The input must be out_acoutic_scaler.joblib that is used for normalizing
 the vocoder's input features
 """
+
 import argparse
 import sys
 from pathlib import Path
 
 import joblib
 import numpy as np
+from sklearn.preprocessing import StandardScaler
+
 from nnsvs.multistream import get_static_features
 from nnsvs.util import get_world_stream_info
-from sklearn.preprocessing import StandardScaler
 
 
 def get_parser():

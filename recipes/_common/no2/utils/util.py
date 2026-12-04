@@ -75,7 +75,6 @@ def segment_labels(
     """Segment labels based on sil/pau
 
     Example:
-
     [a b c sil d e f pau g h i sil j k l]
     ->
     [a b c] [d e f] [g h i] [j k l]
@@ -247,9 +246,7 @@ def _fix_mono_lab_after_align_natsume_singing(lab):
         ):
             # duplicated vowel before "cl"?
             print(
-                "{} and {} have the same start_time {} and end_time {}.".format(
-                    f.contexts[-1], lab.contexts[i], f.start_times[-1], f.end_times[-1]
-                )
+                f"{f.contexts[-1]} and {lab.contexts[i]} have the same start_time {f.start_times[-1]} and end_time {f.end_times[-1]}."
             )
             print("There seems to be a missing phoneme in mono_dtw.")
             d = round((lab.end_times[i] - lab.start_times[i]) / 2)

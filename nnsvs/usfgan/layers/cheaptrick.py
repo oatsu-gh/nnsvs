@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2022 Reo Yoneyama (Nagoya University)
 #  MIT License (https://opensource.org/licenses/MIT)
 
@@ -39,7 +37,7 @@ class AdaptiveWindowing(nn.Module):
             f0_ceil (int): Maximum value of F0.
 
         """
-        super(AdaptiveWindowing, self).__init__()
+        super().__init__()
 
         self.sampling_rate = sampling_rate
         self.hop_size = hop_size
@@ -106,7 +104,7 @@ class AdaptiveLiftering(nn.Module):
             q1 (float): Parameter to remove effect of adjacent harmonics.
 
         """
-        super(AdaptiveLiftering, self).__init__()
+        super().__init__()
 
         self.sampling_rate = sampling_rate
         self.bin_size = fft_size // 2 + 1
@@ -193,7 +191,7 @@ class CheapTrick(nn.Module):
             q1 (float): Parameter to remove effect of adjacent harmonics.
 
         """
-        super(CheapTrick, self).__init__()
+        super().__init__()
 
         # fft_size must be larger than 3.0 * sampling_rate / f0_floor
         assert fft_size > 3.0 * sampling_rate / f0_floor

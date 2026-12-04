@@ -3,6 +3,7 @@ from os.path import dirname, join
 import numpy as np
 import pytest
 from nnmnkwii.io import hts
+
 from nnsvs.io.hts import (
     full_to_mono,
     get_note_indices,
@@ -53,7 +54,7 @@ def test_label2phrases_str(filename):
     nnsvs_str = label2phrases_str(timing_labels, note_indices)
 
     with open(
-        join(dirname(__file__), "data", "neutrino", f"{filename}-phraselist.txt"), "r"
+        join(dirname(__file__), "data", "neutrino", f"{filename}-phraselist.txt")
     ) as f:
         neutrino_str = f.read()
 

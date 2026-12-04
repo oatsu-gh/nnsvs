@@ -1,6 +1,7 @@
 import torch
-from nnsvs.wavenet import conv
 from torch import nn
+
+from nnsvs.wavenet import conv
 
 
 def Conv1d(in_channels, out_channels, kernel_size, *args, **kwargs):
@@ -26,6 +27,7 @@ class ResSkipBlock(nn.Module):
         cin_channels (int): Local conditioning channels.
         args (list): Additional arguments for Conv1d.
         kwargs (dict): Additional arguments for Conv1d.
+
     """
 
     def __init__(
@@ -70,6 +72,7 @@ class ResSkipBlock(nn.Module):
 
         Returns:
             tuple: Tuple of output signal and skip connection signal
+
         """
         return self._forward(x, c, False)
 
@@ -82,6 +85,7 @@ class ResSkipBlock(nn.Module):
 
         Returns:
             tuple: Tuple of output signal and skip connection signal
+
         """
         return self._forward(x, c, True)
 

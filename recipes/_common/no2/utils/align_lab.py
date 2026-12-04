@@ -37,13 +37,13 @@ if len(sys.argv) != 2:
 check_fastdtw_correctness()
 
 config = None
-with open(sys.argv[1], "r") as yml:
+with open(sys.argv[1]) as yml:
     config = yaml.load(yml, Loader=yaml.FullLoader)
 if config is None:
     print(f"Cannot read config file: {sys.argv[1]}.")
     sys.exit(-1)
 
-with open(sys.argv[1], "r") as yml:
+with open(sys.argv[1]) as yml:
     config = yaml.load(yml, Loader=yaml.FullLoader)
 
 # Get rough alignment between
@@ -62,7 +62,7 @@ dst_dir = join(config["out_dir"], "mono_dtw")
 os.makedirs(dst_dir, exist_ok=True)
 
 excludes = []
-for (path1, path2) in tqdm(zip(generated_files, mono_label_files)):
+for path1, path2 in tqdm(zip(generated_files, mono_label_files)):
     lab_generated = hts.load(path1)
     lab_mono_label = hts.load(path2)
     name = basename(path1)

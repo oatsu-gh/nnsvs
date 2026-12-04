@@ -1,9 +1,10 @@
 import numpy as np
 import torch
+from torch import nn
+
 from nnsvs.base import BaseModel
 from nnsvs.multistream import split_streams
 from nnsvs.util import init_weights
-from torch import nn
 
 
 def variance_scaling(gv, feats, offset=2, note_frame_indices=None):
@@ -19,6 +20,7 @@ def variance_scaling(gv, feats, offset=2, note_frame_indices=None):
 
     Returns:
         tensor: scaled features
+
     """
     if note_frame_indices is not None:
         if len(note_frame_indices) == 0:
@@ -54,6 +56,7 @@ class MovingAverage1d(nn.Conv1d):
         out_channels (int): number of output channels
         kernel_size (int): kernel size
         padding_mode (str): padding mode
+
     """
 
     def __init__(self, in_channels, out_channels, kernel_size, padding_mode="reflect"):
@@ -86,6 +89,7 @@ class Conv2dPostFilter(BaseModel):
         padding_mode (str): padding mode
         smoothing_width (int): Width of smoothing window.
             The larger the smoother. Only used at inference time.
+
     """
 
     def __init__(
@@ -141,7 +145,7 @@ class Conv2dPostFilter(BaseModel):
             # noise: (B, T, C)
             self.fc = None
         else:
-            raise ValueError("Unknown noise type: {}".format(self.noise_type))
+            raise ValueError(f"Unknown noise type: {self.noise_type}")
 
         init_weights(self, init_type)
 
@@ -154,6 +158,7 @@ class Conv2dPostFilter(BaseModel):
 
         Returns:
             torch.Tensor: output tensor of shape (B, T, C)
+
         """
         # (B, T, C) -> (B, 1, T, C):
         x = x.unsqueeze(1)
@@ -210,6 +215,7 @@ class MultistreamPostFilter(BaseModel):
         stream_sizes (list): sizes of each feature stream
         mgc_offset (int): offset for MGC. Defaults to 2.
         bap_offset (int): offset for BAP. Defaults to 0.
+
     """
 
     def __init__(
@@ -240,6 +246,7 @@ class MultistreamPostFilter(BaseModel):
 
         Returns:
             torch.Tensor: output tensor of shape (B, T, C)
+
         """
         streams = split_streams(x, self.stream_sizes)
         if len(streams) == 4:
@@ -331,6 +338,7 @@ class MelF0MultistreamPostFilter(BaseModel):
 
         Returns:
             torch.Tensor: output tensor of shape (B, T, C)
+
         """
         streams = split_streams(x, self.stream_sizes)
         assert len(streams) == 3
@@ -513,8 +521,7 @@ class MultistreamConv2dPostFilter(nn.Module):
             x[
                 :,
                 :,
-                self.stream_sizes[0]
-                - self.padding : sum(self.stream_sizes[:2])
+                self.stream_sizes[0] - self.padding : sum(self.stream_sizes[:2])
                 + self.padding,
             ],
             z,

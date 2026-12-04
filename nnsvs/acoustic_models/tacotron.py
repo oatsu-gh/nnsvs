@@ -1,18 +1,19 @@
 import torch
+from torch import nn
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
+
 from nnsvs.acoustic_models.util import pad_inference
 from nnsvs.base import BaseModel
 from nnsvs.tacotron.decoder import MDNNonAttentiveDecoder
 from nnsvs.tacotron.decoder import NonAttentiveDecoder as TacotronNonAttentiveDecoder
 from nnsvs.tacotron.postnet import Postnet as TacotronPostnet
 from nnsvs.util import init_weights
-from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 __all__ = [
-    "NonAttentiveDecoder",
-    "MDNNonAttentiveDecoder",
-    "BiLSTMNonAttentiveDecoder",
     "BiLSTMMDNNonAttentiveDecoder",
+    "BiLSTMNonAttentiveDecoder",
+    "MDNNonAttentiveDecoder",
+    "NonAttentiveDecoder",
 ]
 
 
@@ -47,6 +48,7 @@ class NonAttentiveDecoder(TacotronNonAttentiveDecoder):
         init_type (str): Initialization type.
         eval_dropout (bool): If True, dropout is applied in evaluation.
         initial_value (float) : initial value for the autoregressive decoder.
+
     """
 
     def __init__(
@@ -145,6 +147,7 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
         init_type (str): Initialization type.
         eval_dropout (bool): If True, dropout is applied in evaluation.
         initial_value (float) : initial value for the autoregressive decoder.
+
     """
 
     def __init__(
@@ -305,7 +308,6 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
 class BiLSTMMDNNonAttentiveDecoder(BaseModel):
     """BiLSTM-based encoder + NonAttentiveDecoder (MDN version)
 
-
     The encoder is based on the arthitecture of the Sinsy acoustic model.
 
     Args:
@@ -335,6 +337,7 @@ class BiLSTMMDNNonAttentiveDecoder(BaseModel):
         init_type (str): Initialization type.
         eval_dropout (bool): If True, dropout is applied in evaluation.
         initial_value (float) : initial value for the autoregressive decoder.
+
     """
 
     def __init__(

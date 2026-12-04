@@ -8,6 +8,7 @@ import librosa
 import numpy as np
 import soundfile as sf
 from nnmnkwii.io import hts
+
 from nnsvs.io.hts import get_note_indices
 
 

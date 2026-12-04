@@ -1,8 +1,9 @@
 import numpy as np
 import torch
+from torch.nn import functional as F
+
 from nnsvs.base import PredictionType
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
-from torch.nn import functional as F
 
 
 def predict_lf0_with_residual(
@@ -31,6 +32,7 @@ def predict_lf0_with_residual(
 
     Returns:
         tuple: (predicted log-F0, residual log-F0)
+
     """
     # Denormalize lf0 from input musical score
     lf0_score = in_feats[:, :, in_lf0_idx].unsqueeze(-1)
@@ -113,7 +115,7 @@ def pad_inference(
                     vuv = vuv[:, :-pad] if vuv.shape[1] > x.shape[1] else vuv
                 mu = torch.cat([mel, lf0, vuv], dim=-1)
             else:
-                raise ValueError("Invalid number of streams: {}".format(len(y)))
+                raise ValueError(f"Invalid number of streams: {len(y)}")
             sigma = mu
         else:
             mu, sigma = y

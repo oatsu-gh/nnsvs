@@ -1,5 +1,5 @@
-"""Prepare input features for training neural vocoders
-"""
+"""Prepare input features for training neural vocoders"""
+
 import os
 from concurrent.futures import ProcessPoolExecutor
 from os.path import exists, islink, join
@@ -7,11 +7,12 @@ from os.path import exists, islink, join
 import hydra
 import numpy as np
 from hydra.utils import to_absolute_path
+from omegaconf import DictConfig, OmegaConf
+from tqdm import tqdm
+
 from nnsvs.logger import getLogger
 from nnsvs.multistream import get_static_features
 from nnsvs.util import get_world_stream_info, load_utt_list
-from omegaconf import DictConfig, OmegaConf
-from tqdm import tqdm
 
 
 def _prepare_voc_features(

@@ -8,8 +8,8 @@ from .data_source import (
 
 __all__ = [
     "DurationFeatureSource",
+    "MelF0AcousticSource",
     "MusicalLinguisticSource",
     "TimeLagFeatureSource",
     "WORLDAcousticSource",
-    "MelF0AcousticSource",
 ]

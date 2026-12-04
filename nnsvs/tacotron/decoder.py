@@ -6,10 +6,11 @@
 
 import torch
 import torch.nn.functional as F
+from torch import nn
+
 from nnsvs.base import BaseModel, PredictionType
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu, mdn_get_sample
 from nnsvs.util import init_weights
-from torch import nn
 
 
 def decoder_init(m):
@@ -55,6 +56,7 @@ class Prenet(nn.Module):
         layers (int) : number of pre-net layers
         hidden_dim (int) : dimension of hidden layer
         dropout (float) : dropout rate
+
     """
 
     def __init__(
@@ -79,6 +81,7 @@ class Prenet(nn.Module):
 
         Returns:
             torch.Tensor : output tensor
+
         """
         for layer in self.prenet:
             if self.eval_dropout:
@@ -106,6 +109,7 @@ class NonAttentiveDecoder(BaseModel):
         attention_conv_kernel_size (int) : kernel size of attention convolution
         downsample_by_conv (bool) : if True, downsample by convolution
         initial_value (float) : initial value for the autoregressive decoder.
+
     """
 
     def __init__(
@@ -187,6 +191,7 @@ class NonAttentiveDecoder(BaseModel):
 
         Returns:
             torch.Tensor: the output (B, C, T)
+
         """
         is_inference = decoder_targets is None
         if not is_inference:
@@ -285,6 +290,7 @@ class MDNNonAttentiveDecoder(BaseModel):
         init_type (str): initialization type
         eval_dropout (bool): if True, use dropout in evaluation
         initial_value (float) : initial value for the autoregressive decoder.
+
     """
 
     def __init__(

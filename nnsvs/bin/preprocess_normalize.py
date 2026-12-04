@@ -1,5 +1,3 @@
-# coding: utf-8
-
 import os
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
@@ -11,10 +9,11 @@ import hydra
 import joblib
 import numpy as np
 from hydra.utils import to_absolute_path
-from nnsvs.logger import getLogger
 from omegaconf import DictConfig, OmegaConf
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
+
+from nnsvs.logger import getLogger
 
 logger = None
 

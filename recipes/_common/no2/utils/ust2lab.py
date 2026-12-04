@@ -14,7 +14,7 @@ if len(sys.argv) != 2:
     sys.exit(-1)
 
 config = None
-with open(sys.argv[1], "r") as yml:
+with open(sys.argv[1]) as yml:
     config = yaml.load(yml, Loader=yaml.FullLoader)
 if config is None:
     print(f"Cannot read config file: {sys.argv[1]}.")
@@ -43,7 +43,7 @@ for ust_path in tqdm(files):
 
         lab = hts.HTSLabelFile()
 
-        with open(lab_path, "r") as f:
+        with open(lab_path) as f:
             for label in f.readlines():
                 lab.append(label.split(), strict=False)
 

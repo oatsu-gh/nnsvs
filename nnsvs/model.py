@@ -1,6 +1,9 @@
 from warnings import warn
 
 import torch
+from torch import nn
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
+
 from nnsvs.base import BaseModel, PredictionType
 from nnsvs.dsp import TrTimeInvFIRFilter
 from nnsvs.layers.conv import ResnetBlock, WNConv1d
@@ -10,24 +13,22 @@ from nnsvs.multistream import split_streams
 from nnsvs.transformer.attentions import sequence_mask
 from nnsvs.transformer.encoder import Encoder as _TransformerEncoder
 from nnsvs.util import init_weights
-from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 __all__ = [
-    "ExtractFromInput",
     "FFN",
     "LSTMRNN",
     "LSTMRNNSAR",
     "MDN",
-    "MDNv2",
     "RMDN",
     "Conv1dResnet",
     "Conv1dResnetMDN",
     "Conv1dResnetSAR",
+    "ExtractFromInput",
     "FFConvLSTM",
     "LSTMEncoder",
-    "VariancePredictor",
+    "MDNv2",
     "TransformerEncoder",
+    "VariancePredictor",
 ]
 
 
@@ -71,6 +72,7 @@ class Conv1dResnet(BaseModel):
         in_ph_start_idx (int): the start index of phoneme identity in a hed file
         in_ph_end_idx (int): the end index of phoneme identity in a hed file
         embed_dim (int): the dimension of the phoneme embedding
+
     """
 
     def __init__(
@@ -116,7 +118,7 @@ class Conv1dResnet(BaseModel):
             WNConv1d(conv_in_dim, hidden_dim, kernel_size=7, padding=0),
         ]
         for n in range(num_layers):
-            model.append(ResnetBlock(hidden_dim, dilation=2 ** n))
+            model.append(ResnetBlock(hidden_dim, dilation=2**n))
 
         last_conv_out_dim = hidden_dim if use_mdn else out_dim
         model += [
@@ -156,8 +158,8 @@ class Conv1dResnet(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
-        """
 
+        """
         if self.embed_dim is not None:
             x_first, x_ph_onehot, x_last = torch.split(
                 x,
@@ -191,6 +193,7 @@ class Conv1dResnet(BaseModel):
 
         Returns:
             tuple: mean and variance of the output features
+
         """
         if self.use_mdn:
             log_pi, log_sigma, mu = self(x, lengths)
@@ -237,6 +240,7 @@ class Conv1dResnetSAR(Conv1dResnet):
         stream_sizes (list): Stream sizes
         ar_orders (list): Filter dimensions for each stream.
         init_type (str): the type of weight initialization
+
     """
 
     def __init__(
@@ -295,6 +299,7 @@ class FFN(BaseModel):
         dropout (float): dropout rate
         init_type (str): the type of weight initialization
         last_sigmoid (bool): whether to apply sigmoid on the output
+
     """
 
     def __init__(
@@ -307,7 +312,7 @@ class FFN(BaseModel):
         init_type="none",
         last_sigmoid=False,
     ):
-        super(FFN, self).__init__()
+        super().__init__()
         self.first_linear = nn.Linear(in_dim, hidden_dim)
         self.hidden_layers = nn.ModuleList(
             [nn.Linear(hidden_dim, hidden_dim) for _ in range(num_layers)]
@@ -328,6 +333,7 @@ class FFN(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         h = self.relu(self.first_linear(x))
         for hl in self.hidden_layers:
@@ -352,6 +358,7 @@ class LSTMRNN(BaseModel):
         bidirectional (bool): whether to use bidirectional LSTM
         dropout (float): dropout rate
         init_type (str): the type of weight initialization
+
     """
 
     def __init__(
@@ -364,7 +371,7 @@ class LSTMRNN(BaseModel):
         dropout=0.0,
         init_type="none",
     ):
-        super(LSTMRNN, self).__init__()
+        super().__init__()
         self.hidden_dim = hidden_dim
         self.num_layers = num_layers
         self.num_direction = 2 if bidirectional else 1
@@ -389,6 +396,7 @@ class LSTMRNN(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
@@ -412,6 +420,7 @@ class LSTMRNNSAR(LSTMRNN):
         stream_sizes (list): Stream sizes
         ar_orders (list): Filter dimensions for each stream.
         init_type (str): the type of weight initialization
+
     """
 
     def __init__(
@@ -464,6 +473,7 @@ class RMDN(BaseModel):
         num_gaussians (int): the number of gaussians
         dim_wise (bool): whether to use dimension-wise or not
         init_type (str): the type of weight initialization
+
     """
 
     def __init__(
@@ -478,7 +488,7 @@ class RMDN(BaseModel):
         dim_wise=False,
         init_type="none",
     ):
-        super(RMDN, self).__init__()
+        super().__init__()
         self.linear = nn.Linear(in_dim, hidden_dim)
         self.relu = nn.ReLU()
         self.num_direction = 2 if bidirectional else 1
@@ -511,6 +521,7 @@ class RMDN(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
@@ -532,6 +543,7 @@ class RMDN(BaseModel):
 
         Returns:
             tuple: mean and variance of the output features
+
         """
         log_pi, log_sigma, mu = self.forward(x, lengths)
         sigma, mu = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
@@ -554,6 +566,7 @@ class MDN(BaseModel):
         num_gaussians (int): the number of gaussians
         dim_wise (bool): whether to use dimension-wise or not
         init_type (str): the type of weight initialization
+
     """
 
     def __init__(
@@ -567,7 +580,7 @@ class MDN(BaseModel):
         init_type="none",
         **kwargs,
     ):
-        super(MDN, self).__init__()
+        super().__init__()
         if "dropout" in kwargs:
             warn(
                 "dropout argument in MDN is deprecated"
@@ -601,6 +614,7 @@ class MDN(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         return self.model(x)
 
@@ -615,6 +629,7 @@ class MDN(BaseModel):
 
         Returns:
             tuple: mean and variance of the output features
+
         """
         log_pi, log_sigma, mu = self.forward(x, lengths)
         sigma, mu = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
@@ -635,6 +650,7 @@ class MDNv2(BaseModel):
         num_gaussians (int): the number of gaussians
         dim_wise (bool): whether to use dimension-wise or not
         init_type (str): the type of weight initialization
+
     """
 
     def __init__(
@@ -648,7 +664,7 @@ class MDNv2(BaseModel):
         dim_wise=False,
         init_type="none",
     ):
-        super(MDNv2, self).__init__()
+        super().__init__()
         model = [nn.Linear(in_dim, hidden_dim), nn.ReLU(), nn.Dropout(dropout)]
         if num_layers > 1:
             for _ in range(num_layers - 1):
@@ -681,6 +697,7 @@ class MDNv2(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         return self.model(x)
 
@@ -695,6 +712,7 @@ class MDNv2(BaseModel):
 
         Returns:
             tuple: mean and variance of the output features
+
         """
         log_pi, log_sigma, mu = self.forward(x, lengths)
         sigma, mu = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
@@ -751,6 +769,7 @@ class Conv1dResnetMDN(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         return self.model(x)
 
@@ -765,6 +784,7 @@ class Conv1dResnetMDN(BaseModel):
 
         Returns:
             tuple: mean and variance of the output features
+
         """
         log_pi, log_sigma, mu = self.forward(x, lengths)
         sigma, mu = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
@@ -792,6 +812,7 @@ class FFConvLSTM(BaseModel):
         in_ph_start_idx (int): the start index of phoneme identity in a hed file
         in_ph_end_idx (int): the end index of phoneme identity in a hed file
         embed_dim (int): the dimension of the phoneme embedding
+
     """
 
     def __init__(
@@ -945,6 +966,7 @@ class VariancePredictor(BaseModel):
         embed_dim (int): the dimension of the phoneme embedding
         mask_indices (list): the input feature indices to be masked.
             e.g., specify pitch_idx to mask pitch features.
+
     """
 
     def __init__(
@@ -1025,6 +1047,7 @@ class VariancePredictor(BaseModel):
 
         Returns:
             torch.Tensor: the output tensor
+
         """
         # Masking specified features
         if self.mask_indices is not None:
@@ -1064,6 +1087,7 @@ class VariancePredictor(BaseModel):
 
         Returns:
             tuple: mean and variance of the output features
+
         """
         if self.use_mdn:
             log_pi, log_sigma, mu = self(x, lengths)
@@ -1089,6 +1113,7 @@ class LSTMEncoder(BaseModel):
         in_ph_start_idx (int): the start index of phonetic context in a hed file
         in_ph_end_idx (int): the end index of phonetic context in a hed file
         embed_dim (int): the embedding dimension
+
     """
 
     def __init__(
@@ -1105,7 +1130,7 @@ class LSTMEncoder(BaseModel):
         embed_dim=None,
         enforce_sorted=True,
     ):
-        super(LSTMEncoder, self).__init__()
+        super().__init__()
         self.in_dim = in_dim
         self.in_ph_start_idx = in_ph_start_idx
         self.in_ph_end_idx = in_ph_end_idx
@@ -1165,7 +1190,6 @@ class LSTMEncoder(BaseModel):
 class TransformerEncoder(BaseModel):
     """Transformer encoder
 
-
     .. warning::
 
         So far this is not well tested. Maybe be removed in the future.
@@ -1185,6 +1209,7 @@ class TransformerEncoder(BaseModel):
         in_ph_start_idx (int): the start index of phonetic context in a hed file
         in_ph_end_idx (int): the end index of phonetic context in a hed file
         embed_dim (int): the embedding dimension
+
     """
 
     def __init__(
@@ -1257,6 +1282,7 @@ class TransformerEncoder(BaseModel):
 
         Returns:
             torch.Tensor: output tensor
+
         """
         if isinstance(lengths, list):
             lengths = torch.tensor(lengths).to(x.device)

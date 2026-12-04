@@ -14,7 +14,7 @@ if len(sys.argv) != 2:
     sys.exit(-1)
 
 config = None
-with open(sys.argv[1], "r") as yml:
+with open(sys.argv[1]) as yml:
     config = yaml.load(yml, Loader=yaml.FullLoader)
 if config is None:
     print(f"Cannot read config file: {sys.argv[1]}.")
@@ -82,25 +82,21 @@ for name in ["full_dtw", "generated_full_round", "generated_mono_round"]:
 for ls in [lengths]:
     for k, v in ls.items():
         print(
-            "{}.lab: segment duration min {:.02f}, max {:.02f}, mean {:.02f}".format(
-                k, np.min(v), np.max(v), np.mean(v)
-            )
+            f"{k}.lab: segment duration min {np.min(v):.02f}, max {np.max(v):.02f}, mean {np.mean(v):.02f}"
         )
 
     flatten_lengths = []
     for k, v in ls.items():
         sys.stdout.write(f"{k}.lab: segment lengths: ")
         for d in v:
-            sys.stdout.write("{:.02f}, ".format(d))
+            sys.stdout.write(f"{d:.02f}, ")
             flatten_lengths.append(d)
         sys.stdout.write("\n")
 
     print(
-        "Segmentation stats: min {:.02f}, max {:.02f}, mean {:.02f}".format(
-            np.min(flatten_lengths), np.max(flatten_lengths), np.mean(flatten_lengths)
-        )
+        f"Segmentation stats: min {np.min(flatten_lengths):.02f}, max {np.max(flatten_lengths):.02f}, mean {np.mean(flatten_lengths):.02f}"
     )
 
-    print("Total number of segments: {}".format(len(flatten_lengths)))
+    print(f"Total number of segments: {len(flatten_lengths)}")
 
 sys.exit(0)

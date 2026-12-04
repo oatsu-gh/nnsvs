@@ -14,7 +14,7 @@ import seaborn as sns
 
 def process_log(f):
     log_re = re.compile(
-        ".* \\- \\[(?P<dataset>[\\w_]+)\\] \\[Epoch (?P<epoch>\\d+)\\]: loss (?P<loss>[\\-\\d.]+)"  # noqa
+        ".* \\- \\[(?P<dataset>[\\w_]+)\\] \\[Epoch (?P<epoch>\\d+)\\]: loss (?P<loss>[\\-\\d.]+)"
     )
     model_re = re.compile("\\s+.*_target_:\\s+nnsvs\\.model\\.(?P<model_name>\\w+)$")
     out_dir_re = re.compile("\\s{2}out_dir:\\s+(?P<out_dir>[\\w./]+)$")
@@ -72,7 +72,7 @@ for log_path in glob.iglob(log_path_re, recursive=True):
         ".*(?P<date>\\d{4}-\\d{2}-\\d{2})/(?P<time>\\d{2}-\\d{2}-\\d{2})/.*"
     )
     match = datetime_re.match(log_path)
-    with open(log_path, "r", encoding="utf-8") as f:
+    with open(log_path, encoding="utf-8") as f:
         ret = process_log(f)
         df = ret["log"]
         if df.empty:

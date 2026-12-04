@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Copyright 2020 Yi-Chiao Wu (Nagoya University)
 # based on a WaveNet script by Tomoki Hayashi (Nagoya University)
 # (https://github.com/kan-bayashi/PytorchWaveNetVocoder)

@@ -17,6 +17,7 @@ def lowpass_filter(x, fs, cutoff=5, N=5):
 
     Returns:
         np.ndarray: filtered signal
+
     """
     nyquist = fs // 2
     norm_cutoff = cutoff / nyquist
@@ -43,6 +44,7 @@ def bandpass_filter(x, sr, cutoff=70):
 
     Returns:
         np.ndarray: filtered signal
+
     """
     nyquist = sr // 2
     norm_cutoff = cutoff / nyquist
@@ -62,6 +64,7 @@ class TimeInvFIRFilter(nn.Conv1d):
         filt_coef (torch.Tensor): FIR filter coefficients
         causal (bool): causal
         requires_grad (bool): trainable kernel or not
+
     """
 
     def __init__(self, channels, filt_coef, causal=True, requires_grad=False):
@@ -75,14 +78,14 @@ class TimeInvFIRFilter(nn.Conv1d):
         else:
             padding = (kernel_size - 1) // 2 * 1
         # channel-wise filtering (groups=channels)
-        super(TimeInvFIRFilter, self).__init__(
+        super().__init__(
             channels, channels, kernel_size, padding=padding, groups=channels, bias=None
         )
         self.weight.data[:, :, :] = filt_coef.flip(-1)
         self.weight.requires_grad = requires_grad
 
     def forward(self, x):
-        out = super(TimeInvFIRFilter, self).forward(x)
+        out = super().forward(x)
         out = out[:, :, : -self.padding[0]] if self.causal else out
         return out
 
@@ -100,6 +103,7 @@ class TrTimeInvFIRFilter(nn.Conv1d):
         causal (bool): causal
         tanh (bool): apply tanh to filter coef or not.
         fixed_0th (bool): fix the first filt coef to 1 or not.
+
     """
 
     def __init__(self, channels, filt_dim, causal=True, tanh=True, fixed_0th=True):
@@ -113,7 +117,7 @@ class TrTimeInvFIRFilter(nn.Conv1d):
         else:
             padding = (kernel_size - 1) // 2 * 1
         # channel-wise filtering (groups=channels)
-        super(TrTimeInvFIRFilter, self).__init__(
+        super().__init__(
             channels, channels, kernel_size, padding=padding, groups=channels, bias=None
         )
         self.weight.data[:, :, :] = init_filt_coef.flip(-1)
