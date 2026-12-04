@@ -25,3 +25,10 @@ excludes = [
     "nnsvs/usfgan/models",
     "nnsvs/usfgan/utils"
 ]
+
+[tool.ruff]
+extend = "~/.config/ruff/ruff.toml"
+line-length = 88
+
+[tool.ruff.format]
+quote-style = "double"
