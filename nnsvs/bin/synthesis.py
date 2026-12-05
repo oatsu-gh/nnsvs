@@ -20,6 +20,7 @@ from nnsvs.gen import (
     predict_waveform,
 )
 from nnsvs.logger import getLogger
+from nnsvs.nucleus_timing import load_nucleus_timing, predict_nucleus_timing
 from nnsvs.util import extract_static_scaler, init_seed, load_utt_list, load_vocoder
 
 logger = None
@@ -100,6 +101,18 @@ def my_app(config: DictConfig) -> None:
             logger.info(f"Use world instead of {config.synthesis.vocoder_type}.")
             config.synthesis.vocoder_type = "world"
 
+    # Optional nucleus timing model that replaces timelag + duration, e.g.
+    # +nucleus_timing.exp_dir=exp/yoko/nucleus_timing_vp_mdn +nucleus_timing.tau=20
+    nt = config.get("nucleus_timing")
+    if nt is not None:
+        nt_kwargs = load_nucleus_timing(
+            to_absolute_path(nt.exp_dir), nt.get("checkpoint", "latest.pth"), device
+        )
+        nt_kwargs["tau"] = nt.get("tau")
+        nt_kwargs["max_consonant_ratio"] = nt.get(
+            "max_consonant_ratio", nt_kwargs["role_stats"]["consonant_ratio_p95"]
+        )
+
     # Run synthesis for each utt.
     binary_dict, numeric_dict = hts.load_question_set(
         to_absolute_path(config.synthesis.qst)
@@ -118,6 +131,17 @@ def my_app(config: DictConfig) -> None:
 
         if config.synthesis.ground_truth_duration:
             duration_modified_labels = labels
+        elif nt is not None:
+            duration_modified_labels = predict_nucleus_timing(
+                device=device,
+                labels=labels,
+                binary_dict=binary_dict,
+                numeric_dict=numeric_dict,
+                log_f0_conditioning=config.synthesis.log_f0_conditioning,
+                force_clip_input_features=config.timelag.force_clip_input_features,
+                frame_period=config.synthesis.frame_period,
+                **nt_kwargs,
+            )
         else:
             duration_modified_labels = predict_timing(
                 device=device,
