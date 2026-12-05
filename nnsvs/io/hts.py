@@ -233,13 +233,10 @@ def segment_labels(
             start_indices.append(si)
             end_indices.append(si + len(seg) - 1)
 
-        # Handle last label
-        if not done_last_label:
-            s, e, label = labels[-1]
-            d = (e - s) * 1e-7
-            if _is_silence(label) and d > silence_threshold:
-                start_indices.append(end_indices[-1])
-                end_indices.append(end_indices[-1])
+    # Handle last label: a trailing long silence is its own segment
+    if not done_last_label:
+        start_indices.append(len(labels) - 1)
+        end_indices.append(len(labels) - 1)
 
     segments = []
     for s, e in zip(start_indices, end_indices, strict=False):

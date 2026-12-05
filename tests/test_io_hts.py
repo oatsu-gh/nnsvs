@@ -380,14 +380,6 @@ def test_segment_labels_short_tail_after_force_split_is_merged() -> None:
     _assert_segments_cover(labels, segments)
 
 
-_TRAILING_SIL_BUG = (
-    "segment_labels: a trailing silence longer than silence_threshold is dropped "
-    "and the label before it is duplicated as an extra segment "
-    "(`start_indices.append(end_indices[-1])` should refer to the last label)"
-)
-
-
-@pytest.mark.xfail(strict=True, reason=_TRAILING_SIL_BUG)
 @pytest.mark.parametrize("tail", [0.5, 6.0])
 def test_segment_labels_trailing_silence_is_kept(tail: float) -> None:
     # input: [a b sil c d sil(tail)], expected: every label appears exactly once
@@ -398,10 +390,17 @@ def test_segment_labels_trailing_silence_is_kept(tail: float) -> None:
     _assert_segments_cover(labels, segments)
 
 
-@pytest.mark.xfail(strict=True, reason=_TRAILING_SIL_BUG)
 def test_segment_labels_trailing_silence_only_after_voiced() -> None:
     # input: [a(3) b(3) sil(6)], expected: no loss, no duplication
     labels = _make_labels([("a", 3), ("b", 3), ("sil", 6)])
+    segments = segment_labels(labels)
+    _assert_segments_cover(labels, segments)
+
+
+@pytest.mark.parametrize("tail", [0.5, 6.0])
+def test_segment_labels_trailing_silence_after_force_split(tail: float) -> None:
+    # the label before the trailing silence is a force-split silence (seg is empty)
+    labels = _make_labels([("a", 3), ("b", 3), ("sil", 6), ("pau", tail)])
     segments = segment_labels(labels)
     _assert_segments_cover(labels, segments)
 
@@ -417,15 +416,7 @@ def test_segment_labels_full_context() -> None:
     _assert_segments_cover(labels, segments)
 
 
-@pytest.mark.parametrize(
-    "filename",
-    [
-        pytest.param(f, marks=pytest.mark.xfail(strict=True, reason=_TRAILING_SIL_BUG))
-        if f in ("sample1", "sample2", "sample3")
-        else f
-        for f in SAMPLES
-    ],
-)
+@pytest.mark.parametrize("filename", SAMPLES)
 def test_segment_labels_neutrino_samples(filename: str) -> None:
     labels = hts.load(join(DATA_DIR, "neutrino", f"{filename}_timing.lab"))
     labels = merge_sil(labels)
