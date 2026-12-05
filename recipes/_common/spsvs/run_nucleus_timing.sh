@@ -1,0 +1,32 @@
+#!/bin/bash
+# Prepare data for and train the nucleus timing model (replaces timelag + duration).
+# Run from a recipe directory after stage 0 (data/acoustic/label_phone_{score,align}):
+#   bash ../../_common/spsvs/run_nucleus_timing.sh [extra train.py overrides]
+# Uses conf/train/nucleus_timing/{model,train,data}. Set CUDA_VISIBLE_DEVICES= for CPU.
+set -euo pipefail
+
+NNSVS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+. "$NNSVS_ROOT/utils/yaml_parser.sh"
+eval "$(parse_yaml ./config.yaml "")"
+
+model=${nucleus_timing_model:-nucleus_timing_vp_mdn}
+expdir=exp/${spk}${tag:+_$tag}
+dump_norm_dir=dump/$spk/norm
+
+python "$NNSVS_ROOT/nnsvs/bin/prepare_nucleus_timing.py" \
+    --question_path "$question_path" --dump_dir "dump/$spk" \
+    --data_dir data/nucleus_timing
+
+python "$NNSVS_ROOT/nnsvs/bin/train.py" --config-dir conf/train/nucleus_timing \
+    model=$model train=myconfig data=myconfig \
+    data.train_no_dev.in_dir=$dump_norm_dir/train_no_dev/in_nucleus_timing/ \
+    data.train_no_dev.out_dir=$dump_norm_dir/train_no_dev/out_nucleus_timing/ \
+    data.dev.in_dir=$dump_norm_dir/dev/in_nucleus_timing/ \
+    data.dev.out_dir=$dump_norm_dir/dev/out_nucleus_timing/ \
+    data.in_scaler_path=$dump_norm_dir/in_nucleus_timing_scaler.joblib \
+    data.out_scaler_path=$dump_norm_dir/out_nucleus_timing_scaler.joblib \
+    train.out_dir=$expdir/$model \
+    train.log_dir=tensorboard/${spk}_$model "$@"
+
+cp -v $dump_norm_dir/*_nucleus_timing_scaler.joblib \
+    $dump_norm_dir/out_nucleus_timing_role_stats.json $expdir/$model/
