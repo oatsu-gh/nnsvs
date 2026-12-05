@@ -653,6 +653,14 @@ def save_checkpoint(
         shutil.copyfile(path, out_dir / f"latest{postfix}.pth")
 
 
+def optimizer_step(optimizer: Optimizer, loss: torch.Tensor) -> None:
+    """``step()``, or ``step_func(loss)`` for Polyak step-size optimizers."""
+    if hasattr(optimizer, "step_func"):
+        optimizer.step_func(loss.item())  # ty: ignore[not-callable]  # Polyak-only API
+    else:
+        optimizer.step()
+
+
 def get_stream_weight(
     stream_weights: list[float] | None, stream_sizes: list[int]
 ) -> torch.Tensor:

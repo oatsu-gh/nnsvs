@@ -30,6 +30,7 @@ from nnsvs.train_util import (
     collate_fn_random_segments,
     get_stream_weight,
     log_params_from_omegaconf_dict,
+    optimizer_step,
     save_checkpoint,
     save_configs,
     setup,
@@ -145,7 +146,7 @@ def train_step(
             grad_scaler.update()
         else:
             loss.backward()
-            optimizer.step()
+            optimizer_step(optimizer, loss)
 
     return loss, distortions
 
@@ -189,8 +190,8 @@ def train_loop(
         for phase in data_loaders:
             train = phase.startswith("train")
             # schedulefree optimizers need to switch between train and eval modes
-            if type(optimizer).__module__.startswith("schedulefree."):
-                optimizer.train() if train else optimizer.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
+            if hasattr(optimizer, "train"):
+                optimizer.train() if train else optimizer.eval()  # ty: ignore[not-callable, missing-attribute]  # schedulefree-only API
             # https://pytorch.org/docs/stable/data.html#torch.utils.data.distributed.DistributedSampler
             sampler = samplers[phase]
             if dist.is_initialized() and train and sampler is not None:

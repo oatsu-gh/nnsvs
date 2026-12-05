@@ -303,10 +303,10 @@ def train_loop(
         for phase in data_loaders:
             train = phase.startswith("train")
             # schedulefree optimizers need to switch between train and eval modes
-            if type(optG).__module__.startswith("schedulefree."):
-                optG.train() if train else optG.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
-            if type(optD).__module__.startswith("schedulefree."):
-                optD.train() if train else optD.eval()  # ty: ignore[missing-attribute]  # schedulefree-only API
+            if hasattr(optG, "train"):
+                optG.train() if train else optG.eval()  # ty: ignore[not-callable, missing-attribute]  # schedulefree-only API
+            if hasattr(optD, "train"):
+                optD.train() if train else optD.eval()  # ty: ignore[not-callable, missing-attribute]  # schedulefree-only API
             # https://pytorch.org/docs/stable/data.html#torch.utils.data.distributed.DistributedSampler
             sampler = samplers[phase]
             if dist.is_initialized() and train and sampler is not None:
