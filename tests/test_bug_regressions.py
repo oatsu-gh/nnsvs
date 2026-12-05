@@ -146,3 +146,16 @@ def test_train_acoustic_step_dataparallel() -> None:
         out_scaler,
     )
     assert torch.isfinite(loss)
+
+
+def test_cached_dataset_is_picklable(tmp_path: Path) -> None:
+    # forkserver (default on Python 3.14+) pickles the dataset for each worker
+    import pickle
+
+    from nnsvs.train_util import Dataset
+
+    path = str(tmp_path / "x.npy")
+    np.save(path, np.ones((3, 2)))
+    dataset = Dataset([path], [path], [3], allow_cache=True)
+    dataset[0]
+    assert len(pickle.loads(pickle.dumps(dataset))[0]) == 2

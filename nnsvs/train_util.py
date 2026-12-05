@@ -265,8 +265,8 @@ class Dataset(data_utils.Dataset):
         self.shuffle = shuffle
         self.allow_cache = allow_cache
         if allow_cache:
-            self.manager = Manager()
-            self.caches = self.manager.list()
+            # Keep only the proxy: a Manager can't be pickled (forkserver workers)
+            self.caches = Manager().list()
             self.caches += [() for _ in range(len(in_paths))]
 
     def __getitem__(self, index: int) -> tuple[np.ndarray, np.ndarray]:
