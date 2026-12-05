@@ -111,8 +111,11 @@ def main() -> None:
     rs = np.concatenate([r[v] for _, v, r, _ in train])
     ratio = np.concatenate([c for *_, c in train])
     stats = {
-        "mean": [float(ys[rs == i].mean()) for i in range(3)],
-        "std": [float(ys[rs == i].std()) for i in range(3)],
+        # roles absent from the training data (e.g. no T) fall back to 0 / 1
+        "mean": [float(ys[rs == i].mean()) if any(rs == i) else 0.0 for i in range(3)],
+        "std": [
+            float(ys[rs == i].std()) or 1.0 if any(rs == i) else 1.0 for i in range(3)
+        ],
         "global_median_vowel_lag_ms": global_median,
         "consonant_ratio_p95": float(np.percentile(ratio, 95)),
     }
