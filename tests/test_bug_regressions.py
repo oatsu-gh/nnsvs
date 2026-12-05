@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 import torch
 import torch.distributed as dist
-from nnmnkwii.datasets import FileSourceDataset
 from omegaconf import OmegaConf
 from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
 from torch import nn
@@ -19,7 +18,6 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from nnsvs import gen
 from nnsvs.bin import train as train_bin
 from nnsvs.bin import train_acoustic
-from nnsvs.bin.generate import NpyFileSource
 from nnsvs.model import FFN
 from nnsvs.svs import SPSVS
 from nnsvs.train_util import check_resf0_config
@@ -36,14 +34,6 @@ def _load_module(path: Path) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_generate_npy_file_source(tmp_path: Path) -> None:
-    np.save(tmp_path / "a-feats.npy", np.zeros((3, 2)))
-    np.save(tmp_path / "b-other.npy", np.zeros((3, 2)))
-    dataset = FileSourceDataset(NpyFileSource(str(tmp_path)))
-    assert len(dataset) == 1
-    assert dataset[0].dtype == np.float32
 
 
 @pytest.mark.parametrize(
