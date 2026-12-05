@@ -14,6 +14,7 @@ from nnmnkwii import metrics
 from omegaconf import DictConfig
 from torch import nn
 from torch.amp import GradScaler, autocast
+from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader
@@ -82,16 +83,16 @@ def train_step(
 
     prediction_type = (
         model.module.prediction_type()
-        if isinstance(model, nn.DataParallel)
-        else model.prediction_type()  # ty: ignore[not-callable]  # upstream: breaks for DDP-wrapped model
+        if isinstance(model, (nn.DataParallel, DDP))
+        else model.prediction_type()
     )
 
     # Apply preprocess if required (e.g., FIR filter for shallow AR)
     # defaults to no-op
-    if isinstance(model, nn.DataParallel):
+    if isinstance(model, (nn.DataParallel, DDP)):
         out_feats = model.module.preprocess_target(out_feats)
     else:
-        out_feats = model.preprocess_target(out_feats)  # ty: ignore[not-callable]  # upstream: breaks for DDP-wrapped model
+        out_feats = model.preprocess_target(out_feats)
 
     # Run forward
     with autocast("cuda", enabled=grad_scaler is not None):

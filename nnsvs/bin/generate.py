@@ -1,4 +1,5 @@
 import os
+from glob import glob
 from os.path import basename, join
 
 import hydra
@@ -6,18 +7,30 @@ import joblib
 import numpy as np
 import torch
 from hydra.utils import to_absolute_path
-from nnmnkwii.datasets import FileSourceDataset
+from nnmnkwii.datasets import FileDataSource, FileSourceDataset
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from nnsvs.base import PredictionType
 from nnsvs.logger import getLogger
 from nnsvs.multistream import get_windows, multi_stream_mlpg
-from nnsvs.train_util import NpyFileSource  # ty: ignore[missing-module-member]  # upstream bug: no such class
 
 logger = None
 
 use_cuda = torch.cuda.is_available()
+
+
+class NpyFileSource(FileDataSource):
+    """Load ``*-feats.npy`` files from a directory"""
+
+    def __init__(self, data_root: str) -> None:
+        self.data_root = data_root
+
+    def collect_files(self) -> list[str]:
+        return sorted(glob(join(self.data_root, "*-feats.npy")))
+
+    def collect_features(self, path: str) -> np.ndarray:  # ty: ignore[incompatible-method-override]  # base class takes *args
+        return np.load(path).astype(np.float32)
 
 
 @hydra.main(config_path="conf/generate", config_name="config")
@@ -42,7 +55,7 @@ def my_app(config: DictConfig) -> None:
 
     scaler = joblib.load(to_absolute_path(config.out_scaler_path))
 
-    in_feats = FileSourceDataset(NpyFileSource(in_dir, logger))
+    in_feats = FileSourceDataset(NpyFileSource(in_dir))
 
     with torch.no_grad():
         for idx in tqdm(range(len(in_feats))):

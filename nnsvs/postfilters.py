@@ -285,7 +285,7 @@ class MultistreamPostFilter(BaseModel):
         if len(streams) == 4:
             mgc, lf0, vuv, bap = streams
         elif len(streams) == 5:
-            mgc, lf0, vuv, bap, vuv = streams
+            mgc, lf0, vuv, bap, vib = streams
         elif len(streams) == 6:
             mgc, lf0, vuv, bap, vib, vib_flags = streams
         else:
@@ -511,7 +511,7 @@ class _PadConv2dPostFilter(BaseModel):
         return out
 
 
-class MultistreamConv2dPostFilter(nn.Module):
+class MultistreamConv2dPostFilter(BaseModel):
     """Conv2d-based multi-stream post-filter designed for MGC
 
     Divide the MGC transformation into low/mid/high dim transfomations

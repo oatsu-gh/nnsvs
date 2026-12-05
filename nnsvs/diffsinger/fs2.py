@@ -536,7 +536,7 @@ class Swish(torch.autograd.Function):
         ctx: Any,  # noqa: ANN401
         grad_output: torch.Tensor,
     ) -> torch.Tensor:
-        i = ctx.saved_variables[0]
+        i = ctx.saved_tensors[0]
         sigmoid_i = torch.sigmoid(i)
         return grad_output * (sigmoid_i * (1 + i * (1 - sigmoid_i)))
 

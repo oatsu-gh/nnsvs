@@ -70,7 +70,7 @@ def pad_inference(
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     assert lengths is not None
     mod = int(max(lengths)) % reduction_factor
-    pad = reduction_factor - mod
+    pad = (reduction_factor - mod) % reduction_factor
 
     # Pad zeros to the end of the input features
     # so that the length of the input features is a multiple of the reduction factor

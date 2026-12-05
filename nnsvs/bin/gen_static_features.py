@@ -79,7 +79,7 @@ def _gen_static_features(
                 )
                 if model.prediction_type() == PredictionType.PROBABILISTIC:
                     # (sigma, mu) -> (mu)
-                    out_feats = mdn_get_most_probable_sigma_and_mu(out_feats)[1]  # ty: ignore[missing-argument, invalid-argument-type]  # upstream bug: tuple not unpacked
+                    out_feats = mdn_get_most_probable_sigma_and_mu(*out_feats)[1]
                 elif model.prediction_type() == 3:
                     # (mu, sigma) -> (mu)
                     out_feats = out_feats[0]

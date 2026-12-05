@@ -198,7 +198,7 @@ def train_step(
             ):
                 D_mask = mask[:, :: netD.downsample_scale, :]
             else:
-                D_mask = mask if D_real_[-1].shape[1] == out_feats.shape[1] else None
+                D_mask = mask if D_fake_[-1].shape[1] == out_feats.shape[1] else None
 
             if D_mask is not None:
                 loss_adv_ = loss_adv_.masked_select(D_mask).mean()
@@ -280,6 +280,7 @@ def train_loop(
     use_mlflow: bool,
     vocoder: Any,  # noqa: ANN401  # PWG/uSFGAN/Wavehax: duck-typed inference()
     vocoder_in_scaler: StandardScaler | None,
+    vocoder_config: DictConfig | None = None,
 ) -> float:
     out_dir = Path(to_absolute_path(config.train.out_dir))
     best_dev_loss = torch.finfo(torch.float32).max
@@ -337,6 +338,7 @@ def train_loop(
                         use_world_codec=config.data.use_world_codec,
                         vocoder=vocoder,
                         vocoder_in_scaler=vocoder_in_scaler,
+                        vocoder_config=vocoder_config,
                         max_num_eval_utts=config.train.max_num_eval_utts,
                     )
                     evaluated = True
@@ -490,9 +492,11 @@ def my_app(config: DictConfig) -> float:
     path = config.train.pretrained_vocoder_checkpoint
     if path is not None and len(path) > 0:
         logger.info(f"Loading pretrained vocoder checkpoint from {path}")
-        vocoder, vocoder_in_scaler = load_vocoder(path, device)  # ty: ignore[missing-argument, invalid-assignment]  # upstream bug: stale load_vocoder API
+        vocoder, vocoder_in_scaler, vocoder_config = load_vocoder(
+            path, device, config.model
+        )
     else:
-        vocoder, vocoder_in_scaler = None, None
+        vocoder, vocoder_in_scaler, vocoder_config = None, None, None
 
     assert out_scaler is not None
     out_scaler = PyTorchStandardScaler(
@@ -524,6 +528,7 @@ def my_app(config: DictConfig) -> float:
                 use_mlflow,
                 vocoder,
                 vocoder_in_scaler,
+                vocoder_config,
             )
     else:
         save_configs(config)
@@ -545,6 +550,7 @@ def my_app(config: DictConfig) -> float:
             use_mlflow,
             vocoder,
             vocoder_in_scaler,
+            vocoder_config,
         )
 
     return last_dev_loss

@@ -67,12 +67,13 @@ def my_app(config: DictConfig) -> None:
 
     utt_ids = load_utt_list(utt_list)
 
-    stream_sizes, has_dynamic_features = get_world_stream_info(
+    stream_sizes = get_world_stream_info(
         config.acoustic.sample_rate,
         config.acoustic.mgc_order,
         config.acoustic.num_windows,
         config.acoustic.vibrato_mode,
     )
+    has_dynamic_features = config.acoustic.dynamic_features_flags
 
     os.makedirs(out_dir, exist_ok=True)
 
@@ -84,8 +85,8 @@ def my_app(config: DictConfig) -> None:
                 out_dir,
                 utt_id,
                 config.acoustic.num_windows,
-                stream_sizes,  # ty: ignore[invalid-argument-type]  # upstream bug: get_world_stream_info returns stream_sizes only
-                has_dynamic_features,  # ty: ignore[invalid-argument-type]  # upstream bug: get_world_stream_info returns stream_sizes only
+                stream_sizes,
+                has_dynamic_features,
                 mgc2sp=config.mgc2sp,
                 sample_rate=config.sample_rate,
             )

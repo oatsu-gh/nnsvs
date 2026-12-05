@@ -1043,14 +1043,14 @@ def check_resf0_config(
     ok = True
     if hasattr(model, "in_lf0_idx") and model.in_lf0_idx != in_lf0_idx:
         logger.warning(
-            "in_lf0_idx in model and data config must be same",
+            "in_lf0_idx in model and data config must be same: %s != %s",
             model.in_lf0_idx,
             in_lf0_idx,
         )
         ok = False
     if hasattr(model, "out_lf0_idx") and model.out_lf0_idx != out_lf0_idx:
         logger.warning(
-            "out_lf0_idx in model and data config must be same",
+            "out_lf0_idx in model and data config must be same: %s != %s",
             model.out_lf0_idx,
             out_lf0_idx,
         )
@@ -1312,7 +1312,8 @@ def eval_pitch_model(
         )
 
         # ResF0 case
-        if netG.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped netG
+        base_netG = netG.module if isinstance(netG, (nn.DataParallel, DDP)) else netG
+        if base_netG.has_residual_lf0_prediction():
             outs, _ = outs
 
         if prediction_type == PredictionType.PROBABILISTIC:
@@ -1757,7 +1758,8 @@ def eval_spss_model(
         )
 
         # ResF0 case
-        if netG.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped netG
+        base_netG = netG.module if isinstance(netG, (nn.DataParallel, DDP)) else netG
+        if base_netG.has_residual_lf0_prediction():
             outs, _ = outs
 
         # Hybrid
@@ -1991,7 +1993,8 @@ def eval_mel_model(
         )
 
         # ResF0 case
-        if netG.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped netG
+        base_netG = netG.module if isinstance(netG, (nn.DataParallel, DDP)) else netG
+        if base_netG.has_residual_lf0_prediction():
             outs, _ = outs
 
         # Hybrid

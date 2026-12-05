@@ -84,7 +84,10 @@ def train_step(
     # Run forward
     with autocast("cuda", enabled=grad_scaler is not None):
         outs = model(in_feats, lengths, out_feats)
-        if model.has_residual_lf0_prediction():  # ty: ignore[not-callable]  # upstream: breaks for DP/DDP-wrapped model
+        base_model = (
+            model.module if isinstance(model, (nn.DataParallel, DDP)) else model
+        )
+        if base_model.has_residual_lf0_prediction():
             pred_out_feats, lf0_residual = outs
         else:
             pred_out_feats, lf0_residual = outs, None

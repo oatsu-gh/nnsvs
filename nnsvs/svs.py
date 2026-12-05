@@ -136,7 +136,7 @@ class SPSVS(BaseSVS):
             model_dir = Path(model_dir)
 
         # search for config.yaml
-        assert model_dir / "config.yaml"
+        assert (model_dir / "config.yaml").exists()
         self.config = cast(DictConfig, OmegaConf.load(model_dir / "config.yaml"))
         self.feature_type = self.config.get("feature_type", "world")
         self.sample_rate = self.config.get("sample_rate", 48000)

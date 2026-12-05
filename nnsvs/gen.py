@@ -14,7 +14,7 @@ from nnmnkwii.postfilters import merlin_post_filter
 from nnmnkwii.preprocessing.f0 import interp1d
 from numpy.typing import DTypeLike
 from omegaconf import DictConfig
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
 
 from nnsvs.base import BaseModel, PredictionType
 from nnsvs.dsp import bandpass_filter
@@ -32,6 +32,10 @@ from nnsvs.multistream import (
 )
 from nnsvs.pitch import gen_sine_vibrato, lowpass_filter
 from nnsvs.postfilters import variance_scaling
+from nnsvs.util import MinMaxScaler
+
+# Input scalers that support feature-range clipping
+_MIN_MAX_SCALERS = (SKMinMaxScaler, MinMaxScaler)
 
 
 class InScaler(Protocol):
@@ -147,7 +151,7 @@ def predict_timelag(
     timelag_linguistic_features = timelag_in_scaler.transform(
         timelag_linguistic_features
     )
-    if force_clip_input_features and isinstance(timelag_in_scaler, MinMaxScaler):
+    if force_clip_input_features and isinstance(timelag_in_scaler, _MIN_MAX_SCALERS):
         # clip to feature range (except for pitch-related features)
         non_pitch_indices = [
             idx
@@ -286,7 +290,7 @@ def predict_duration(
     duration_linguistic_features = duration_in_scaler.transform(
         duration_linguistic_features
     )
-    if force_clip_input_features and isinstance(duration_in_scaler, MinMaxScaler):
+    if force_clip_input_features and isinstance(duration_in_scaler, _MIN_MAX_SCALERS):
         # clip to feature range (except for pitch-related features)
         non_pitch_indices = [
             idx
@@ -605,7 +609,7 @@ def predict_acoustic(
 
     # Apply normalization
     linguistic_features = acoustic_in_scaler.transform(linguistic_features)
-    if force_clip_input_features and isinstance(acoustic_in_scaler, MinMaxScaler):
+    if force_clip_input_features and isinstance(acoustic_in_scaler, _MIN_MAX_SCALERS):
         # clip to feature range (except for pitch-related features)
         non_pitch_indices = [
             idx

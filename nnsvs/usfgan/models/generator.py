@@ -239,7 +239,7 @@ class CascadeHnUSFGANGenerator(nn.Module):
             }
         if periodicity_estimator_params is None:
             periodicity_estimator_params = {
-                "conv_blocks": 3,
+                "conv_layers": 3,
                 "kernel_size": 5,
                 "dilation": 1,
                 "padding_mode": "replicate",
@@ -441,7 +441,7 @@ class ParallelHnUSFGANGenerator(nn.Module):
             }
         if periodicity_estimator_params is None:
             periodicity_estimator_params = {
-                "conv_blocks": 3,
+                "conv_layers": 3,
                 "kernel_size": 5,
                 "dilation": 1,
                 "padding_mode": "replicate",

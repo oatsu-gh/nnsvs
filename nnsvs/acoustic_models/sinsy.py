@@ -103,7 +103,7 @@ class ResSkipF0FFConvLSTM(BaseModel):
             conv_hidden_dim,
             lstm_hidden_dim,
             num_lstm_layers,
-            bidirectional=True,
+            bidirectional=bidirectional,
             batch_first=True,
             dropout=dropout,
         )

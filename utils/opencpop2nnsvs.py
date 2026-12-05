@@ -34,6 +34,7 @@ def create_label_score(
     ph_durs: list[float],
     is_slurs: list[int],
     round: bool = False,
+    utt_id: str = "",
 ) -> hts.HTSLabelFile:
     labels = hts.HTSLabelFile()
     # e7: sec -> 0.001 sec, and rounding to int
@@ -251,7 +252,9 @@ if __name__ == "__main__":
             ph_durs = new_ph_durs
 
         # label_score
-        label_score = create_label_score(phs, notes, note_durs, ph_durs, is_slurs)
+        label_score = create_label_score(
+            phs, notes, note_durs, ph_durs, is_slurs, utt_id=utt_id
+        )
         # label_align
         label_align = create_label_align(phs, notes, note_durs, ph_durs, is_slurs)
 

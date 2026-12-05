@@ -505,5 +505,4 @@ class PitchExtractorWrapper(nn.Module):
         lengths: Lengths | None = None,
         y: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        # FIXME(upstream): ``self.pitch_extractor`` does not exist (``self.model``?)
-        return self.pitch_extractor(x)  # ty: ignore[not-callable]
+        return self.model(x)

@@ -150,6 +150,8 @@ def run_api(
                     "full_lab": f,
                 },
             )
+    else:
+        raise ValueError(f"Not supported file type: {input_file.suffix}")
     if res.status_code != 200:
         raise RuntimeError(f"Failed to upload file: {res.status_code}")
 
