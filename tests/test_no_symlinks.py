@@ -168,6 +168,7 @@ COPIES = [
         "recipes/natsume_singing/dev-48k-world/conf",
         "recipes/_common/conf/jp_dev_48k_nodyn",
     ),
+    ("recipes/nit-song070/dev-48k-llsm/conf", "recipes/_common/conf/jp_dev_48k_nodyn"),
     ("recipes/nit-song070/dev-48k-world/conf", "recipes/_common/conf/jp_dev_48k_nodyn"),
     (
         "recipes/nit-song070/test-48k-llsm/conf",
