@@ -71,6 +71,13 @@ def init_weights(
     net.apply(init_func)
 
 
+def get_llsm_stream_info() -> list[int]:
+    """Get stream sizes for LLSM-based acoustic features: [hmc, lf0, vuv, src]"""
+    from nnsvs.llsm import STREAM_SIZES
+
+    return list(STREAM_SIZES)
+
+
 def get_world_stream_info(
     sr: int,
     mgc_order: int,

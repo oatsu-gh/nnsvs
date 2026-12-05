@@ -1,0 +1,726 @@
+"""LLSM (libllsm2) acoustic features for NNSVS.
+
+Requires the optional dependency ``pyllsm2`` (GPL-3): ``pip install nnsvs[llsm]``.
+
+Features: 4 streams in WORLD order ``[hmc (60), lf0 (1), vuv (1), src (215)]``.
+
+- ``hmc``: full harmonic envelope ``H = VT + G(Rd) + lip`` (dB) as mel-cepstrum.
+- ``lf0`` / ``vuv``: refined F0 of ``pyllsm2.analyze`` (``f0_refine=1``).
+- ``src``: ``[rd (1), phase (126), psd (40), psdres (16), eenv (32)]``.
+
+``phase`` is (cos, sin) of the layer-1 source phase (VSPHSE, relative phase shift
+form) for harmonics 2..64. Above harmonic 64, and where the predicted (cos, sin)
+is too short, the LF-model phase of ``Rd`` is used instead.
+"""
+
+import ctypes
+import ctypes.util
+import dataclasses
+import functools
+from typing import Any
+
+import numpy as np
+import pysptk
+
+# Stream layout
+HMC_ORDER = 59
+PSD_ORDER = 39
+PSDRES_ORDER = 15
+NUM_PHASE_HARMONICS = 64  # harmonics 2..64 are predicted
+EENV_CHANNELS = 4
+EENV_HARMONICS = 4
+SRC_SIZES = {
+    "rd": 1,
+    "phase": 2 * (NUM_PHASE_HARMONICS - 1),
+    "psd": PSD_ORDER + 1,
+    "psdres": PSDRES_ORDER + 1,
+    "eenv": 2 * EENV_CHANNELS * EENV_HARMONICS,
+}
+SRC_DIM = sum(SRC_SIZES.values())
+STREAM_SIZES = [HMC_ORDER + 1, 1, 1, SRC_DIM]
+OUT_LF0_IDX = HMC_ORDER + 1
+
+# Analysis / synthesis settings
+NFFT = 2048
+MAXNHAR = 400
+LIP_RADIUS = 1.5
+RD_RANGE = (0.02, 3.0)
+EENV_MAX_DEPTH = 1.5
+MIN_PHASE_NORM = 0.3
+# libllsm2 subtracts LOG2IN(LOGRESBIAS) from PSDRES at synthesis (LOGRESBIAS = 0.375)
+PSDRES_BIAS_DB = 0.375 / np.log(10) * 10
+BANDS = ((0, 1000), (1000, 2000), (2000, 4000), (4000, 8000), (8000, 16000))
+
+
+def _src_slices() -> dict[str, slice]:
+    out, start = {}, 0
+    for name, size in SRC_SIZES.items():
+        out[name] = slice(start, start + size)
+        start += size
+    return out
+
+
+SRC_SLICES = _src_slices()
+
+
+def import_pyllsm2() -> Any:  # noqa: ANN401  # optional module
+    try:
+        import pyllsm2
+    except ImportError as e:
+        raise ImportError(
+            "feature_type 'llsm' requires pyllsm2 (GPL-3). "
+            "Install it with `pip install nnsvs[llsm]`."
+        ) from e
+    return pyllsm2
+
+
+@dataclasses.dataclass
+class LLSMParams:
+    """Frame-wise LLSM layer-1 parameters (frames on axis 0)."""
+
+    f0: np.ndarray  # (T,), 0 for unvoiced frames
+    rd: np.ndarray  # (T,)
+    vt: np.ndarray  # (T, NFFT // 2 + 1) vocal-tract magnitude in dB
+    psi: np.ndarray  # (T, W) source phase (RPS form, psi[:, 0] = 0)
+    nhar: np.ndarray  # (T,) valid harmonics in psi
+    psd: np.ndarray  # (T, npsd) noise PSD in dB
+    psdres: np.ndarray | None  # (T, npsd) PSD residual in dB
+    edc: np.ndarray  # (T, C)
+    eenv_ampl: np.ndarray  # (T, C, E)
+    eenv_phse: np.ndarray  # (T, C, E)
+
+
+def srand(seed: int) -> None:
+    """Seed libc ``rand`` used by libllsm2's noise generator."""
+    for name in (ctypes.util.find_library("c"), "ucrtbase", "msvcrt"):
+        try:
+            ctypes.CDLL(name).srand(ctypes.c_uint(seed))
+            return
+        except OSError, AttributeError:
+            continue
+
+
+def _faxis(fs: int) -> np.ndarray:
+    return np.linspace(0, fs / 2, NFFT // 2 + 1)
+
+
+def _hop(fs: int, frame_period: float) -> int:
+    hop = fs * frame_period / 1000
+    if not float(hop).is_integer():
+        raise ValueError(f"frame_period {frame_period} ms is not an integer hop")
+    return int(hop)
+
+
+def analysis_options(frame_period: float = 5) -> Any:  # noqa: ANN401  # pyllsm2 type
+    return import_pyllsm2().AnalysisOptions(
+        maxnhar=MAXNHAR,
+        thop=frame_period / 1000,
+        f0_refine=1,
+        lip_radius=LIP_RADIUS,
+    )
+
+
+# ---------------------------------------------------------------- LF / lip tables
+@functools.cache
+def _lf_tables() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """LF source tables on (log Rd, log h) and (log Rd, harmonic index).
+
+    The LF spectrum normalised as in layer1.c only depends on Rd and h = f / f0.
+
+    Returns:
+        log Rd grid, log h grid, G in dB (Rd, h), RPS phase (Rd, MAXNHAR).
+    """
+    pyllsm2 = import_pyllsm2()
+    log_rd = np.linspace(np.log(RD_RANGE[0]), np.log(RD_RANGE[1]), 512)
+    log_h = np.linspace(0, np.log(2048), 4096)
+    h = np.exp(log_h)
+    k = np.arange(1, MAXNHAR + 1, dtype=np.float64)
+    freq = np.concatenate([h, k]).astype(np.float32)  # f0 = 1 Hz
+    g_db = np.empty((len(log_rd), len(h)))
+    phase = np.empty((len(log_rd), MAXNHAR))
+    for i, rd in enumerate(np.exp(log_rd)):
+        model = pyllsm2.lfmodel_from_rd(float(rd), 1.0, 1.0)
+        a, p = pyllsm2.lfmodel_spectrum(model, freq, return_phase=True)
+        a = a.astype(np.float64)
+        g = a[: len(h)] / (a[len(h)] * h)
+        g_db[i] = 20 * np.log10(np.maximum(g, 1e-12))
+        pk = p[len(h) :].astype(np.float64)
+        phase[i] = np.angle(np.exp(1j * (pk - k * pk[0])))
+    return log_rd, log_h, g_db, phase
+
+
+def _rd_index(rd: np.ndarray, log_rd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    x = np.log(np.clip(rd, *RD_RANGE))
+    pos = (x - log_rd[0]) / (log_rd[1] - log_rd[0])
+    i = np.clip(np.floor(pos).astype(int), 0, len(log_rd) - 2)
+    return i, (pos - i)[:, None]
+
+
+def lip_db(freq: np.ndarray) -> np.ndarray:
+    """Lip radiation magnitude (dB) as in libllsm2 layer1.c."""
+    rr = 128.0 / 9.0 / np.pi**2
+    lr = 8.0 * LIP_RADIUS / 100.0 / 3.0 / np.pi / 340.0
+    w = 2 * np.pi * np.asarray(freq, np.float64)
+    return 20 * np.log10(np.abs(1j * (w * lr * rr) / (rr + 1j * w * lr)) + 1e-30)
+
+
+def source_lip_db(f0: np.ndarray, rd: np.ndarray, fs: int) -> np.ndarray:
+    """20log10 G(f'; Rd, f0) + 20log10 |L(f')| with f' = max(f, f0), (T, nspec)."""
+    log_rd, log_h, g_db, _ = _lf_tables()
+    fax = _faxis(fs)
+    f = np.maximum(fax[None, :], f0[:, None])
+    pos = np.clip(np.log(f / f0[:, None]), 0, log_h[-1]) / (log_h[1] - log_h[0])
+    j = np.minimum(np.floor(pos).astype(int), len(log_h) - 2)
+    tj = pos - j
+    i, ti = _rd_index(rd, log_rd)
+    ii = i[:, None]
+    g = (1 - ti) * ((1 - tj) * g_db[ii, j] + tj * g_db[ii, j + 1]) + ti * (
+        (1 - tj) * g_db[ii + 1, j] + tj * g_db[ii + 1, j + 1]
+    )
+    return g + lip_db(f)
+
+
+def lf_phase(
+    f0: np.ndarray, rd: np.ndarray, nhar: np.ndarray, width: int
+) -> np.ndarray:
+    """LF source phase in RPS form (harmonic 1 -> 0), (T, width); 0 beyond nhar."""
+    log_rd, _, _, phase = _lf_tables()
+    i, t = _rd_index(rd, log_rd)
+    z = (1 - t) * np.exp(1j * phase[i, :width]) + t * np.exp(1j * phase[i + 1, :width])
+    out = np.angle(z)
+    out[np.arange(width)[None, :] >= nhar[:, None]] = 0.0
+    out[f0 <= 0] = 0.0
+    return out
+
+
+# ---------------------------------------------------------------- generic helpers
+def interp_unvoiced(feat: np.ndarray, vuv: np.ndarray) -> np.ndarray:
+    """Linear interpolation of each column over unvoiced frames (edge hold)."""
+    out = feat.copy()
+    v, u = np.where(vuv)[0], np.where(~vuv)[0]
+    if len(v) == 0 or len(u) == 0:
+        return out
+    for d in range(feat.shape[1]):
+        out[u, d] = np.interp(u, v, feat[v, d])
+    return out
+
+
+@functools.cache
+def _interp_matrix(n_src: int, n_dst: int) -> np.ndarray:
+    """(n_src, n_dst) matrix for linear interpolation between uniform 0..fnyq axes."""
+    x_src, x_dst = np.linspace(0, 1, n_src), np.linspace(0, 1, n_dst)
+    m = np.zeros((n_src, n_dst))
+    for d in range(n_src):
+        e = np.zeros(n_src)
+        e[d] = 1.0
+        m[d] = np.interp(x_dst, x_src, e)
+    return m
+
+
+def _resize(x: np.ndarray, n: int) -> np.ndarray:
+    return x @ _interp_matrix(x.shape[1], n)
+
+
+@functools.cache
+def _mcep_matrices(order: int, fs: int, nspec: int) -> tuple[np.ndarray, np.ndarray]:
+    """Linear maps log power (nspec) <-> mel-cepstrum (order + 1).
+
+    pysptk's sp2mc / mc2sp are linear in the log power spectrum; probing them once
+    with unit vectors avoids per-frame Python calls.
+    """
+    alpha = pysptk.util.mcepalpha(fs)
+    eye_s, eye_c = np.eye(nspec), np.eye(order + 1)
+    to_mc = pysptk.sp2mc(np.exp(eye_s), order=order, alpha=alpha)
+    fftlen = 2 * (nspec - 1)
+    to_log = np.log(pysptk.mc2sp(eye_c, alpha=alpha, fftlen=fftlen))
+    return to_mc, to_log
+
+
+_DB2LOG = np.log(10) / 10
+
+
+def db2mc(db: np.ndarray, order: int, fs: int) -> np.ndarray:
+    """dB magnitude spectrum (T, nspec) -> mel-cepstrum of the power spectrum."""
+    return (db * _DB2LOG) @ _mcep_matrices(order, fs, db.shape[1])[0]
+
+
+def mc2db(mc: np.ndarray, fs: int, nspec: int = NFFT // 2 + 1) -> np.ndarray:
+    return (mc @ _mcep_matrices(mc.shape[1] - 1, fs, nspec)[1]) / _DB2LOG
+
+
+def wrap(p: np.ndarray) -> np.ndarray:
+    return np.angle(np.exp(1j * p))
+
+
+# ---------------------------------------------------------------- analysis
+def analyze(
+    x: np.ndarray, f0: np.ndarray, fs: int, frame_period: float = 5
+) -> LLSMParams:
+    """Waveform + F0 (one value per frame) -> layer-1 parameters (refined F0)."""
+    pyllsm2 = import_pyllsm2()
+    # NOTE: analyze() refines F0 in place -> pass a copy
+    l0 = pyllsm2.analyze(
+        analysis_options(frame_period),
+        np.asarray(x, np.float32),
+        fs,
+        np.array(f0, dtype=np.float32, copy=True),
+    )
+    try:
+        l1 = l0.to_layer1(NFFT)
+    finally:
+        l0.close()
+    try:
+        l1.phasesync_rps(layer1_based=True)
+        f0r = np.asarray(l1.f0, np.float64).copy()
+        nhar = np.asarray(l1.vsphse_lengths).astype(int)
+        nhar[f0r <= 0] = 0
+        psi = np.asarray(l1.vsphse, np.float64).copy()
+        psi[np.arange(psi.shape[1])[None, :] >= nhar[:, None]] = 0.0
+        psdres = l1.psdres
+        return LLSMParams(
+            f0=f0r,
+            rd=np.asarray(l1.rd, np.float64).copy(),
+            vt=np.asarray(l1.vtmagn, np.float64).copy(),
+            psi=psi,
+            nhar=nhar,
+            psd=np.asarray(l1.psd, np.float64),
+            psdres=None if psdres is None else np.asarray(psdres, np.float64),
+            edc=np.asarray(l1.edc, np.float64),
+            eenv_ampl=np.asarray(l1.eenv_ampl, np.float64),
+            eenv_phse=np.asarray(l1.eenv_phse, np.float64),
+        )
+    finally:
+        l1.close()
+
+
+# ---------------------------------------------------------------- encode / decode
+def encode_phase(psi: np.ndarray, nhar: np.ndarray, vuv: np.ndarray) -> np.ndarray:
+    """(cos, sin) of harmonics 2..K, 0 phase beyond nhar, interpolated over unvoiced."""
+    k = NUM_PHASE_HARMONICS
+    d = np.zeros((len(psi), k - 1))
+    w = min(k, psi.shape[1])
+    d[:, : w - 1] = psi[:, 1:w]
+    d[np.arange(1, k)[None, :] >= nhar[:, None]] = 0.0
+    return interp_unvoiced(np.concatenate([np.cos(d), np.sin(d)], 1), vuv)
+
+
+def decode_phase(
+    phase: np.ndarray, f0: np.ndarray, rd: np.ndarray, nhar: np.ndarray
+) -> np.ndarray:
+    """Inverse of encode_phase with the LF phase as fallback, (T, max(nhar))."""
+    k = NUM_PHASE_HARMONICS
+    width = max(int(nhar.max(initial=0)), 1)
+    psi = lf_phase(f0, rd, nhar, width)
+    c, s = phase[:, : k - 1], phase[:, k - 1 :]
+    w = min(k, width)
+    ok = (np.hypot(c, s) >= MIN_PHASE_NORM)[:, : w - 1]
+    sub = psi[:, 1:w]
+    sub[ok] = np.arctan2(s, c)[:, : w - 1][ok]
+    psi[:, 0] = 0.0
+    psi[np.arange(width)[None, :] >= nhar[:, None]] = 0.0
+    return psi
+
+
+def encode(p: LLSMParams, fs: int) -> tuple[np.ndarray, np.ndarray]:
+    """Parameters -> (hmc (T, 60), src (T, 215)). lf0/vuv are left to the caller."""
+    vuv = p.f0 > 0
+    nspec = p.vt.shape[1]
+    hmc = np.zeros((len(p.f0), HMC_ORDER + 1))
+    if vuv.any():
+        h = p.vt[vuv] + source_lip_db(p.f0[vuv], p.rd[vuv], fs)
+        hmc[vuv] = db2mc(h, HMC_ORDER, fs)
+    hmc = interp_unvoiced(hmc, vuv)
+
+    phase = encode_phase(p.psi, p.nhar, vuv)
+    psd = db2mc(_resize(p.psd, nspec), PSD_ORDER, fs)
+    res = np.zeros_like(p.psd) if p.psdres is None else p.psdres
+    psdres = db2mc(_resize(res, nspec), PSDRES_ORDER, fs)
+    c, e = EENV_CHANNELS, EENV_HARMONICS
+    edc = np.maximum(p.edc[:, :c, None], 1e-30)
+    z = p.eenv_ampl[:, :c, :e] / edc * np.exp(1j * p.eenv_phse[:, :c, :e])
+    z = z.reshape(len(z), -1)
+    eenv = interp_unvoiced(np.concatenate([z.real, z.imag], 1), vuv)
+    src = np.concatenate([p.rd[:, None], phase, psd, psdres, eenv], 1)
+    return hmc, src
+
+
+def continuous_lf0(f0: np.ndarray) -> np.ndarray:
+    """(T,) F0 -> (T, 1) continuous log-F0 (linear interpolation, edge hold)."""
+    vuv = f0 > 0
+    lf0 = np.zeros((len(f0), 1))
+    lf0[vuv, 0] = np.log(f0[vuv])
+    return interp_unvoiced(lf0, vuv)
+
+
+def encode_features(p: LLSMParams, fs: int) -> np.ndarray:
+    """Parameters -> (T, 277) features (plain continuous lf0, no score fill)."""
+    hmc, src = encode(p, fs)
+    vuv = (p.f0 > 0).astype(np.float64)[:, None]
+    return np.hstack([hmc, continuous_lf0(p.f0), vuv, src])
+
+
+def decode(
+    hmc: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    src: np.ndarray,
+    fs: int,
+    vuv_threshold: float = 0.5,
+) -> LLSMParams:
+    """Streams -> layer-1 parameters.
+
+    The decoded PSDRES includes ``PSDRES_BIAS_DB`` (libllsm2 subtracts LOG2IN(0.375)
+    at synthesis, which only suits the unsmoothed residual), so re-encoding decoded
+    parameters shifts PSDRES c0 by that bias.
+    """
+    voiced = vuv.reshape(-1) > vuv_threshold
+    f0 = np.where(voiced, np.exp(lf0.reshape(-1)), 0.0)
+    T = len(f0)
+    s = {k: src[:, v] for k, v in SRC_SLICES.items()}
+    rd = np.clip(s["rd"][:, 0], *RD_RANGE)
+    vt = mc2db(hmc, fs)
+    if voiced.any():
+        vt[voiced] -= source_lip_db(f0[voiced], rd[voiced], fs)
+    nhar = np.zeros(T, dtype=int)
+    nhar[voiced] = np.minimum(MAXNHAR, np.floor(fs / 2 / f0[voiced])).astype(int)
+    psi = decode_phase(s["phase"], f0, rd, nhar)
+
+    npsd = 256
+    psd = _resize(mc2db(s["psd"], fs), npsd)
+    psdres = _resize(mc2db(s["psdres"], fs), npsd) + PSDRES_BIAS_DB
+    c, e = EENV_CHANNELS, EENV_HARMONICS
+    n = c * e
+    z = (s["eenv"][:, :n] + 1j * s["eenv"][:, n:]).reshape(T, c, e)
+    z[~voiced] = 0.0
+    ampl = np.minimum(np.abs(z), EENV_MAX_DEPTH)
+    return LLSMParams(
+        f0=f0,
+        rd=rd,
+        vt=vt,
+        psi=psi,
+        nhar=nhar,
+        psd=psd,
+        psdres=psdres,
+        edc=np.ones((T, c)),
+        eenv_ampl=ampl,
+        eenv_phse=np.angle(z),
+    )
+
+
+def split_features(
+    feats: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(T, 277) -> (hmc, lf0, vuv, src)."""
+    i = np.cumsum(STREAM_SIZES)
+    return (
+        feats[:, : i[0]],
+        feats[:, i[0] : i[1]],
+        feats[:, i[1] : i[2]],
+        feats[:, i[2] :],
+    )
+
+
+# ---------------------------------------------------------------- synthesis
+def synthesize_parts(
+    p: LLSMParams, fs: int, frame_period: float = 5, seed: int | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Parameters -> (y, y_sin, y_noise), each trimmed to nfrm * hop samples."""
+    pyllsm2 = import_pyllsm2()
+    chunk = pyllsm2.Layer1Features.from_arrays(
+        p.f0.astype(np.float32),
+        p.rd.astype(np.float32),
+        p.vt.astype(np.float32),
+        p.psi.astype(np.float32),
+        fs=fs,
+        options=analysis_options(frame_period),
+        vsphse_lengths=p.nhar.astype(np.int32),
+    )
+    try:
+        chunk.psd = p.psd
+        chunk.psdres = p.psdres
+        chunk.edc = p.edc
+        ea, ep = np.zeros(chunk.eenv_ampl.shape), np.zeros(chunk.eenv_phse.shape)
+        c, e = (
+            min(ea.shape[1], p.eenv_ampl.shape[1]),
+            min(ea.shape[2], p.eenv_ampl.shape[2]),
+        )
+        ea[:, :c, :e] = p.eenv_ampl[:, :c, :e]
+        ep[:, :c, :e] = p.eenv_phse[:, :c, :e]
+        chunk.eenv_ampl, chunk.eenv_phse = ea, ep
+        chunk.phasepropagate(1)
+        if seed is not None:
+            srand(seed)
+        out = pyllsm2.synthesize(pyllsm2.SynthesisOptions(fs, use_l1=1), chunk)
+        try:
+            n = len(p.f0) * _hop(fs, frame_period)
+            y, y_sin, y_noise = (
+                _fit(np.asarray(v, np.float64), n)
+                for v in (out.y, out.y_sin, out.y_noise)
+            )
+            return y, y_sin, y_noise
+        finally:
+            out.close()
+    finally:
+        chunk.close()
+
+
+def _fit(y: np.ndarray, n: int) -> np.ndarray:
+    return y[:n] if len(y) >= n else np.pad(y, (0, n - len(y)))
+
+
+def synthesize(
+    p: LLSMParams, fs: int, frame_period: float = 5, seed: int | None = None
+) -> np.ndarray:
+    return synthesize_parts(p, fs, frame_period, seed)[0]
+
+
+def synthesize_streams(
+    hmc: np.ndarray,
+    lf0: np.ndarray,
+    vuv: np.ndarray,
+    src: np.ndarray,
+    fs: int,
+    frame_period: float = 5,
+    vuv_threshold: float = 0.5,
+    seed: int | None = 0,
+) -> np.ndarray:
+    """Streams -> waveform."""
+    p = decode(hmc, lf0, vuv, src, fs, vuv_threshold=vuv_threshold)
+    return synthesize(p, fs, frame_period, seed=seed)
+
+
+# ---------------------------------------------------------------- phase metrics
+def harmonic_amplitudes(p: LLSMParams, fs: int) -> np.ndarray:
+    """Linear harmonic amplitudes implied by layer 1, (T, W) like ``p.psi``."""
+    out = np.zeros(p.psi.shape)
+    voiced = np.where(p.f0 > 0)[0]
+    if len(voiced) == 0:
+        return out
+    h = p.vt[voiced] + source_lip_db(p.f0[voiced], p.rd[voiced], fs)
+    fax = _faxis(fs)
+    k = np.arange(1, p.psi.shape[1] + 1)
+    for row, i in zip(h, voiced, strict=True):
+        n = min(p.nhar[i], p.psi.shape[1])
+        out[i, :n] = 10 ** (np.interp(p.f0[i] * k[:n], fax, row) / 20)
+    return out
+
+
+def harmonic_snr(ref: np.ndarray, y: np.ndarray) -> float:
+    n = min(len(ref), len(y))
+    r, d = ref[:n], ref[:n] - y[:n]
+    return float(10 * np.log10((r**2).sum() / ((d**2).sum() + 1e-20) + 1e-20))
+
+
+def band_envelope_correlation(ref: np.ndarray, y: np.ndarray, fs: int) -> np.ndarray:
+    """Correlation of Hilbert envelopes of band-passed signals, per band in BANDS."""
+    from scipy.signal import butter, hilbert, sosfiltfilt
+
+    n = min(len(ref), len(y))
+    out = []
+    for lo, hi in BANDS:
+        if lo == 0:
+            sos = butter(6, hi, "low", fs=fs, output="sos")
+        else:
+            sos = butter(6, [lo, min(hi, 0.99 * fs / 2)], "band", fs=fs, output="sos")
+        er = np.abs(hilbert(sosfiltfilt(sos, ref[:n])))
+        ey = np.abs(hilbert(sosfiltfilt(sos, y[:n])))
+        er, ey = er - er.mean(), ey - ey.mean()
+        out.append((er * ey).sum() / np.sqrt((er**2).sum() * (ey**2).sum() + 1e-20))
+    return np.array(out)
+
+
+def phase_distance_by_band(
+    psi_hat: np.ndarray,
+    psi: np.ndarray,
+    f0: np.ndarray,
+    nhar: np.ndarray,
+    ampl: np.ndarray,
+) -> np.ndarray:
+    """Amplitude-weighted mean 1 - cos(psi_hat - psi) per band in BANDS."""
+    edges = np.array([b[0] for b in BANDS] + [BANDS[-1][1]])
+    acc, wsum = np.zeros(len(BANDS)), np.zeros(len(BANDS))
+    for i in np.where(f0 > 0)[0]:
+        n = min(nhar[i], psi.shape[1], psi_hat.shape[1])
+        fk = f0[i] * np.arange(1, n + 1)
+        b = np.digitize(fk, edges) - 1
+        ok = (b >= 0) & (b < len(BANDS))
+        e = 1 - np.cos(psi_hat[i, :n] - psi[i, :n])
+        np.add.at(acc, b[ok], (ampl[i, :n] * e)[ok])
+        np.add.at(wsum, b[ok], ampl[i, :n][ok])
+    return acc / np.maximum(wsum, 1e-20)
+
+
+def group_delay_distance(
+    psi_hat: np.ndarray,
+    psi: np.ndarray,
+    nhar: np.ndarray,
+    k_max: int = NUM_PHASE_HARMONICS,
+) -> float:
+    """Mean circular distance 1 - cos of psi_{k+1} - psi_k over harmonics < k_max."""
+    k = min(k_max, psi.shape[1], psi_hat.shape[1])
+    d = np.diff(psi_hat[:, :k], axis=1) - np.diff(psi[:, :k], axis=1)
+    m = np.arange(1, k)[None, :] < np.minimum(nhar, k)[:, None]
+    return float(np.mean(1 - np.cos(d[m]))) if m.any() else 0.0
+
+
+def frame_circular_variance(
+    psi: np.ndarray, nhar: np.ndarray, k_max: int = NUM_PHASE_HARMONICS
+) -> float:
+    """Mean 1 - cos(psi_k(t+1) - psi_k(t)) over consecutive voiced frames, k = 2..k_max."""
+    k = min(k_max, psi.shape[1])
+    n = np.minimum(nhar[:-1], nhar[1:])
+    d = psi[1:, 1:k] - psi[:-1, 1:k]
+    m = np.arange(1, k)[None, :] < n[:, None]
+    return float(np.mean(1 - np.cos(d[m]))) if m.any() else 0.0
+
+
+def _band_name(lo: int, hi: int) -> str:
+    return f"{lo // 1000}_{hi // 1000}k"
+
+
+def phase_metrics(
+    ref: LLSMParams,
+    psi_hat: np.ndarray,
+    fs: int,
+    frame_period: float = 5,
+    y_sin_ref: np.ndarray | None = None,
+    seed: int = 0,
+) -> dict[str, float]:
+    """Phase-only metrics of ``psi_hat`` against ``ref.psi`` (magnitudes from ref)."""
+    width = ref.psi.shape[1]
+    psi_hat = _fit_width(psi_hat, width)
+    if y_sin_ref is None:
+        y_sin_ref = synthesize_parts(ref, fs, frame_period, seed)[1]
+    hat = dataclasses.replace(ref, psi=psi_hat)
+    y_sin = synthesize_parts(hat, fs, frame_period, seed)[1]
+    ampl = harmonic_amplitudes(ref, fs)
+    out = {"harmonic_snr_db": harmonic_snr(y_sin_ref, y_sin)}
+    dist = phase_distance_by_band(psi_hat, ref.psi, ref.f0, ref.nhar, ampl)
+    corr = band_envelope_correlation(y_sin_ref, y_sin, fs)
+    for (lo, hi), dv, cv in zip(BANDS, dist, corr, strict=True):
+        out[f"phase_dist_{_band_name(lo, hi)}"] = float(dv)
+        out[f"env_corr_{_band_name(lo, hi)}"] = float(cv)
+    out["group_delay_dist"] = group_delay_distance(psi_hat, ref.psi, ref.nhar)
+    f2f_ref = frame_circular_variance(ref.psi, ref.nhar)
+    out["f2f_circvar"] = frame_circular_variance(psi_hat, ref.nhar)
+    out["f2f_circvar_ratio"] = out["f2f_circvar"] / max(f2f_ref, 1e-12)
+    return out
+
+
+def _fit_width(psi: np.ndarray, width: int) -> np.ndarray:
+    if psi.shape[1] >= width:
+        return psi[:, :width]
+    return np.pad(psi, ((0, 0), (0, width - psi.shape[1])))
+
+
+def phase_report(
+    ref: LLSMParams,
+    phase_feat: np.ndarray,
+    fs: int,
+    frame_period: float = 5,
+    seed: int = 0,
+) -> dict[str, float]:
+    """Metrics of predicted phase features and of the LF-phase baseline.
+
+    Args:
+        ref: reference parameters (e.g. decoded ground-truth features).
+        phase_feat: predicted (T, 126) phase part of the ``src`` stream.
+        fs: sampling rate.
+        frame_period: frame period in ms.
+        seed: libc rand seed for synthesis.
+
+    Returns:
+        dict with keys ``pred/<metric>`` and ``lf/<metric>``.
+    """
+    y_sin_ref = synthesize_parts(ref, fs, frame_period, seed)[1]
+    width = ref.psi.shape[1]
+    psi_pred = decode_phase(phase_feat, ref.f0, ref.rd, ref.nhar)
+    psi_lf = lf_phase(ref.f0, ref.rd, ref.nhar, width)
+    out = {}
+    for name, psi in (("pred", psi_pred), ("lf", psi_lf)):
+        m = phase_metrics(ref, psi, fs, frame_period, y_sin_ref=y_sin_ref, seed=seed)
+        out.update({f"{name}/{k}": v for k, v in m.items()})
+    return out
+
+
+# ---------------------------------------------------------------- PSDRES metrics
+def decode_psdres(psdres_mc: np.ndarray, fs: int, npsd: int = 256) -> np.ndarray:
+    """(T, 16) mel-cepstrum part of ``src`` -> (T, npsd) residual in dB."""
+    return _resize(mc2db(psdres_mc, fs), npsd) + PSDRES_BIAS_DB
+
+
+def _psdres_bands(res: np.ndarray, fs: int) -> np.ndarray:
+    """(T, npsd) -> (T, B) band means over BANDS + (16 kHz, Nyquist)."""
+    f = np.linspace(0, fs / 2, res.shape[1])
+    edges = [*BANDS, (BANDS[-1][1], fs / 2 + 1)]
+    return np.stack([res[:, (f >= lo) & (f < hi)].mean(1) for lo, hi in edges], 1)
+
+
+def _acf(x: np.ndarray, max_lag: int) -> np.ndarray:
+    """(T, B) -> (max_lag, B) normalised autocorrelation; 0 for constant bands."""
+    x = x - x.mean(0)
+    var = (x**2).sum(0)
+    out = np.stack([(x[lag:] * x[:-lag]).sum(0) for lag in range(1, max_lag + 1)])
+    return np.where(var > 1e-12, out / np.maximum(var, 1e-12), 0.0)
+
+
+def _log_ms(x: np.ndarray) -> np.ndarray:
+    """(T, B) -> (T // 2 + 1, B) log modulation spectrum (dB) of each trajectory."""
+    return 10 * np.log10(np.abs(np.fft.rfft(x - x.mean(0), axis=0)) ** 2 + 1e-6)
+
+
+def _corrcoef(x: np.ndarray) -> np.ndarray:
+    x = x - x.mean(0)
+    sd = np.sqrt((x**2).sum(0))
+    c = (x.T @ x) / np.maximum(np.outer(sd, sd), 1e-12)
+    return np.where(np.outer(sd, sd) > 1e-12, c, 0.0)
+
+
+def psdres_metrics(
+    ref: np.ndarray, pred: np.ndarray, fs: int, max_lag: int = 10
+) -> dict[str, float]:
+    """Fluctuation statistics of a PSDRES trajectory (T, npsd) against the reference.
+
+    Point errors are not used: a regression model collapses PSDRES to its mean, so
+    these compare variance, distribution, temporal and cross-frequency structure.
+    """
+    from scipy.stats import wasserstein_distance
+
+    br, bp = _psdres_bands(ref, fs), _psdres_bands(pred, fs)
+    var_ratio = bp.var(0) / np.maximum(br.var(0), 1e-12)
+    wd = [wasserstein_distance(br[:, b], bp[:, b]) for b in range(br.shape[1])]
+    n = len(ref)
+    return {
+        "var_ratio": float(var_ratio.mean()),
+        "log_var_ratio_abs": float(np.abs(np.log(np.maximum(var_ratio, 1e-6))).mean()),
+        "wasserstein_db": float(np.mean(wd)),
+        "acf_dist": float(
+            np.sqrt(((_acf(br, max_lag) - _acf(bp, max_lag)) ** 2).mean())
+        ),
+        "ms_dist_db": float(np.sqrt(((_log_ms(br) - _log_ms(bp)) ** 2).mean())),
+        "corr_frobenius": float(
+            np.linalg.norm(_corrcoef(ref) - _corrcoef(pred)) / ref.shape[1]
+        ),
+        "num_frames": float(n),
+    }
+
+
+def psdres_report(ref_mc: np.ndarray, pred_mc: np.ndarray, fs: int) -> dict[str, float]:
+    """PSDRES metrics of the prediction and of the all-mean (zero-variance) baseline.
+
+    Args:
+        ref_mc: reference (T, 16) psdres part of ``src``.
+        pred_mc: predicted (T, 16) psdres part of ``src``.
+        fs: sampling rate.
+
+    Returns:
+        dict with keys ``pred/<metric>`` and ``mean/<metric>``.
+    """
+    ref = decode_psdres(ref_mc, fs)
+    out = {}
+    for name, x in (("pred", decode_psdres(pred_mc, fs)), ("mean", None)):
+        x = np.broadcast_to(ref.mean(0), ref.shape) if x is None else x
+        m = psdres_metrics(ref, x, fs)
+        m.pop("num_frames")
+        out.update({f"{name}/{k}": v for k, v in m.items()})
+    return out

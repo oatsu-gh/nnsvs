@@ -85,6 +85,8 @@ setup(
             "importlib-metadata<5.0",
         ],
         "test": ["pytest"],
+        # LLSM features (feature_type: llsm). NOTE: pyllsm2 is GPL-3
+        "llsm": ["pyllsm2"],
     },
     entry_points={
         "console_scripts": [

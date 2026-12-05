@@ -9,3 +9,6 @@ in_rest_idx: 0
 
 # If specified, scaler will be loaded from this path and updated accordingly
 external_scaler:
+
+# If specified, floor the std of StandardScaler (e.g., 1e-3 for llsm features)
+min_std:

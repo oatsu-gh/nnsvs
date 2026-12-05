@@ -1608,7 +1608,25 @@ def eval_model(
     vocoder_config: DictConfig | None = None,
     vuv_threshold: float = 0.3,
     max_num_eval_utts: int = 10,
+    feature_type: str = "world",
 ) -> None:
+    if feature_type == "llsm":
+        return eval_llsm_model(
+            phase=phase,
+            step=step,
+            netG=netG,
+            in_feats=in_feats,
+            out_feats=out_feats,
+            lengths=lengths,
+            out_scaler=out_scaler,
+            writer=writer,
+            sr=sr,
+            trajectory_smoothing=trajectory_smoothing,
+            trajectory_smoothing_cutoff=trajectory_smoothing_cutoff,
+            trajectory_smoothing_cutoff_f0=trajectory_smoothing_cutoff_f0,
+            vuv_threshold=vuv_threshold,
+            max_num_eval_utts=max_num_eval_utts,
+        )
     if len(model_config.stream_sizes) >= 4:
         return eval_spss_model(
             phase=phase,
@@ -1651,6 +1669,80 @@ def eval_model(
             vuv_threshold=vuv_threshold,
             max_num_eval_utts=max_num_eval_utts,
         )
+
+
+@torch.no_grad()
+def eval_llsm_model(
+    phase: str,
+    step: int,
+    netG: Model,
+    in_feats: torch.Tensor,
+    out_feats: torch.Tensor,
+    lengths: torch.Tensor,
+    out_scaler: PyTorchStandardScaler,
+    writer: SummaryWriter | None,
+    sr: int,
+    trajectory_smoothing: bool = True,
+    trajectory_smoothing_cutoff: float = 50,
+    trajectory_smoothing_cutoff_f0: float = 20,
+    vuv_threshold: float = 0.3,
+    max_num_eval_utts: int = 10,
+) -> None:
+    """Log LLSM reference/inference audio and phase / PSDRES metrics."""
+    from nnsvs import llsm
+
+    if (dist.is_initialized() and dist.get_rank() != 0) or writer is None:
+        return
+    netG.eval()
+    base_netG = netG.module if isinstance(netG, (nn.DataParallel, DDP)) else netG
+    scores: dict[str, list[float]] = {}
+    for utt_idx in range(min(max_num_eval_utts, len(in_feats))):
+        T = int(lengths[utt_idx])
+
+        def denorm(x: torch.Tensor) -> np.ndarray:
+            return out_scaler.inverse_transform(x).squeeze(0).cpu().numpy()
+
+        hmc, lf0, vuv, src = llsm.split_features(
+            denorm(out_feats[utt_idx, :T].unsqueeze(0))
+        )
+        ref = llsm.decode(hmc, lf0, vuv, src, sr, vuv_threshold=vuv_threshold)
+        wav = llsm.synthesize(ref, sr, seed=0)
+        writer.add_audio(f"{phase}_utt{utt_idx}_reference", _peak_norm(wav), step, sr)
+
+        pred = base_netG.inference(in_feats[utt_idx, :T].unsqueeze(0), [T])
+        if isinstance(pred, (tuple, list)):
+            pred = pred[0]
+        p_hmc, p_lf0, p_vuv, p_src = llsm.split_features(denorm(pred))
+        if trajectory_smoothing:
+            modfs = int(1 / 0.005)
+            p_lf0[:, 0] = lowpass_filter(
+                p_lf0[:, 0], modfs, cutoff=trajectory_smoothing_cutoff_f0
+            )
+            for d in range(p_hmc.shape[1]):
+                p_hmc[:, d] = lowpass_filter(
+                    p_hmc[:, d], modfs, cutoff=trajectory_smoothing_cutoff
+                )
+        wav = llsm.synthesize_streams(
+            p_hmc, p_lf0, p_vuv, p_src, sr, vuv_threshold=vuv_threshold
+        )
+        writer.add_audio(f"{phase}_utt{utt_idx}_inference", _peak_norm(wav), step, sr)
+
+        ph, res = llsm.SRC_SLICES["phase"], llsm.SRC_SLICES["psdres"]
+        report = llsm.phase_report(ref, p_src[:, ph], sr)
+        report.update(
+            {
+                f"psdres_{k}": v
+                for k, v in llsm.psdres_report(src[:, res], p_src[:, res], sr).items()
+            }
+        )
+        for k, v in report.items():
+            scores.setdefault(k, []).append(v)
+    for k, v in scores.items():
+        writer.add_scalar(f"LLSMEval_{phase}/{k}", float(np.mean(v)), step)
+
+
+def _peak_norm(wav: np.ndarray) -> np.ndarray:
+    return wav / np.abs(wav).max() if np.abs(wav).max() > 1.0 else wav
 
 
 @torch.no_grad()

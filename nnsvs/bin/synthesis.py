@@ -92,10 +92,10 @@ def my_app(config: DictConfig) -> None:
         )
     else:
         vocoder, vocoder_in_scaler, vocoder_config = None, None, None
-        if config.synthesis.vocoder_type != "world":
+        if config.synthesis.vocoder_type not in ["world", "llsm"]:
             logger.warning("Vocoder checkpoint is not specified")
             logger.info(f"Use world instead of {config.synthesis.vocoder_type}.")
-        config.synthesis.vocoder_type = "world"
+            config.synthesis.vocoder_type = "world"
 
     # Run synthesis for each utt.
     binary_dict, numeric_dict = hts.load_question_set(

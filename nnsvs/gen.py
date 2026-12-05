@@ -765,7 +765,7 @@ def postprocess_acoustic(
         note_frame_indices = get_note_frame_indices(
             binary_dict, numeric_dict, linguistic_features
         )
-        if feature_type == "world":
+        if feature_type in ["world", "llsm"]:
             offset = 2
         elif feature_type == "melf0":
             # NOTE: set offset so that post-filter does not affect F0
@@ -824,7 +824,8 @@ def postprocess_acoustic(
             acoustic_features = np.concatenate([mgc, lf0, vuv, bap], axis=-1)
 
     # Generate WORLD parameters
-    if feature_type == "world":
+    # NOTE: for llsm, (mgc, bap) hold (hmc, src)
+    if feature_type in ["world", "llsm"]:
         mgc, lf0, vuv, bap = gen_spsvs_static_features(
             labels=duration_modified_labels,
             acoustic_features=acoustic_features,
@@ -884,12 +885,18 @@ def postprocess_acoustic(
                 mel[:, d] = lowpass_filter(
                     mel[:, d], modfs, cutoff=trajectory_smoothing_cutoff
                 )
+        elif feature_type == "llsm":
+            # NOTE: the src stream (phase/noise) is not smoothed
+            for d in range(mgc.shape[1]):
+                mgc[:, d] = lowpass_filter(
+                    mgc[:, d], modfs, cutoff=trajectory_smoothing_cutoff
+                )
     if feature_type == "world":
         use_mcep_aperiodicity = bap.shape[-1] > 5
     if feature_type == "world" and not use_mcep_aperiodicity:
         bap = np.clip(bap, a_min=-60, a_max=0)
 
-    if feature_type == "world":
+    if feature_type in ["world", "llsm"]:
         return mgc, lf0, vuv, bap
     # feature_type == "melf0" (otherwise ValueError above)
     return mel, lf0, vuv
@@ -923,9 +930,9 @@ def predict_waveform(
         frame_period (float): Frame period in msec.
         use_world_codec (bool): Whether to use WORLD codec for decoding.
         feature_type (str): Feature type.
-            ``world`` ``world_org``, ``melf0`` or ``neutrino``.
-        vocoder_type (str): Vocoder type. ``world``, ``pwg``, ``usfgan`` or
-            ``wavehax``
+            ``world`` ``world_org``, ``melf0``, ``neutrino`` or ``llsm``.
+        vocoder_type (str): Vocoder type. ``world``, ``pwg``, ``usfgan``,
+            ``wavehax`` or ``llsm``
         vuv_threshold (float): VUV threshold.
 
     Returns:
@@ -944,6 +951,8 @@ def predict_waveform(
         vuv = (f0 > 0).astype(np.float32)
     elif feature_type == "melf0":
         mel, lf0, vuv = multistream_features
+    elif feature_type == "llsm":
+        hmc, lf0, vuv, src = multistream_features
     else:
         raise ValueError(f"Unknown feature type: {feature_type}")
 
@@ -955,8 +964,17 @@ def predict_waveform(
     if feature_type == "neutrino" and not use_world_codec:
         raise ValueError("use_world_codec must be True when feature_type is neutrino")
 
+    if (vocoder_type == "llsm") != (feature_type == "llsm"):
+        raise ValueError(f"{vocoder_type} vocoder does not support {feature_type}")
+
     # Waveform generation by WORLD
-    if vocoder_type == "world":
+    if vocoder_type == "llsm":
+        from nnsvs.llsm import synthesize_streams
+
+        wav = synthesize_streams(
+            hmc, lf0, vuv, src, sample_rate, frame_period, vuv_threshold
+        )
+    elif vocoder_type == "world":
         if feature_type not in ["world", "world_org", "neutrino"]:
             raise ValueError(f"Invalid feature type for WORLD vocoder: {feature_type}")
         if feature_type == "world_org":

@@ -35,7 +35,13 @@ def my_app(config: DictConfig) -> None:
                 # Removed non-voice segments to compute statistics
                 c = c[note_frame_indices]
             scaler.partial_fit(c)
-        joblib.dump(scaler, out_path)
+    # NOTE: floor the std of near-constant dims (e.g., LLSM phase of rarely
+    # present harmonics) so that they are not blown up by normalization
+    min_std = config.get("min_std")
+    if min_std is not None and isinstance(scaler, StandardScaler):
+        scaler.scale_ = np.maximum(scaler.scale_, min_std)
+        scaler.var_ = scaler.scale_**2
+    joblib.dump(scaler, out_path)
 
     if config.verbose > 0:
         if isinstance(scaler, StandardScaler):

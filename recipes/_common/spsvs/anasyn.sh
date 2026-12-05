@@ -23,8 +23,15 @@ if [ -z "${vocoder_eval_checkpoint}" ]; then
     fi
 fi
 
+# Default vocoder without a neural vocoder checkpoint
+if [[ ${acoustic_features} == *"llsm"* ]]; then
+    default_vocoder=llsm
+else
+    default_vocoder=world
+fi
+
 if [ -z "${vocoder_eval_checkpoint}" ]; then
-    dst_name=anasyn_world
+    dst_name=anasyn_${default_vocoder}
 else
     if [ ! -z "${vocoder_model}" ]; then
         dst_name=anasyn_${vocoder_model}

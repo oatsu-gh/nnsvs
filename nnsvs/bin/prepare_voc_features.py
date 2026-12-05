@@ -12,7 +12,7 @@ from tqdm import tqdm
 
 from nnsvs.logger import getLogger
 from nnsvs.multistream import get_static_features
-from nnsvs.util import get_world_stream_info, load_utt_list
+from nnsvs.util import get_llsm_stream_info, get_world_stream_info, load_utt_list
 
 
 def _prepare_voc_features(
@@ -81,6 +81,8 @@ def my_app(config: DictConfig) -> None:
         )
     elif config.acoustic.feature_type == "melf0":
         stream_sizes = [config.acoustic.num_mels, 1, 1]
+    elif config.acoustic.feature_type == "llsm":
+        stream_sizes = get_llsm_stream_info()
     else:
         raise ValueError(f"Unknown feature type: {config.acoustic.feature_type}")
 

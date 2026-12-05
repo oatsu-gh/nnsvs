@@ -15,6 +15,8 @@ fi
 
 if [[ ${acoustic_features} == *"melf0"* ]]; then
     feature_type="melf0"
+elif [[ ${acoustic_features} == *"llsm"* ]]; then
+    feature_type="llsm"
 else
     feature_type="world"
 fi

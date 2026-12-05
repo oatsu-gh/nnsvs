@@ -410,6 +410,7 @@ def train_loop(
                         vocoder_in_scaler=vocoder_in_scaler,
                         vocoder_config=vocoder_config,
                         max_num_eval_utts=config.train.max_num_eval_utts,
+                        feature_type=config.data.get("feature_type", "world"),
                     )
                     evaluated = True
 

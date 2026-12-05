@@ -11,6 +11,7 @@ from tqdm import tqdm
 
 from nnsvs.data import (
     DurationFeatureSource,
+    LLSMAcousticSource,
     MelF0AcousticSource,
     MusicalLinguisticSource,
     TimeLagFeatureSource,
@@ -203,6 +204,27 @@ def my_app(config: DictConfig) -> None:
             fmax=config.acoustic.fmax,
             eps=config.acoustic.eps,
             num_mels=config.acoustic.num_mels,
+        )
+    elif config.acoustic.feature_type == "llsm":
+        if config.acoustic.relative_f0:
+            raise ValueError("relative_f0 is not supported for llsm")
+        out_acoustic_source = LLSMAcousticSource(
+            utt_list,
+            to_absolute_path(config.acoustic.wav_dir),
+            to_absolute_path(config.acoustic.label_dir),
+            question_path,
+            f0_extractor=config.acoustic.f0_extractor,
+            f0_ceil=config.acoustic.f0_ceil,
+            f0_floor=config.acoustic.f0_floor,
+            frame_period=config.acoustic.frame_period,
+            sample_rate=config.acoustic.sample_rate,
+            trajectory_smoothing=config.acoustic.trajectory_smoothing,
+            trajectory_smoothing_cutoff=config.acoustic.trajectory_smoothing_cutoff,
+            trajectory_smoothing_f0=config.acoustic.trajectory_smoothing_f0,
+            trajectory_smoothing_cutoff_f0=config.acoustic.trajectory_smoothing_cutoff_f0,
+            correct_vuv=config.acoustic.correct_vuv,
+            correct_f0=config.acoustic.correct_f0,
+            res_type=config.acoustic.res_type,
         )
     else:
         raise ValueError(f"Unknown feature type: {config.acoustic.feature_type}")

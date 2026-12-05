@@ -52,11 +52,20 @@ def anasyn(
         mgc, lf0, vuv, bap = streams
     elif feature_type == "melf0":
         mel, lf0, vuv = split_streams(acoustic_features, [80, 1, 1])
+    elif feature_type == "llsm":
+        assert len(streams) == 4
+        hmc, lf0, vuv, src = streams
     else:
         raise ValueError(f"Unknown feature type: {feature_type}")
 
-    # Waveform generation by (1) WORLD or (2) neural vocoder
-    if vocoder_type == "world":
+    # Waveform generation by (1) WORLD, (2) LLSM or (3) neural vocoder
+    if vocoder_type == "llsm":
+        from nnsvs.llsm import synthesize_streams
+
+        wav = synthesize_streams(
+            hmc, lf0, vuv, src, sample_rate, frame_period, vuv_threshold
+        )
+    elif vocoder_type == "world":
         f0, spectrogram, aperiodicity = gen_world_params(
             mgc,
             lf0,
@@ -194,10 +203,10 @@ def my_app(config: DictConfig) -> None:
         )
     else:
         vocoder, vocoder_in_scaler, vocoder_config = None, None, None
-        if config.synthesis.vocoder_type != "world":
+        if config.synthesis.vocoder_type not in ["world", "llsm"]:
             logger.warning("Vocoder checkpoint is not specified")
             logger.info(f"Use world instead of {config.synthesis.vocoder_type}.")
-        config.synthesis.vocoder_type = "world"
+            config.synthesis.vocoder_type = "world"
 
     # Run synthesis for each utt.
 

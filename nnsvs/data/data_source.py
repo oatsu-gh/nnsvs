@@ -66,6 +66,163 @@ def low_cut_filter(x: np.ndarray, fs: int, cutoff: float = 70) -> np.ndarray:
     return lcf_x
 
 
+def _f0_search_range(
+    l_features: np.ndarray,
+    pitch_idx: int,
+    f0_floor: float | None,
+    f0_ceil: float | None,
+) -> tuple[float, float]:
+    notes = l_features[:, pitch_idx]
+    notes = notes[notes > 0]
+    # allow 200 cent upper and 600 cent lower to properly handle F0 estimation of
+    # preparation, vibrato and overshoot.
+    # NOET: set the minimum f0 to 63.5 Hz (125 - 3*20.5)
+    # https://acoustics.jp/qanda/answer/50.html
+    # NOTE: sinsy allows 30-150 cent frequency range for vibrato (as of 2010)
+    # https://staff.aist.go.jp/m.goto/PAPER/SIGMUS201007oura.pdf
+    min_f0 = max(63.5, librosa.midi_to_hz(min(notes) - 6))
+    max_f0 = librosa.midi_to_hz(max(notes) + 2)
+    assert max_f0 > min_f0
+
+    # Use fixed f0 range for HARVEST if specified
+    if f0_floor is not None:
+        min_f0 = f0_floor
+    if f0_ceil is not None:
+        max_f0 = f0_ceil
+
+    # Workaround segfault issues of WORLD's CheapTrick
+    min_f0 = min(min_f0, 500)
+    return min_f0, max_f0
+
+
+def _extract_f0(
+    x: np.ndarray,
+    fs: int,
+    f0_extractor: str,
+    frame_period: float,
+    min_f0: float,
+    max_f0: float,
+    f0_floor: float | None,
+    f0_ceil: float | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    if f0_extractor == "parselmouth":
+        import parselmouth  # ty: ignore[import-not-found]  # optional dependency
+
+        assert f0_floor is not None and f0_ceil is not None, "must be set manually"
+        harvest_num_frames = int(int(1000 * len(x) / fs) / frame_period) + 1
+        f0 = (
+            parselmouth.Sound(x.astype(np.float64), fs)
+            .to_pitch_ac(
+                time_step=frame_period * 0.001,
+                voicing_threshold=0.6,
+                very_accurate=False,
+                pitch_floor=min_f0,
+                pitch_ceiling=max_f0,
+            )
+            .selected_array["frequency"]
+        )
+        pad = int(np.round((3 / min_f0) / (frame_period * 0.001)))
+        f0 = np.pad(f0, [[0, pad]], mode="constant")
+        if len(f0) > harvest_num_frames:
+            f0 = f0[:harvest_num_frames]
+        elif len(f0) < harvest_num_frames:
+            f0 = np.pad(f0, (0, harvest_num_frames - len(f0)), mode="constant")
+
+        timeaxis = np.arange(harvest_num_frames) * frame_period * 0.001
+    elif f0_extractor == "harvest":
+        f0, timeaxis = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
+            x, fs, frame_period=frame_period, f0_floor=min_f0, f0_ceil=max_f0
+        )
+    elif f0_extractor == "dio":
+        f0, timeaxis = pyworld.dio(  # ty: ignore[missing-attribute]  # untyped C extension
+            x, fs, frame_period=frame_period, f0_floor=min_f0, f0_ceil=max_f0
+        )
+        f0 = pyworld.stonemask(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
+    else:
+        raise ValueError(f"unknown f0 extractor: {f0_extractor}")
+
+    # Workaround for https://github.com/r9y9/nnsvs/issues/7
+    f0 = np.maximum(f0, 0)
+    return f0, timeaxis
+
+
+def _correct_vuv_by_score(
+    f0: np.ndarray, f0_score: np.ndarray, frame_period: float
+) -> np.ndarray:
+    # Correct V/UV (and F0) based on the musical score information
+    # treat frames where musical notes are not assigned as unvoiced
+    # Use smoothed mask so that we don't mask out overshoot or something
+    # that could happen at the start/end of notes
+    # 0.5 sec. window (could be tuned for better results)
+    win_length = int(0.5 / (frame_period * 0.001))
+    mask = np.convolve(f0_score, np.ones(win_length) / win_length, "same")
+    if len(f0) > len(mask):
+        mask = np.pad(mask, (0, len(f0) - len(mask)), "constant")
+    elif len(f0) < len(mask):
+        mask = mask[: len(f0)]
+    return f0 * np.sign(mask)
+
+
+def _continuous_lf0(
+    lf0: np.ndarray,
+    f0: np.ndarray,
+    l_features: np.ndarray,
+    pitch_idx: int,
+    sr_f0: int,
+    trajectory_smoothing_f0: bool,
+    trajectory_smoothing_cutoff_f0: float,
+) -> np.ndarray:
+    # F0 -> continuous F0
+    lf0 = interp1d(lf0, kind="slinear")
+
+    # Smooth continuous F0 to avoid discontinuities
+    if trajectory_smoothing_f0:
+        lf0 = extract_smoothed_continuous_f0(
+            lf0, sr_f0, cutoff=trajectory_smoothing_cutoff_f0
+        )
+
+    # Fill continuous F0s for segments where no notes are assigned & no F0s are detected.
+    lf0_score = _midi_to_hz(l_features, pitch_idx, True)
+    clf0_score = interp1d(lf0_score, kind="slinear")
+    mask = np.convolve(lf0_score, np.ones(1), "same")
+    if len(f0) > len(mask):
+        mask = np.pad(mask, (0, len(f0) - len(mask)), "constant")
+        clf0_score = np.pad(clf0_score, (0, len(f0) - len(clf0_score)), "constant")
+    elif len(f0) < len(mask):
+        mask = mask[: len(f0)]
+        clf0_score = clf0_score[: len(f0)]
+    ind = (mask + f0.reshape(-1)) <= 0
+    lf0[ind, 0] = clf0_score[ind]
+    return lf0
+
+
+def _align_wave(
+    x: np.ndarray,
+    num_frames: int,
+    fs: int,
+    frame_period: float,
+    wav_path: str,
+    label_path: str,
+) -> np.ndarray:
+    # Align waveform and features
+    wave = x.astype(np.float32)
+
+    # NOTE: since neural vocoders need to perform integer-valued up-sampling
+    # (e.g., 120x upsampling with 5ms and 24kHz sampling), we must ensure
+    # that the length of the waveform is a multiple of the integer-valued
+    # up-sampling factor.
+    frame_shift_int = int(fs * frame_period / 1000)
+    T = int(num_frames * frame_shift_int)
+    if len(wave) < T:
+        if T - len(wave) > int(fs * (frame_period * 0.001)):
+            print("Length mismatch", T, len(wave), T - len(wave))
+            print(f"Unaligned data: {wav_path} and {label_path}")
+            raise RuntimeError("Unaligned data")
+        wave = np.pad(wave, (0, T - len(wave)))
+    assert wave.shape[0] >= T
+    return wave[:T]
+
+
 class MusicalLinguisticSource(FileDataSource):
     def __init__(
         self,
@@ -241,27 +398,9 @@ class WORLDAcousticSource(FileDataSource):
         )
 
         f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
-        notes = l_features[:, self.pitch_idx]
-        notes = notes[notes > 0]
-
-        # allow 200 cent upper and 600 cent lower to properly handle F0 estimation of
-        # preparation, vibrato and overshoot.
-        # NOET: set the minimum f0 to 63.5 Hz (125 - 3*20.5)
-        # https://acoustics.jp/qanda/answer/50.html
-        # NOTE: sinsy allows 30-150 cent frequency range for vibrato (as of 2010)
-        # https://staff.aist.go.jp/m.goto/PAPER/SIGMUS201007oura.pdf
-        min_f0 = max(63.5, librosa.midi_to_hz(min(notes) - 6))
-        max_f0 = librosa.midi_to_hz(max(notes) + 2)
-        assert max_f0 > min_f0
-
-        # Use fixed f0 range for HARVEST if specified
-        if self.f0_floor is not None:
-            min_f0 = self.f0_floor
-        if self.f0_ceil is not None:
-            max_f0 = self.f0_ceil
-
-        # Workaround segfault issues of WORLD's CheapTrick
-        min_f0 = min(min_f0, 500)
+        min_f0, max_f0 = _f0_search_range(
+            l_features, self.pitch_idx, self.f0_floor, self.f0_ceil
+        )
 
         x, fs = sf.read(wav_path)
         assert np.max(x) <= 1.0
@@ -273,60 +412,19 @@ class WORLDAcousticSource(FileDataSource):
             )
             fs = self.sample_rate
 
-        if self.f0_extractor == "parselmouth":
-            import parselmouth  # ty: ignore[import-not-found]  # optional dependency
+        f0, timeaxis = _extract_f0(
+            x,
+            fs,
+            self.f0_extractor,
+            self.frame_period,
+            min_f0,
+            max_f0,
+            self.f0_floor,
+            self.f0_ceil,
+        )
 
-            assert self.f0_floor is not None and self.f0_ceil is not None, (
-                "must be set manually"
-            )
-            harvest_num_frames = int(int(1000 * len(x) / fs) / self.frame_period) + 1
-            f0 = (
-                parselmouth.Sound(x.astype(np.float64), fs)
-                .to_pitch_ac(
-                    time_step=self.frame_period * 0.001,
-                    voicing_threshold=0.6,
-                    very_accurate=False,
-                    pitch_floor=min_f0,
-                    pitch_ceiling=max_f0,
-                )
-                .selected_array["frequency"]
-            )
-            pad = int(np.round((3 / min_f0) / (self.frame_period * 0.001)))
-            f0 = np.pad(f0, [[0, pad]], mode="constant")
-            if len(f0) > harvest_num_frames:
-                f0 = f0[:harvest_num_frames]
-            elif len(f0) < harvest_num_frames:
-                f0 = np.pad(f0, (0, harvest_num_frames - len(f0)), mode="constant")
-
-            timeaxis = np.arange(harvest_num_frames) * self.frame_period * 0.001
-        elif self.f0_extractor == "harvest":
-            f0, timeaxis = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
-                x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
-            )
-        elif self.f0_extractor == "dio":
-            f0, timeaxis = pyworld.dio(  # ty: ignore[missing-attribute]  # untyped C extension
-                x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
-            )
-            f0 = pyworld.stonemask(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
-        else:
-            raise ValueError(f"unknown f0 extractor: {self.f0_extractor}")
-
-        # Workaround for https://github.com/r9y9/nnsvs/issues/7
-        f0 = np.maximum(f0, 0)
-
-        # Correct V/UV (and F0) based on the musical score information
-        # treat frames where musical notes are not assigned as unvoiced
-        # Use smoothed mask so that we don't mask out overshoot or something
-        # that could happen at the start/end of notes
-        # 0.5 sec. window (could be tuned for better results)
         if self.correct_vuv:
-            win_length = int(0.5 / (self.frame_period * 0.001))
-            mask = np.convolve(f0_score, np.ones(win_length) / win_length, "same")
-            if len(f0) > len(mask):
-                mask = np.pad(mask, (0, len(f0) - len(mask)), "constant")
-            elif len(f0) < len(mask):
-                mask = mask[: len(f0)]
-            f0 = f0 * np.sign(mask)
+            f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
 
         spectrogram = pyworld.cheaptrick(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
         aperiodicity = pyworld.d4c(x, f0, timeaxis, fs, threshold=self.d4c_threshold)  # ty: ignore[missing-attribute]  # untyped C extension
@@ -356,27 +454,15 @@ class WORLDAcousticSource(FileDataSource):
         else:
             vuv = (lf0 != 0).astype(np.float32)
 
-        # F0 -> continuous F0
-        lf0 = interp1d(lf0, kind="slinear")
-
-        # Smooth continuous F0 to avoid discontinuities
-        if self.trajectory_smoothing_f0:
-            lf0 = extract_smoothed_continuous_f0(
-                lf0, sr_f0, cutoff=self.trajectory_smoothing_cutoff_f0
-            )
-
-        # Fill continuous F0s for segments where no notes are assigned & no F0s are detected.
-        lf0_score = _midi_to_hz(l_features, self.pitch_idx, True)
-        clf0_score = interp1d(lf0_score, kind="slinear")
-        mask = np.convolve(lf0_score, np.ones(1), "same")
-        if len(f0) > len(mask):
-            mask = np.pad(mask, (0, len(f0) - len(mask)), "constant")
-            clf0_score = np.pad(clf0_score, (0, len(f0) - len(clf0_score)), "constant")
-        elif len(f0) < len(mask):
-            mask = mask[: len(f0)]
-            clf0_score = clf0_score[: len(f0)]
-        ind = (mask + f0.reshape(-1)) <= 0
-        lf0[ind, 0] = clf0_score[ind]
+        lf0 = _continuous_lf0(
+            lf0,
+            f0,
+            l_features,
+            self.pitch_idx,
+            sr_f0,
+            self.trajectory_smoothing_f0,
+            self.trajectory_smoothing_cutoff_f0,
+        )
 
         # Vibrato parameter extraction
         if self.vibrato_mode == "sine":
@@ -528,25 +614,9 @@ class WORLDAcousticSource(FileDataSource):
             print(len(features), num_frames)
             return None, None, None
 
-        # Align waveform and features
-        wave = x.astype(np.float32)
-
-        # NOTE: since neural vocoders need to perform integer-valued up-sampling
-        # (e.g., 120x upsampling with 5ms and 24kHz sampling), we must ensure
-        # that the length of the waveform is a multiple of the integer-valued
-        # up-sampling factor.
-        frame_shift_int = int(fs * self.frame_period / 1000)
-        T = int(features.shape[0] * frame_shift_int)
-        if len(wave) < T:
-            if T - len(wave) > int(fs * (self.frame_period * 0.001)):
-                print("Length mismatch", T, len(wave), T - len(wave))
-                print(f"Unaligned data: {wav_path} and {label_path}")
-                raise RuntimeError("Unaligned data")
-            else:
-                pass
-            wave = np.pad(wave, (0, T - len(wave)))
-        assert wave.shape[0] >= T
-        wave = wave[:T]
+        wave = _align_wave(
+            x, len(features), fs, self.frame_period, wav_path, label_path
+        )
 
         assert np.isfinite(features).all()
         assert np.isfinite(wave).all()
@@ -635,27 +705,9 @@ class MelF0AcousticSource(FileDataSource):
         )
 
         f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
-        notes = l_features[:, self.pitch_idx]
-        notes = notes[notes > 0]
-
-        # allow 200 cent upper and 600 cent lower to properly handle F0 estimation of
-        # preparation, vibrato and overshoot.
-        # NOET: set the minimum f0 to 63.5 Hz (125 - 3*20.5)
-        # https://acoustics.jp/qanda/answer/50.html
-        # NOTE: sinsy allows 30-150 cent frequency range for vibrato (as of 2010)
-        # https://staff.aist.go.jp/m.goto/PAPER/SIGMUS201007oura.pdf
-        min_f0 = max(63.5, librosa.midi_to_hz(min(notes) - 6))
-        max_f0 = librosa.midi_to_hz(max(notes) + 2)
-        assert max_f0 > min_f0
-
-        # Use fixed f0 range for HARVEST if specified
-        if self.f0_floor is not None:
-            min_f0 = self.f0_floor
-        if self.f0_ceil is not None:
-            max_f0 = self.f0_ceil
-
-        # Workaround segfault issues of WORLD's CheapTrick
-        min_f0 = min(min_f0, 500)
+        min_f0, max_f0 = _f0_search_range(
+            l_features, self.pitch_idx, self.f0_floor, self.f0_ceil
+        )
 
         x, fs = sf.read(wav_path)
         assert np.max(x) <= 1.0
@@ -671,60 +723,19 @@ class MelF0AcousticSource(FileDataSource):
                 x = x + np.random.randn(len(x)) * 1e-7
             fs = self.sample_rate
 
-        if self.f0_extractor == "parselmouth":
-            import parselmouth  # ty: ignore[import-not-found]  # optional dependency
+        f0, timeaxis = _extract_f0(
+            x,
+            fs,
+            self.f0_extractor,
+            self.frame_period,
+            min_f0,
+            max_f0,
+            self.f0_floor,
+            self.f0_ceil,
+        )
 
-            assert self.f0_floor is not None and self.f0_ceil is not None, (
-                "must be set manually"
-            )
-            harvest_num_frames = int(int(1000 * len(x) / fs) / self.frame_period) + 1
-            f0 = (
-                parselmouth.Sound(x.astype(np.float64), fs)
-                .to_pitch_ac(
-                    time_step=self.frame_period * 0.001,
-                    voicing_threshold=0.6,
-                    very_accurate=False,
-                    pitch_floor=min_f0,
-                    pitch_ceiling=max_f0,
-                )
-                .selected_array["frequency"]
-            )
-            pad = int(np.round((3 / min_f0) / (self.frame_period * 0.001)))
-            f0 = np.pad(f0, [[0, pad]], mode="constant")
-            if len(f0) > harvest_num_frames:
-                f0 = f0[:harvest_num_frames]
-            elif len(f0) < harvest_num_frames:
-                f0 = np.pad(f0, (0, harvest_num_frames - len(f0)), mode="constant")
-
-            timeaxis = np.arange(harvest_num_frames) * self.frame_period * 0.001
-        elif self.f0_extractor == "harvest":
-            f0, timeaxis = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
-                x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
-            )
-        elif self.f0_extractor == "dio":
-            f0, timeaxis = pyworld.dio(  # ty: ignore[missing-attribute]  # untyped C extension
-                x, fs, frame_period=self.frame_period, f0_floor=min_f0, f0_ceil=max_f0
-            )
-            f0 = pyworld.stonemask(x, f0, timeaxis, fs)  # ty: ignore[missing-attribute]  # untyped C extension
-        else:
-            raise ValueError(f"unknown f0 extractor: {self.f0_extractor}")
-
-        # Workaround for https://github.com/r9y9/nnsvs/issues/7
-        f0 = np.maximum(f0, 0)
-
-        # Correct V/UV (and F0) based on the musical score information
-        # treat frames where musical notes are not assigned as unvoiced
-        # Use smoothed mask so that we don't mask out overshoot or something
-        # that could happen at the start/end of notes
-        # 0.5 sec. window (could be tuned for better results)
         if self.correct_vuv:
-            win_length = int(0.5 / (self.frame_period * 0.001))
-            mask = np.convolve(f0_score, np.ones(win_length) / win_length, "same")
-            if len(f0) > len(mask):
-                mask = np.pad(mask, (0, len(f0) - len(mask)), "constant")
-            elif len(f0) < len(mask):
-                mask = mask[: len(f0)]
-            f0 = f0 * np.sign(mask)
+            f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
 
         aperiodicity = pyworld.d4c(x, f0, timeaxis, fs, threshold=self.d4c_threshold)  # ty: ignore[missing-attribute]  # untyped C extension
 
@@ -753,27 +764,15 @@ class MelF0AcousticSource(FileDataSource):
         else:
             vuv = (lf0 != 0).astype(np.float32)
 
-        # F0 -> continuous F0
-        lf0 = interp1d(lf0, kind="slinear")
-
-        # Smooth continuous F0 to avoid discontinuities
-        if self.trajectory_smoothing_f0:
-            lf0 = extract_smoothed_continuous_f0(
-                lf0, sr_f0, cutoff=self.trajectory_smoothing_cutoff_f0
-            )
-
-        # Fill continuous F0s for segments where no notes are assigned & no F0s are detected.
-        lf0_score = _midi_to_hz(l_features, self.pitch_idx, True)
-        clf0_score = interp1d(lf0_score, kind="slinear")
-        mask = np.convolve(lf0_score, np.ones(1), "same")
-        if len(f0) > len(mask):
-            mask = np.pad(mask, (0, len(f0) - len(mask)), "constant")
-            clf0_score = np.pad(clf0_score, (0, len(f0) - len(clf0_score)), "constant")
-        elif len(f0) < len(mask):
-            mask = mask[: len(f0)]
-            clf0_score = clf0_score[: len(f0)]
-        ind = (mask + f0.reshape(-1)) <= 0
-        lf0[ind, 0] = clf0_score[ind]
+        lf0 = _continuous_lf0(
+            lf0,
+            f0,
+            l_features,
+            self.pitch_idx,
+            sr_f0,
+            self.trajectory_smoothing_f0,
+            self.trajectory_smoothing_cutoff_f0,
+        )
 
         # Mel-spectrogram
         logmel = logmelfilterbank(
@@ -803,28 +802,146 @@ class MelF0AcousticSource(FileDataSource):
             print(len(features), num_frames)
             return None, None, None
 
-        # Align waveform and features
-        wave = x.astype(np.float32)
-
-        # NOTE: since neural vocoders need to perform integer-valued up-sampling
-        # (e.g., 120x upsampling with 5ms and 24kHz sampling), we must ensure
-        # that the length of the waveform is a multiple of the integer-valued
-        # up-sampling factor.
-        frame_shift_int = int(fs * self.frame_period / 1000)
-        T = int(features.shape[0] * frame_shift_int)
-        if len(wave) < T:
-            if T - len(wave) > int(fs * (self.frame_period * 0.001)):
-                print("Length mismatch", T, len(wave), T - len(wave))
-                print(f"Unaligned data: {wav_path} and {label_path}")
-                raise RuntimeError("Unaligned data")
-            else:
-                pass
-            wave = np.pad(wave, (0, T - len(wave)))
-        assert wave.shape[0] >= T
-        wave = wave[:T]
+        wave = _align_wave(
+            x, len(features), fs, self.frame_period, wav_path, label_path
+        )
 
         assert np.isfinite(features).all()
         assert np.isfinite(wave).all()
         assert np.isfinite(pf_features).all()
 
         return features, wave, pf_features
+
+
+class LLSMAcousticSource(FileDataSource):
+    """LLSM (libllsm2) acoustic features: [hmc, lf0, vuv, src] (see nnsvs.llsm)."""
+
+    def __init__(
+        self,
+        utt_list: str | Path,
+        wav_root: str | Path,
+        label_root: str | Path,
+        question_path: str | Path,
+        f0_extractor: str = "harvest",
+        f0_floor: float | None = 150,
+        f0_ceil: float | None = 700,
+        frame_period: float = 5,
+        sample_rate: int = 48000,
+        trajectory_smoothing: bool = False,
+        trajectory_smoothing_cutoff: float = 50,
+        trajectory_smoothing_f0: bool = True,
+        trajectory_smoothing_cutoff_f0: float = 20,
+        correct_vuv: bool = False,
+        correct_f0: bool = False,
+        res_type: str = "scipy",
+    ) -> None:
+        self.utt_list = utt_list
+        self.wav_root = wav_root
+        self.label_root = label_root
+        self.binary_dict, self.numeric_dict = hts.load_question_set(
+            question_path, append_hat_for_LL=False
+        )
+        self.pitch_idx = get_pitch_index(self.binary_dict, self.numeric_dict)
+        self.f0_extractor = f0_extractor
+        self.f0_floor = f0_floor
+        self.f0_ceil = f0_ceil
+        self.frame_period = frame_period
+        self.sample_rate = sample_rate
+        self.trajectory_smoothing = trajectory_smoothing
+        self.trajectory_smoothing_cutoff = trajectory_smoothing_cutoff
+        self.trajectory_smoothing_f0 = trajectory_smoothing_f0
+        self.trajectory_smoothing_cutoff_f0 = trajectory_smoothing_cutoff_f0
+        self.correct_vuv = correct_vuv
+        self.correct_f0 = correct_f0
+        self.res_type = res_type
+
+    def collect_files(self) -> tuple[list[str], list[str]]:
+        wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
+        label_paths = _collect_files(self.label_root, self.utt_list, ".lab")
+        return wav_paths, label_paths
+
+    def collect_features(  # ty: ignore[incompatible-method-override]  # base class takes *args
+        self, wav_path: str, label_path: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[None, None, None]:
+        from nnsvs import llsm
+
+        labels = hts.load(label_path)
+        hts_frame_shift = int(self.frame_period * 1e4)
+        labels.frame_shift = hts_frame_shift
+        num_frames = int(labels.num_frames(frame_shift=hts_frame_shift))
+        l_features = fe.linguistic_features(
+            labels,
+            self.binary_dict,
+            self.numeric_dict,
+            add_frame_features=True,
+            subphone_features="coarse_coding",
+            frame_shift=hts_frame_shift,
+        )
+        f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
+        min_f0, max_f0 = _f0_search_range(
+            l_features, self.pitch_idx, self.f0_floor, self.f0_ceil
+        )
+
+        x, fs = sf.read(wav_path)
+        assert np.max(x) <= 1.0
+        if fs != self.sample_rate:
+            x = librosa.resample(
+                x, orig_sr=fs, target_sr=self.sample_rate, res_type=self.res_type
+            )
+            fs = self.sample_rate
+
+        f0, _ = _extract_f0(
+            x,
+            fs,
+            self.f0_extractor,
+            self.frame_period,
+            min_f0,
+            max_f0,
+            self.f0_floor,
+            self.f0_ceil,
+        )
+        # NOTE: score-based corrections must precede LLSM analysis (F0 is refined)
+        if self.correct_vuv:
+            f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
+        sr_f0 = int(1 / (self.frame_period * 0.001))
+        if self.correct_f0:
+            f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=20)
+            f0 = f0 * compute_f0_correction_ratio(f0_smooth, f0_score)
+
+        params = llsm.analyze(x, f0, fs, self.frame_period)
+        f0 = params.f0
+        hmc, src = llsm.encode(params, fs)
+
+        lf0 = f0[:, np.newaxis].copy()
+        nonzero_indices = np.nonzero(lf0)
+        lf0[nonzero_indices] = np.log(f0[:, np.newaxis][nonzero_indices])
+        vuv = (lf0 != 0).astype(np.float32)
+        lf0 = _continuous_lf0(
+            lf0,
+            f0,
+            l_features,
+            self.pitch_idx,
+            sr_f0,
+            self.trajectory_smoothing_f0,
+            self.trajectory_smoothing_cutoff_f0,
+        )
+
+        # NOTE: phase / noise streams are not smoothed
+        if self.trajectory_smoothing:
+            for d in range(hmc.shape[1]):
+                hmc[:, d] = lowpass_filter(
+                    hmc[:, d], sr_f0, cutoff=self.trajectory_smoothing_cutoff
+                )
+
+        features = np.hstack((hmc, lf0, vuv, src))[:num_frames].astype(np.float32)
+        if len(features) < num_frames:
+            print(f"WARN: length mismatch for {wav_path}")
+            print(len(features), num_frames)
+            return None, None, None
+
+        wave = _align_wave(
+            x, len(features), fs, self.frame_period, wav_path, label_path
+        )
+        assert np.isfinite(features).all()
+        assert np.isfinite(wave).all()
+        return features, wave, features

@@ -595,7 +595,9 @@ WORLD is only supported for waveform generation"""
             )
 
         if vocoder_type == "auto":
-            if self.feature_type == "melf0":
+            if self.feature_type == "llsm":
+                vocoder_type = "llsm"
+            elif self.feature_type == "melf0":
                 assert self.vocoder is not None
                 if isinstance(self.vocoder, USFGANWrapper):
                     vocoder_type = "usfgan"
@@ -711,7 +713,7 @@ WORLD is only supported for waveform generation"""
         """
         start_time = time.time()
         vocoder_type = vocoder_type.lower()
-        if vocoder_type not in ["world", "pwg", "usfgan", "wavehax", "auto"]:
+        if vocoder_type not in ["world", "pwg", "usfgan", "wavehax", "llsm", "auto"]:
             raise ValueError(f"Unknown vocoder type: {vocoder_type}")
         if post_filter_type not in ["merlin", "nnsvs", "gv", "none"]:
             raise ValueError(f"Unknown post-filter type: {post_filter_type}")
