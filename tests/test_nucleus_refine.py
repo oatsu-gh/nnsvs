@@ -37,3 +37,22 @@ def test_refiner_starts_at_zero() -> None:
     np.testing.assert_array_equal(refine_offsets(model, f), 0.0)
     torch.nn.init.constant_(model.out.bias, 100.0)
     assert np.allclose(refine_offsets(model, f), 10.0)  # bounded
+
+
+def test_laplace_train_step() -> None:
+    from nnsvs.bin.train import train_step
+    from nnsvs.model import VariancePredictor
+    from nnsvs.util import PyTorchStandardScaler
+
+    torch.manual_seed(0)
+    model = VariancePredictor(in_dim=4, out_dim=2, hidden_dim=8, num_layers=1)
+    opt = torch.optim.Adam(model.parameters())
+    x, y = torch.randn(2, 5, 4), torch.randn(2, 5, 1)
+    scaler = PyTorchStandardScaler(torch.zeros(1), torch.ones(1))
+    loss, _ = train_step(
+        model, opt, None, False, x, y, torch.tensor([5, 3]), scaler, "laplace"
+    )
+    mu, log_b = model(x).chunk(2, dim=-1)
+    nll = (y - mu).abs() * torch.exp(-log_b) + log_b
+    mask = torch.tensor([[1] * 5, [1] * 3 + [0] * 2], dtype=torch.bool)[..., None]
+    assert torch.allclose(loss, nll.masked_select(mask).mean())

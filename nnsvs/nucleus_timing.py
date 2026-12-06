@@ -251,7 +251,7 @@ def predict_nucleus_values(
     """First-stage per-phoneme values (see :func:`extract_targets`).
 
     Returns:
-        values y (ms / ms / fraction), their std (None without MDN) and the note
+        values y (ms / ms / fraction), their std (None for plain regression) and the note
         pitch of each phoneme [semitones] (previous / current / next note)
 
     """
@@ -278,6 +278,11 @@ def predict_nucleus_values(
         sigma = sigma * std
     else:
         mu, sigma = model.inference(xt, [xt.shape[1]]), None
+        if mu.shape[-1] == 2:  # Laplace output [mu, log b] (feats_criterion: laplace)
+            mu, log_b = mu.chunk(2, dim=-1)
+            # std of the Laplace distribution (sqrt(2) b), used by tau
+            sigma = 2**0.5 * log_b.exp().squeeze(0).cpu().numpy()[:, 0]
+            sigma = sigma * np.sqrt(out_scaler.var_[0]) * std
     y = out_scaler.inverse_transform(mu.squeeze(0).cpu().numpy())[:, 0] * std + mean
     return y, sigma, semitone
 
@@ -304,7 +309,7 @@ def predict_nucleus_timing(
     Args:
         role_stats: ``{"mean": [C, N, T], "std": [C, N, T]}`` of the raw targets
         tau: std of the prior on N offsets [ms] centred on the score note onset
-            (None: off). Needs an MDN model.
+            (None: off). Needs an MDN or Laplace model.
         max_consonant_ratio: see :func:`reconstruct_start_times`
         point: MDN point estimate (see :func:`mdn_point`)
         refiner: optional second-stage note context model
@@ -342,7 +347,7 @@ def predict_nucleus_timing(
         y[nuclei[sung]] += refine_offsets(refiner, f, device)[sung]
     if tau is not None:
         if sigma is None:
-            raise ValueError("tau requires an MDN model")
+            raise ValueError("tau requires an MDN or Laplace model")
         is_n = roles == ROLE_N
         y[is_n] = shrink_to_score(y[is_n], sigma[is_n], tau)
 

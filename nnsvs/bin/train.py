@@ -79,6 +79,12 @@ def train_step(
         criterion = nn.MSELoss(reduction="none")
     elif feats_criterion in ["l1", "mae"]:
         criterion = nn.L1Loss(reduction="none")
+    elif feats_criterion == "laplace":
+        # Laplace NLL; the model outputs [mu, log b] (2 * out_dim)
+        def criterion(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+            mu, log_b = pred.chunk(2, dim=-1)
+            return (target - mu).abs() * torch.exp(-log_b) + log_b
+
     else:
         raise RuntimeError("not supported criterion")
 
@@ -126,6 +132,10 @@ def train_step(
                             pred_stream.masked_select(mask), stream.masked_select(mask)
                         ).mean()
                     )
+        elif feats_criterion == "laplace":
+            with autocast("cuda", enabled=grad_scaler is not None):
+                loss = criterion(pred_out_feats, out_feats).masked_select(mask).mean()
+            pred_out_feats = pred_out_feats.chunk(2, dim=-1)[0]
         else:
             with autocast("cuda", enabled=grad_scaler is not None):
                 loss = criterion(
