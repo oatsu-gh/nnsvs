@@ -1,8 +1,9 @@
 """Evaluate predicted LLSM phase and PSDRES against reference features.
 
 Phase metrics are reported for the prediction (``pred``) and for the LF-model
-phase baseline (``lf``); PSDRES fluctuation metrics for the prediction and for
-the all-mean baseline (``mean``). See ``nnsvs.llsm.phase_report`` and
+phase baseline (``lf``); PSDRES fluctuation metrics for the prediction, for the
+prediction + sampled fluctuation (``stoch``, if PSDRES statistics are predicted)
+and for the all-mean baseline (``mean``). See ``nnsvs.llsm.phase_report`` and
 ``nnsvs.llsm.psdres_report``.
 
 Examples (from a recipe directory, e.g. recipes/nit-song070/test-48k-llsm)::
@@ -85,10 +86,11 @@ def main(argv: list[str] | None = None) -> None:
         hmc, lf0, vuv, src = llsm.split_features(np.load(path).astype(np.float64))
         pred = predict(utt)
         p_src = llsm.split_features(np.asarray(pred, np.float64)[: len(src)])[3]
-        ref = llsm.decode(hmc, lf0, vuv, src, fs)
+        ref = llsm.decode(hmc, lf0, vuv, src, fs, psdres_sampling=False)
         ph, res = llsm.SRC_SLICES["phase"], llsm.SRC_SLICES["psdres"]
         report = llsm.phase_report(ref, p_src[:, ph], fs)
-        psdres = llsm.psdres_report(src[:, res], p_src[:, res], fs)
+        stats = p_src[:, llsm.SRC_DIM :] if p_src.shape[1] > llsm.SRC_DIM else None
+        psdres = llsm.psdres_report(src[:, res], p_src[:, res], fs, stats)
         report.update({f"psdres_{k}": v for k, v in psdres.items()})
         for k, v in report.items():
             scores.setdefault(k, []).append(v)
@@ -104,10 +106,11 @@ def main(argv: list[str] | None = None) -> None:
         print(f"| {n} | {np.mean(scores[f'pred/{n}']):.4f} | ", end="")
         print(f"{np.mean(scores[f'lf/{n}']):.4f} |")
     names = sorted({k.split("/", 1)[1] for k in scores if k.startswith("psdres_pred/")})
-    print("\n| PSDRES metric | pred | all-mean baseline |\n|---|---|---|")
+    cols = [c for c in ("pred", "stoch", "mean") if f"psdres_{c}/{names[0]}" in scores]
+    print(f"\n| PSDRES metric | {' | '.join(cols)} |\n|---|{'---|' * len(cols)}")
     for n in names:
-        print(f"| {n} | {np.mean(scores[f'psdres_pred/{n}']):.4f} | ", end="")
-        print(f"{np.mean(scores[f'psdres_mean/{n}']):.4f} |")
+        vals = " | ".join(f"{np.mean(scores[f'psdres_{c}/{n}']):.4f}" for c in cols)
+        print(f"| {n} | {vals} |")
 
 
 if __name__ == "__main__":

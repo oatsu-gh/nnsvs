@@ -82,7 +82,7 @@ def my_app(config: DictConfig) -> None:
     elif config.acoustic.feature_type == "melf0":
         stream_sizes = [config.acoustic.num_mels, 1, 1]
     elif config.acoustic.feature_type == "llsm":
-        stream_sizes = get_llsm_stream_info()
+        stream_sizes = get_llsm_stream_info(config.acoustic.get("psdres_stats", False))
     else:
         raise ValueError(f"Unknown feature type: {config.acoustic.feature_type}")
 

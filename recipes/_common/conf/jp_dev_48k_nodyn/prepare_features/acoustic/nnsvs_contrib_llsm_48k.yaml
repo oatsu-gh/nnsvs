@@ -10,6 +10,11 @@ sample_rate: 48000
 # Fixed LLSM settings (nfft, mcep orders, phase harmonics, ...) are in nnsvs/llsm.py.
 feature_type: llsm
 
+# Append PSDRES fluctuation statistics (18 dims) to src (215 -> 233). The synthesis
+# adds a fluctuation sampled from them to the predicted PSDRES (see nnsvs/llsm.py).
+# Set the model's stream_sizes / out_dim accordingly.
+psdres_stats: false
+
 # Resample type
 res_type: scipy
 

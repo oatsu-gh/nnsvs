@@ -834,6 +834,7 @@ class LLSMAcousticSource(FileDataSource):
         correct_vuv: bool = False,
         correct_f0: bool = False,
         res_type: str = "scipy",
+        psdres_stats: bool = False,
     ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
@@ -842,6 +843,7 @@ class LLSMAcousticSource(FileDataSource):
             question_path, append_hat_for_LL=False
         )
         self.pitch_idx = get_pitch_index(self.binary_dict, self.numeric_dict)
+        self.psdres_stats = psdres_stats
         self.f0_extractor = f0_extractor
         self.f0_floor = f0_floor
         self.f0_ceil = f0_ceil
@@ -910,7 +912,7 @@ class LLSMAcousticSource(FileDataSource):
 
         params = llsm.analyze(x, f0, fs, self.frame_period)
         f0 = params.f0
-        hmc, src = llsm.encode(params, fs)
+        hmc, src = llsm.encode(params, fs, self.psdres_stats)
 
         lf0 = f0[:, np.newaxis].copy()
         nonzero_indices = np.nonzero(lf0)

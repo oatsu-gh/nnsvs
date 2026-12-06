@@ -1713,7 +1713,9 @@ def eval_llsm_model(
         hmc, lf0, vuv, src = llsm.split_features(
             denorm(out_feats[utt_idx, :T].unsqueeze(0))
         )
-        ref = llsm.decode(hmc, lf0, vuv, src, sr, vuv_threshold=vuv_threshold)
+        ref = llsm.decode(
+            hmc, lf0, vuv, src, sr, vuv_threshold=vuv_threshold, psdres_sampling=False
+        )
         wav = llsm.synthesize(ref, sr, seed=0)
         writer.add_audio(f"{phase}_utt{utt_idx}_reference", _peak_norm(wav), step, sr)
 
@@ -1737,12 +1739,9 @@ def eval_llsm_model(
 
         ph, res = llsm.SRC_SLICES["phase"], llsm.SRC_SLICES["psdres"]
         report = llsm.phase_report(ref, p_src[:, ph], sr)
-        report.update(
-            {
-                f"psdres_{k}": v
-                for k, v in llsm.psdres_report(src[:, res], p_src[:, res], sr).items()
-            }
-        )
+        stats = p_src[:, llsm.SRC_DIM :] if p_src.shape[1] > llsm.SRC_DIM else None
+        psdres = llsm.psdres_report(src[:, res], p_src[:, res], sr, stats)
+        report.update({f"psdres_{k}": v for k, v in psdres.items()})
         for k, v in report.items():
             scores.setdefault(k, []).append(v)
     for k, v in scores.items():

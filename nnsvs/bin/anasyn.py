@@ -62,8 +62,16 @@ def anasyn(
     if vocoder_type == "llsm":
         from nnsvs.llsm import synthesize_streams
 
+        # NOTE: analysed PSDRES already fluctuates -> no sampling
         wav = synthesize_streams(
-            hmc, lf0, vuv, src, sample_rate, frame_period, vuv_threshold
+            hmc,
+            lf0,
+            vuv,
+            src,
+            sample_rate,
+            frame_period,
+            vuv_threshold,
+            psdres_sampling=False,
         )
     elif vocoder_type == "world":
         f0, spectrogram, aperiodicity = gen_world_params(

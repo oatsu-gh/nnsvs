@@ -11,6 +11,11 @@ Features: 4 streams in WORLD order ``[hmc (60), lf0 (1), vuv (1), src (215)]``.
 ``phase`` is (cos, sin) of the layer-1 source phase (VSPHSE, relative phase shift
 form) for harmonics 2..64. Above harmonic 64, and where the predicted (cos, sin)
 is too short, the LF-model phase of ``Rd`` is used instead.
+
+Optional ``psdres_stats`` (18) is appended to ``src`` (``stream_sizes(True)``):
+per-band local std and AR(2) reflection coefficients of the PSDRES fluctuation.
+At decoding, a fluctuation is sampled from these statistics and added to the
+(over-smoothed) predicted PSDRES. Decoding detects it from the ``src`` width.
 """
 
 import ctypes
@@ -38,6 +43,13 @@ SRC_SIZES = {
 }
 SRC_DIM = sum(SRC_SIZES.values())
 STREAM_SIZES = [HMC_ORDER + 1, 1, 1, SRC_DIM]
+# PSDRES fluctuation statistics: (log std, k1, k2) per band
+PSDRES_STAT_BANDS = 6  # BANDS + (16 kHz, Nyquist)
+PSDRES_STAT_DIM = 3 * PSDRES_STAT_BANDS
+PSDRES_MEAN_WIN = 21  # frames; local mean removed before the statistics
+PSDRES_STAT_WIN = 41  # frames; window of the local (auto)covariances
+PSDRES_MAX_REFL = 0.95
+PSDRES_BAND_CORR = 0.4  # innovation correlation of adjacent bands (rho^|i - j|)
 OUT_LF0_IDX = HMC_ORDER + 1
 
 # Analysis / synthesis settings
@@ -61,6 +73,11 @@ def _src_slices() -> dict[str, slice]:
 
 
 SRC_SLICES = _src_slices()
+
+
+def stream_sizes(psdres_stats: bool = False) -> list[int]:
+    """[hmc, lf0, vuv, src] sizes; ``src`` grows by PSDRES_STAT_DIM with stats."""
+    return [*STREAM_SIZES[:3], SRC_DIM + PSDRES_STAT_DIM * psdres_stats]
 
 
 def import_pyllsm2() -> Any:  # noqa: ANN401  # optional module
@@ -321,8 +338,10 @@ def decode_phase(
     return psi
 
 
-def encode(p: LLSMParams, fs: int) -> tuple[np.ndarray, np.ndarray]:
-    """Parameters -> (hmc (T, 60), src (T, 215)). lf0/vuv are left to the caller."""
+def encode(
+    p: LLSMParams, fs: int, psdres_stats: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
+    """Parameters -> (hmc (T, 60), src (T, 215 or 233)). lf0/vuv are left to the caller."""
     vuv = p.f0 > 0
     nspec = p.vt.shape[1]
     hmc = np.zeros((len(p.f0), HMC_ORDER + 1))
@@ -340,8 +359,10 @@ def encode(p: LLSMParams, fs: int) -> tuple[np.ndarray, np.ndarray]:
     z = p.eenv_ampl[:, :c, :e] / edc * np.exp(1j * p.eenv_phse[:, :c, :e])
     z = z.reshape(len(z), -1)
     eenv = interp_unvoiced(np.concatenate([z.real, z.imag], 1), vuv)
-    src = np.concatenate([p.rd[:, None], phase, psd, psdres, eenv], 1)
-    return hmc, src
+    parts = [p.rd[:, None], phase, psd, psdres, eenv]
+    if psdres_stats:
+        parts.append(psdres_fluct_stats(decode_psdres(psdres, fs), fs))
+    return hmc, np.concatenate(parts, 1)
 
 
 def continuous_lf0(f0: np.ndarray) -> np.ndarray:
@@ -352,9 +373,9 @@ def continuous_lf0(f0: np.ndarray) -> np.ndarray:
     return interp_unvoiced(lf0, vuv)
 
 
-def encode_features(p: LLSMParams, fs: int) -> np.ndarray:
-    """Parameters -> (T, 277) features (plain continuous lf0, no score fill)."""
-    hmc, src = encode(p, fs)
+def encode_features(p: LLSMParams, fs: int, psdres_stats: bool = False) -> np.ndarray:
+    """Parameters -> (T, 277 or 295) features (plain continuous lf0, no score fill)."""
+    hmc, src = encode(p, fs, psdres_stats)
     vuv = (p.f0 > 0).astype(np.float64)[:, None]
     return np.hstack([hmc, continuous_lf0(p.f0), vuv, src])
 
@@ -366,12 +387,18 @@ def decode(
     src: np.ndarray,
     fs: int,
     vuv_threshold: float = 0.5,
+    psdres_sampling: bool = True,
+    seed: int | None = 0,
 ) -> LLSMParams:
     """Streams -> layer-1 parameters.
 
     The decoded PSDRES includes ``PSDRES_BIAS_DB`` (libllsm2 subtracts LOG2IN(0.375)
     at synthesis, which only suits the unsmoothed residual), so re-encoding decoded
     parameters shifts PSDRES c0 by that bias.
+
+    If ``src`` carries PSDRES statistics and ``psdres_sampling`` is true, a
+    fluctuation sampled from them (rng ``seed``) is added to PSDRES. Disable it
+    for ground-truth features, whose PSDRES already fluctuates.
     """
     voiced = vuv.reshape(-1) > vuv_threshold
     f0 = np.where(voiced, np.exp(lf0.reshape(-1)), 0.0)
@@ -387,7 +414,10 @@ def decode(
 
     npsd = 256
     psd = _resize(mc2db(s["psd"], fs), npsd)
-    psdres = _resize(mc2db(s["psdres"], fs), npsd) + PSDRES_BIAS_DB
+    psdres = decode_psdres(s["psdres"], fs, npsd)
+    if psdres_sampling and src.shape[1] >= SRC_DIM + PSDRES_STAT_DIM:
+        stats = src[:, SRC_DIM : SRC_DIM + PSDRES_STAT_DIM]
+        psdres += sample_psdres_fluct(stats, fs, npsd, np.random.default_rng(seed))
     c, e = EENV_CHANNELS, EENV_HARMONICS
     n = c * e
     z = (s["eenv"][:, :n] + 1j * s["eenv"][:, n:]).reshape(T, c, e)
@@ -483,9 +513,10 @@ def synthesize_streams(
     frame_period: float = 5,
     vuv_threshold: float = 0.5,
     seed: int | None = 0,
+    psdres_sampling: bool = True,
 ) -> np.ndarray:
-    """Streams -> waveform."""
-    p = decode(hmc, lf0, vuv, src, fs, vuv_threshold=vuv_threshold)
+    """Streams -> waveform (``seed`` for libc rand and PSDRES sampling)."""
+    p = decode(hmc, lf0, vuv, src, fs, vuv_threshold, psdres_sampling, seed)
     return synthesize(p, fs, frame_period, seed=seed)
 
 
@@ -705,22 +736,103 @@ def psdres_metrics(
     }
 
 
-def psdres_report(ref_mc: np.ndarray, pred_mc: np.ndarray, fs: int) -> dict[str, float]:
+def psdres_report(
+    ref_mc: np.ndarray,
+    pred_mc: np.ndarray,
+    fs: int,
+    pred_stats: np.ndarray | None = None,
+    seed: int = 0,
+) -> dict[str, float]:
     """PSDRES metrics of the prediction and of the all-mean (zero-variance) baseline.
 
     Args:
         ref_mc: reference (T, 16) psdres part of ``src``.
         pred_mc: predicted (T, 16) psdres part of ``src``.
         fs: sampling rate.
+        pred_stats: predicted (T, 18) PSDRES statistics, if any.
+        seed: rng seed of the sampled fluctuation.
 
     Returns:
-        dict with keys ``pred/<metric>`` and ``mean/<metric>``.
+        dict with keys ``pred/<metric>`` and ``mean/<metric>``, and
+        ``stoch/<metric>`` (prediction + sampled fluctuation) with ``pred_stats``.
     """
     ref = decode_psdres(ref_mc, fs)
+    pred = decode_psdres(pred_mc, fs)
+    cases: list[tuple[str, np.ndarray]] = [("pred", pred)]
+    if pred_stats is not None:
+        rng = np.random.default_rng(seed)
+        fluct = sample_psdres_fluct(pred_stats, fs, ref.shape[1], rng)
+        cases.append(("stoch", pred + fluct))
+    cases.append(("mean", np.broadcast_to(ref.mean(0), ref.shape)))
     out = {}
-    for name, x in (("pred", decode_psdres(pred_mc, fs)), ("mean", None)):
-        x = np.broadcast_to(ref.mean(0), ref.shape) if x is None else x
+    for name, x in cases:
         m = psdres_metrics(ref, x, fs)
         m.pop("num_frames")
         out.update({f"{name}/{k}": v for k, v in m.items()})
     return out
+
+
+# ---------------------------------------------------------------- PSDRES sampling
+def _moving_mean(x: np.ndarray, win: int) -> np.ndarray:
+    from scipy.ndimage import uniform_filter1d
+
+    return uniform_filter1d(x, win, axis=0, mode="nearest")
+
+
+def _lag(x: np.ndarray, k: int) -> np.ndarray:
+    """x delayed by k frames along axis 0 (first frame repeated)."""
+    return np.concatenate([np.repeat(x[:1], k, 0), x[:-k]])
+
+
+def psdres_fluct_stats(res: np.ndarray, fs: int) -> np.ndarray:
+    """(T, npsd) PSDRES in dB -> (T, 18) [log std, k1, k2] of the band fluctuations.
+
+    The fluctuation is the band-mean trajectory minus its ``PSDRES_MEAN_WIN`` moving
+    mean; its local (auto)covariances over ``PSDRES_STAT_WIN`` frames give the std
+    and the AR(2) reflection coefficients (Levinson-Durbin).
+    """
+    b = _psdres_bands(res, fs)
+    r = b - _moving_mean(b, PSDRES_MEAN_WIN)
+    c0, c1, c2 = (
+        _moving_mean(r * _lag(r, k) if k else r**2, PSDRES_STAT_WIN) for k in range(3)
+    )
+    c0 = np.maximum(c0, 1e-6)
+    k1 = np.clip(c1 / c0, -PSDRES_MAX_REFL, PSDRES_MAX_REFL)
+    k2 = np.clip((c2 - k1 * c1) / (c0 * (1 - k1**2)), -PSDRES_MAX_REFL, PSDRES_MAX_REFL)
+    return np.concatenate([0.5 * np.log(c0), k1, k2], 1)
+
+
+@functools.cache
+def _band_basis(npsd: int, fs: int) -> np.ndarray:
+    """(B, npsd) linear interpolation of band values at the band centres."""
+    edges = [*BANDS, (BANDS[-1][1], fs / 2)]
+    centres = [(lo + hi) / 2 for lo, hi in edges]
+    f = np.linspace(0, fs / 2, npsd)
+    return np.stack([np.interp(f, centres, e) for e in np.eye(len(edges))])
+
+
+def sample_psdres_fluct(
+    stats: np.ndarray, fs: int, npsd: int, rng: np.random.Generator
+) -> np.ndarray:
+    """(T, 18) statistics -> (T, npsd) sampled PSDRES fluctuation in dB.
+
+    Each band follows a time-varying AR(2) process with the given reflection
+    coefficients, whose stationary std is the given std.
+    """
+    nb = PSDRES_STAT_BANDS
+    std = np.exp(stats[:, :nb])
+    k1, k2 = (
+        np.clip(stats[:, i * nb : (i + 1) * nb], -PSDRES_MAX_REFL, PSDRES_MAX_REFL)
+        for i in (1, 2)
+    )
+    a1, a2 = k1 * (1 - k2), k2
+    gain = std * np.sqrt((1 - k1**2) * (1 - k2**2))
+    i = np.arange(nb)
+    corr = PSDRES_BAND_CORR ** np.abs(i[:, None] - i[None, :])
+    e = rng.standard_normal((len(stats), nb)) @ np.linalg.cholesky(corr).T
+    x = np.zeros_like(e)
+    x1, x2 = std[0] * rng.standard_normal(nb), np.zeros(nb)  # rough initial state
+    for t in range(len(e)):
+        x[t] = a1[t] * x1 + a2[t] * x2 + gain[t] * e[t]
+        x1, x2 = x[t], x1
+    return x @ _band_basis(npsd, fs)

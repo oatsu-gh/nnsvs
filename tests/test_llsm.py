@@ -127,6 +127,30 @@ def test_psdres_metrics(analysed: tuple[np.ndarray, llsm.LLSMParams]) -> None:
     assert r["mean/corr_frobenius"] > r["pred/corr_frobenius"]
 
 
+def test_psdres_stats(analysed: tuple[np.ndarray, llsm.LLSMParams]) -> None:
+    from scipy.ndimage import uniform_filter1d
+
+    _, p = analysed
+    assert llsm.stream_sizes(True) == [60, 1, 1, 215 + llsm.PSDRES_STAT_DIM]
+    feats = llsm.encode_features(p, FS, psdres_stats=True)
+    assert feats.shape[1] == sum(llsm.stream_sizes(True)) and np.isfinite(feats).all()
+    streams = llsm.split_features(feats)
+    src = streams[3]
+    base = llsm.decode(*llsm.split_features(llsm.encode_features(p, FS)), FS)
+    off = llsm.decode(*streams, FS, psdres_sampling=False)
+    np.testing.assert_array_equal(off.psdres, base.psdres)
+    a, b = (llsm.decode(*streams, FS, seed=s).psdres for s in (1, 1))
+    np.testing.assert_array_equal(a, b)
+    assert a is not None and off.psdres is not None
+    assert not np.allclose(a, off.psdres)
+    # oracle: smoothed PSDRES + fluctuation sampled from the reference statistics
+    res = src[:, llsm.SRC_SLICES["psdres"]]
+    smooth = uniform_filter1d(res, llsm.PSDRES_MEAN_WIN, axis=0, mode="nearest")
+    r = llsm.psdres_report(res, smooth, FS, src[:, llsm.SRC_DIM :])
+    assert r["pred/var_ratio"] < r["stoch/var_ratio"] < 1.5
+    assert r["stoch/acf_dist"] < r["pred/acf_dist"]
+
+
 def test_data_source(excerpt: Path) -> None:
     from nnmnkwii.io import hts
 

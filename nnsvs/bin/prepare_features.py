@@ -225,6 +225,7 @@ def my_app(config: DictConfig) -> None:
             correct_vuv=config.acoustic.correct_vuv,
             correct_f0=config.acoustic.correct_f0,
             res_type=config.acoustic.res_type,
+            psdres_stats=config.acoustic.get("psdres_stats", False),
         )
     else:
         raise ValueError(f"Unknown feature type: {config.acoustic.feature_type}")
