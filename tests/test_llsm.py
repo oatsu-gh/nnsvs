@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -79,6 +80,25 @@ def test_reencode_stability(analysed: tuple[np.ndarray, llsm.LLSMParams]) -> Non
     np.testing.assert_allclose(f3[:, res0] - f2[:, res0], bias_c0, atol=1e-3)
     f3[:, res0] = f2[:, res0]
     np.testing.assert_allclose(f2[:, 62:], f3[:, 62:], atol=0.05)
+
+
+def test_eenv_edc_outliers(analysed: tuple[np.ndarray, llsm.LLSMParams]) -> None:
+    """edc ~0 frames give finite |z| <= EENV_MAX_DEPTH that does not spread."""
+    _, p = analysed
+    v = np.where(p.f0 > 0)[0]
+    u = np.where(p.f0 <= 0)[0]
+    edc = p.edc.copy()
+    bad = v[[0, len(v) // 2, -1]]  # onset, middle, offset
+    edc[bad[0]] = 0.0
+    edc[bad[1:]] = 1e-20
+    eenv = llsm.encode(replace(p, edc=edc), FS)[1][:, llsm.SRC_SLICES["eenv"]]
+    n = llsm.EENV_CHANNELS * llsm.EENV_HARMONICS
+    mag = np.hypot(eenv[:, :n], eenv[:, n:])
+    assert np.isfinite(eenv).all() and mag.max() <= llsm.EENV_MAX_DEPTH + 1e-9
+    assert (mag[bad[0]] == 0).all()
+    # unvoiced frames only interpolate between voiced neighbours
+    ref = llsm.encode(p, FS)[1][:, llsm.SRC_SLICES["eenv"]]
+    assert np.abs(eenv[u] - ref[u]).max() <= 2 * llsm.EENV_MAX_DEPTH
 
 
 def test_lf_table_accuracy() -> None:

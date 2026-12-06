@@ -58,6 +58,7 @@ MAXNHAR = 400
 LIP_RADIUS = 1.5
 RD_RANGE = (0.02, 3.0)
 EENV_MAX_DEPTH = 1.5
+EDC_EPS = 1e-12  # edc at or below this -> no modulation (z = 0)
 MIN_PHASE_NORM = 0.3
 # libllsm2 subtracts LOG2IN(LOGRESBIAS) from PSDRES at synthesis (LOGRESBIAS = 0.375)
 PSDRES_BIAS_DB = 0.375 / np.log(10) * 10
@@ -338,6 +339,21 @@ def decode_phase(
     return psi
 
 
+def encode_eenv(edc: np.ndarray, ampl: np.ndarray, phse: np.ndarray) -> np.ndarray:
+    """Modulation depth z = ampl/edc e^{j phse}, (T, 2*C*E) as (real, imag).
+
+    edc and eenv use different analysis windows, so edc can be ~0 at onsets or
+    digital silence; such channels get z=0 and |z| is clipped to EENV_MAX_DEPTH
+    (phase kept) before interp_unvoiced can spread outliers.
+    """
+    c, e = EENV_CHANNELS, EENV_HARMONICS
+    dc = edc[:, :c, None]
+    ratio = np.where(dc > EDC_EPS, ampl[:, :c, :e] / np.maximum(dc, EDC_EPS), 0.0)
+    z = np.clip(ratio, -EENV_MAX_DEPTH, EENV_MAX_DEPTH) * np.exp(1j * phse[:, :c, :e])
+    z = z.reshape(len(z), -1)
+    return np.concatenate([z.real, z.imag], 1)
+
+
 def encode(
     p: LLSMParams, fs: int, psdres_stats: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -354,11 +370,7 @@ def encode(
     psd = db2mc(_resize(p.psd, nspec), PSD_ORDER, fs)
     res = np.zeros_like(p.psd) if p.psdres is None else p.psdres
     psdres = db2mc(_resize(res, nspec), PSDRES_ORDER, fs)
-    c, e = EENV_CHANNELS, EENV_HARMONICS
-    edc = np.maximum(p.edc[:, :c, None], 1e-30)
-    z = p.eenv_ampl[:, :c, :e] / edc * np.exp(1j * p.eenv_phse[:, :c, :e])
-    z = z.reshape(len(z), -1)
-    eenv = interp_unvoiced(np.concatenate([z.real, z.imag], 1), vuv)
+    eenv = interp_unvoiced(encode_eenv(p.edc, p.eenv_ampl, p.eenv_phse), vuv)
     parts = [p.rd[:, None], phase, psd, psdres, eenv]
     if psdres_stats:
         parts.append(psdres_fluct_stats(decode_psdres(psdres, fs), fs))
