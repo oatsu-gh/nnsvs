@@ -19,3 +19,5 @@ vibrato_scale: 1.0
 force_fix_vuv: false
 subphone_features: coarse_coding
 relative_f0: false
+# Write float32 wav when the waveform peak is in (1, 10] (int16 cast breaks it)
+float_on_clip: false
