@@ -1,0 +1,15 @@
+# myconfig + early stopping on the dev total loss
+defaults:
+  - myconfig
+  - _self_
+
+early_stopping:
+  # epochs without dev loss improvement before stopping; null / 0 disables.
+  # Make it larger than the step_size of StepLR (20; lr drops can bring late improvements).
+  # nit-song070/dev-48k-llsm (myconfig, 100 epochs): best at epoch 43, the longest
+  # plateau before a new best was 10 epochs (30 -> 41, across the lr drop at 40).
+  patience: 30
+  # only an improvement larger than this counts
+  min_delta: 0.0
+  # write latest.pth from best_loss.pth at the end (recipes use latest.pth by default)
+  restore_best: true

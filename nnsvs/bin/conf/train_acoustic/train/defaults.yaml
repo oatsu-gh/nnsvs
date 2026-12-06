@@ -50,6 +50,16 @@ optim:
       gamma: 0.5
   clip_norm: 1.0
 
+# Early stopping on the dev total loss (the value used for best_loss.pth)
+early_stopping:
+  # epochs without improvement before stopping; null / 0 disables.
+  # Make it larger than the step_size of StepLR
+  patience: null
+  # only an improvement larger than this counts
+  min_delta: 0.0
+  # copy best_loss.pth to latest.pth at the end
+  restore_best: false
+
 resume:
   checkpoint:
   load_optimizer: false

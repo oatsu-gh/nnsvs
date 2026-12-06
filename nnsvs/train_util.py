@@ -663,12 +663,28 @@ class EarlyStopping:
         min_delta (float): Only an improvement larger than this counts.
     """
 
-    def __init__(self, patience: int | None = None, min_delta: float = 0.0) -> None:
+    def __init__(
+        self,
+        patience: int | None = None,
+        min_delta: float = 0.0,
+        restore_best: bool = False,
+    ) -> None:
         self.patience = patience or 0
         self.min_delta = min_delta
+        self.restore_best = restore_best
         self.best_loss = float("inf")
         self.best_epoch = 0
         self.num_bad_epochs = 0
+
+    @classmethod
+    def from_config(cls, train_config: DictConfig) -> EarlyStopping:
+        """Build from ``train.early_stopping`` (missing: disabled)."""
+        es = train_config.get("early_stopping") or {}
+        return cls(
+            es.get("patience"),
+            es.get("min_delta", 0.0),
+            es.get("restore_best", False),
+        )
 
     @property
     def enabled(self) -> bool:
@@ -683,6 +699,33 @@ class EarlyStopping:
         else:
             self.num_bad_epochs += 1
         return self.enabled and self.num_bad_epochs >= self.patience
+
+    def sync(self, should_stop: bool, device: torch.device) -> bool:
+        """DDP: follow rank 0 (dev loss differs between ranks; rank 0 saves best_loss.pth)."""
+        if not (self.enabled and dist.is_initialized()):
+            return should_stop
+        flag = torch.tensor(int(should_stop), device=device)
+        dist.broadcast(flag, src=0)
+        return bool(flag.item())
+
+    def finish(
+        self,
+        logger: logging.Logger,
+        out_dir: Path,
+        stop_epoch: int,
+        best_epoch: int,
+        writer: SummaryWriter | None,
+    ) -> None:
+        """Call after saving the final checkpoint: restore best to latest.pth and log."""
+        is_main = not dist.is_initialized() or dist.get_rank() == 0
+        if self.restore_best and best_epoch > 0 and is_main:
+            shutil.copyfile(out_dir / "best_loss.pth", out_dir / "latest.pth")
+            logger.info(
+                "Restored the best checkpoint (epoch %s) to latest.pth", best_epoch
+            )
+        if writer is not None:
+            writer.add_scalar("EarlyStopping/stop_epoch", stop_epoch, stop_epoch)
+            writer.add_scalar("EarlyStopping/best_epoch", best_epoch, stop_epoch)
 
 
 def optimizer_step(optimizer: Optimizer, loss: torch.Tensor) -> None:

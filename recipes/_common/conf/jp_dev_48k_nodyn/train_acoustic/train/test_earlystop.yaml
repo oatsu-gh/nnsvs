@@ -1,0 +1,15 @@
+# test + early stopping (smoke test) on the dev total loss
+defaults:
+  - test
+  - _self_
+
+# more than the stop epoch (2) so that the smoke test shows the early stop
+nepochs: 5
+
+early_stopping:
+  # small enough to trigger within a smoke test; null / 0 disables.
+  patience: 1
+  # a large min_delta makes the stop deterministic (at epoch 2)
+  min_delta: 1.0
+  # write latest.pth from best_loss.pth at the end (recipes use latest.pth by default)
+  restore_best: true

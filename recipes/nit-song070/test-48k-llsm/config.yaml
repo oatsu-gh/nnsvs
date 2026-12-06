@@ -55,7 +55,7 @@ duration_train: test_earlystop
 duration_data: test
 
 acoustic_model: acoustic_nnsvs_llsm_test
-acoustic_train: test
+acoustic_train: test_earlystop
 acoustic_data: test_llsm
 
 postfilter_model: postfilter_mgc_test

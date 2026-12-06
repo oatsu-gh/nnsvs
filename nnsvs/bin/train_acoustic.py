@@ -25,6 +25,7 @@ from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu, mdn_loss
 from nnsvs.multistream import split_streams
 from nnsvs.svs import load_vocoder
 from nnsvs.train_util import (
+    EarlyStopping,
     Model,
     check_resf0_config,
     collate_fn_default,
@@ -322,6 +323,12 @@ def train_loop(
     out_dir = Path(to_absolute_path(config.train.out_dir))
     best_dev_loss = torch.finfo(torch.float32).max
     last_dev_loss = torch.finfo(torch.float32).max
+    best_epoch = 0
+    # Monitors the dev total loss (ave. of train_step's loss: feature loss over all
+    # streams + pitch_reg_weight * pitch reg. loss), the same value as best_loss.pth.
+    # NOTE: patience should be larger than the step_size of StepLR
+    early_stopping = EarlyStopping.from_config(config.train)
+    should_stop = False
 
     in_lf0_idx = config.data.in_lf0_idx
     in_rest_idx = config.data.in_rest_idx
@@ -354,6 +361,7 @@ def train_loop(
         from tqdm.auto import tqdm
 
     train_iter = 1
+    epoch = 0
     for epoch in tqdm(
         range(1, config.train.nepochs + 1), desc="Epochs", colour="green"
     ):
@@ -467,8 +475,10 @@ def train_loop(
 
             if not train:
                 last_dev_loss = ave_loss
+                should_stop = early_stopping.step(ave_loss, epoch)
             if not train and ave_loss < best_dev_loss:
                 best_dev_loss = ave_loss
+                best_epoch = epoch
                 save_checkpoint(
                     logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=True
                 )
@@ -479,10 +489,18 @@ def train_loop(
                 logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=False
             )
 
-    save_checkpoint(
-        logger, out_dir, model, optimizer, lr_scheduler, config.train.nepochs
-    )
-    logger.info("The best loss was %s", best_dev_loss)
+        should_stop = early_stopping.sync(should_stop, device)
+        if should_stop:
+            logger.info(
+                "Early stopping at epoch %s (no improvement for %s epochs)",
+                epoch,
+                early_stopping.patience,
+            )
+            break
+
+    save_checkpoint(logger, out_dir, model, optimizer, lr_scheduler, epoch)
+    early_stopping.finish(logger, out_dir, epoch, best_epoch, writer)
+    logger.info("The best loss was %s at epoch %s", best_dev_loss, best_epoch)
     if use_mlflow:
         mlflow.log_metric("best_dev_loss", best_dev_loss, step=epoch)
         mlflow.log_artifacts(str(out_dir))

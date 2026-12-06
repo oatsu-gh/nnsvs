@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import torch
@@ -7,6 +8,7 @@ from omegaconf import OmegaConf
 from torch import nn
 
 from nnsvs.bin import train as train_mod
+from nnsvs.bin import train_acoustic as train_acoustic_mod
 from nnsvs.train_util import EarlyStopping
 
 
@@ -45,6 +47,7 @@ def _run_train_loop(
     monkeypatch: pytest.MonkeyPatch,
     dev_losses: list[float],
     early_stopping: dict | None,
+    mod: ModuleType = train_mod,
 ) -> tuple[int, float]:
     """Run train_loop with a fake train_step; the model weight is set to the epoch."""
     model = nn.Linear(1, 1, bias=False)
@@ -60,7 +63,7 @@ def _run_train_loop(
         state["dev_calls"] += 1
         return torch.tensor(loss), {}
 
-    monkeypatch.setattr(train_mod, "train_step", fake_train_step)
+    monkeypatch.setattr(mod, "train_step", fake_train_step)
     train_config: dict = {
         "out_dir": str(tmp_path),
         "nepochs": len(dev_losses),
@@ -73,21 +76,37 @@ def _run_train_loop(
     config = OmegaConf.create(
         {"train": train_config, "model": {"stream_weights": None, "stream_sizes": None}}
     )
+    extra: dict = {}
+    if mod is train_acoustic_mod:
+        monkeypatch.setattr(mod, "eval_model", lambda *args, **kwargs: None)
+        train_config.update(
+            pitch_reg_weight=0.0, max_num_eval_utts=1, pitch_reg_decay_size=1, optim={}
+        )
+        data_config = {"in_lf0_idx": 0, "in_rest_idx": 0, "use_world_codec": False}
+        config = OmegaConf.create(
+            {
+                "train": train_config,
+                "model": {"stream_weights": None},
+                "data": data_config,
+            }
+        )
+        extra["in_scaler"] = SimpleNamespace(min_=[0.0], scale_=[1.0])
     optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
     batch = (torch.zeros(1, 1, 1), torch.zeros(1, 1, 1), torch.tensor([1]))
-    train_mod.train_loop(
+    mod.train_loop(
         config=config,
         logger=logging.getLogger("test"),
         device=torch.device("cpu"),
-        model=model,  # ty: ignore[invalid-argument-type]
+        model=model,
         optimizer=optimizer,
         lr_scheduler=torch.optim.lr_scheduler.StepLR(optimizer, step_size=100),
         grad_scaler=None,
-        data_loaders={"train_no_dev": [batch], "dev": [batch]},  # ty: ignore[invalid-argument-type]
+        data_loaders={"train_no_dev": [batch], "dev": [batch]},
         samplers={"train_no_dev": None, "dev": None},
         writer=None,
-        out_scaler=None,  # ty: ignore[invalid-argument-type]
+        out_scaler=None,
         use_mlflow=False,
+        **extra,
     )
     latest = torch.load(tmp_path / "latest.pth")["state_dict"]["weight"].item()
     return state["epoch"], latest
@@ -114,4 +133,26 @@ def test_train_loop_no_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 def test_train_loop_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     dev_losses = [3.0, 2.0, 1.0, 1.5, 1.2, 1.1, 1.3]
     num_epochs, latest = _run_train_loop(tmp_path, monkeypatch, dev_losses, None)
+    assert (num_epochs, latest) == (7, 7.0)
+
+
+def test_train_acoustic_loop_restore_best(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev_losses = [3.0, 2.0, 1.0, 1.5, 1.2, 1.1, 1.3, 0.5, 0.6]
+    es = {"patience": 3, "min_delta": 0.0, "restore_best": True}
+    num_epochs, latest = _run_train_loop(
+        tmp_path, monkeypatch, dev_losses, es, mod=train_acoustic_mod
+    )
+    assert (num_epochs, latest) == (6, 3.0)
+    assert (tmp_path / "epoch0006.pth").exists()
+
+
+def test_train_acoustic_loop_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev_losses = [3.0, 2.0, 1.0, 1.5, 1.2, 1.1, 1.3]
+    num_epochs, latest = _run_train_loop(
+        tmp_path, monkeypatch, dev_losses, None, mod=train_acoustic_mod
+    )
     assert (num_epochs, latest) == (7, 7.0)

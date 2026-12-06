@@ -55,7 +55,7 @@ duration_train: myconfig_earlystop
 duration_data: myconfig
 
 acoustic_model: acoustic_nnsvs_llsm_multi_ar_f0
-acoustic_train: myconfig
+acoustic_train: myconfig_earlystop
 acoustic_data: llsm_nit-song070
 
 # NOTE: the post-filter (stages 7-8) is not supported for llsm

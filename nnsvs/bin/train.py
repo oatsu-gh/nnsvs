@@ -1,6 +1,5 @@
 import contextlib
 import logging
-import shutil
 from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
@@ -184,11 +183,7 @@ def train_loop(
     last_dev_loss = torch.finfo(torch.float32).max
     best_epoch = 0
     # NOTE: patience should be larger than the step_size of StepLR
-    es_config = config.train.get("early_stopping") or {}
-    early_stopping = EarlyStopping(
-        es_config.get("patience"), es_config.get("min_delta", 0.0)
-    )
-    restore_best = es_config.get("restore_best", False)
+    early_stopping = EarlyStopping.from_config(config.train)
     should_stop = False
 
     if "feats_criterion" not in config.train:
@@ -296,11 +291,7 @@ def train_loop(
                 logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=False
             )
 
-        if early_stopping.enabled and dist.is_initialized():
-            # dev loss differs between ranks; follow rank 0 (which saves best_loss.pth)
-            flag = torch.tensor(int(should_stop), device=device)
-            dist.broadcast(flag, src=0)
-            should_stop = bool(flag.item())
+        should_stop = early_stopping.sync(should_stop, device)
         if should_stop:
             logger.info(
                 "Early stopping at epoch %s (no improvement for %s epochs)",
@@ -310,13 +301,7 @@ def train_loop(
             break
 
     save_checkpoint(logger, out_dir, model, optimizer, lr_scheduler, epoch)
-    is_main = not dist.is_initialized() or dist.get_rank() == 0
-    if restore_best and best_epoch > 0 and is_main:
-        shutil.copyfile(out_dir / "best_loss.pth", out_dir / "latest.pth")
-        logger.info("Restored the best checkpoint (epoch %s) to latest.pth", best_epoch)
-    if writer is not None:
-        writer.add_scalar("EarlyStopping/stop_epoch", epoch, epoch)
-        writer.add_scalar("EarlyStopping/best_epoch", best_epoch, epoch)
+    early_stopping.finish(logger, out_dir, epoch, best_epoch, writer)
     logger.info("The best loss was %s at epoch %s", best_dev_loss, best_epoch)
     if use_mlflow:
         mlflow.log_metric("best_dev_loss", best_dev_loss, step=epoch)
