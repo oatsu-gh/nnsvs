@@ -28,6 +28,13 @@ do
         acoustic.trajectory_smoothing_cutoff=${trajectory_smoothing_cutoff}
 done
 
+# NOTE: llsm has no learned post-filter (out_postfilter is not dumped)
+if [[ ${acoustic_features} == *"llsm"* ]]; then
+    feat_types="timelag duration acoustic"
+else
+    feat_types="timelag duration acoustic postfilter"
+fi
+
 # Compute normalization stats for each input/output
 mkdir -p $dump_norm_dir
 for inout in "in" "out"; do
@@ -36,7 +43,7 @@ for inout in "in" "out"; do
     else
         scaler_class="sklearn.preprocessing.StandardScaler"
     fi
-    for typ in timelag duration acoustic postfilter;
+    for typ in $feat_types;
     do
         if [ ! -d $dump_org_dir/$train_set/${inout}_${typ} ]; then
             continue
@@ -63,7 +70,7 @@ done
 # apply normalization
 for s in ${datasets[@]}; do
     for inout in "in" "out"; do
-        for typ in timelag duration acoustic postfilter;
+        for typ in $feat_types;
         do
             if [ -e $dump_org_dir/${inout}_${typ}_scaler.joblib ]; then
                 xrun nnsvs-preprocess-normalize in_dir=$dump_org_dir/$s/${inout}_${typ}/ \

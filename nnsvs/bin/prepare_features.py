@@ -57,7 +57,7 @@ def _prepare_duration_feature(
 def _prepare_acoustic_feature(
     in_acoustic_root: str,
     out_acoustic_root: str,
-    out_postfilter_root: str,
+    out_postfilter_root: str | None,
     in_acoustic: FileSourceDataset,
     out_acoustic: FileSourceDataset,
     idx: int,
@@ -71,11 +71,12 @@ def _prepare_acoustic_feature(
     xpath = join(in_acoustic_root, name + "-feats.npy")
     ypath = join(out_acoustic_root, name + "-feats.npy")
     wpath = join(out_acoustic_root, name + "-wave.npy")
-    pfpath = join(out_postfilter_root, name + "-feats.npy")
     np.save(xpath, x, allow_pickle=False)
     np.save(ypath, y, allow_pickle=False)
     np.save(wpath, wave, allow_pickle=False)
-    np.save(pfpath, y_pf, allow_pickle=False)
+    if out_postfilter_root is not None:
+        pfpath = join(out_postfilter_root, name + "-feats.npy")
+        np.save(pfpath, y_pf, allow_pickle=False)
 
 
 @hydra.main(config_path="conf/prepare_features", config_name="config")
@@ -240,7 +241,9 @@ def my_app(config: DictConfig) -> None:
     out_duration_root = join(out_dir, "out_duration")
     in_acoustic_root = join(out_dir, "in_acoustic")
     out_acoustic_root = join(out_dir, "out_acoustic")
-    out_postfilter_root = join(out_dir, "out_postfilter")
+    # NOTE: llsm has no learned post-filter; out_postfilter would equal out_acoustic
+    is_llsm = config.acoustic.feature_type == "llsm"
+    out_postfilter_root = None if is_llsm else join(out_dir, "out_postfilter")
 
     for d in [
         in_timelag_root,
@@ -249,7 +252,7 @@ def my_app(config: DictConfig) -> None:
         out_duration_root,
         in_acoustic_root,
         out_acoustic_root,
-        out_postfilter_root,
+        *([] if out_postfilter_root is None else [out_postfilter_root]),
     ]:
         if not os.path.exists(d):
             logger.info("mkdirs: %s", format(d))
@@ -296,7 +299,9 @@ def my_app(config: DictConfig) -> None:
     # Save features for acoustic model
     if config.acoustic.enabled:
         logger.info("Acoustic linguistic feature dim: %s", str(in_acoustic[0].shape[1]))
-        logger.info("Acoustic feature dim: %s", str(out_acoustic[0][0].shape[1]))
+        # NOTE: out_acoustic[0] runs the whole analysis again (slow for llsm)
+        if not is_llsm:
+            logger.info("Acoustic feature dim: %s", str(out_acoustic[0][0].shape[1]))
         with ProcessPoolExecutor(max_workers=config.max_workers) as executor:
             futures = [
                 executor.submit(
