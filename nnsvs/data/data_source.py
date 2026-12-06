@@ -944,6 +944,7 @@ class LLSMAcousticSource(FileDataSource):
             "hnr": llsm.hnr_w4k(x, f0, fs, self.frame_period),
             "phones": phones.astype(str),
             "core": llsm.core_mask(phones),
+            "fric": llsm.fricative_tail_mask(phones),
             "semitones": 12 * np.log2(f0[both] / score[both]),
         }
 

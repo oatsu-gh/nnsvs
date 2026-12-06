@@ -887,6 +887,7 @@ VOWELS = frozenset("aiueoN")
 UPPER_VOWELS = frozenset("AIUEO")  # devoiced vowels: always unvoiced
 VOICED_CONSONANTS = frozenset({"m", "n", "r", "g", "b", "d", "z", "j", "w", "y"})
 UNVOICED_CONSONANTS = frozenset({"s", "sh", "k", "t", "ts", "ch", "h", "f", "p"})
+FRICATIVES = frozenset({"s", "sh", "ts", "ch"})
 VUV_EDGE = 3  # frames dropped at both ends of a phone for the "core" statistics
 HNR_BAND_HZ = 4000
 
@@ -1024,6 +1025,66 @@ def fit_vuv_threshold(
         k: float(100 * v[m].mean()) if m.any() else float("nan") for k, m in g.items()
     }
     return th, rates
+
+
+def fricative_tail_mask(
+    phones: np.ndarray, lo: float = 0.5, hi: float = 0.9, min_len: int = 8
+) -> np.ndarray:
+    """Frames at ``lo``-``hi`` of each fricative / affricate (s sh ts ch) run.
+
+    Runs shorter than ``min_len`` frames are skipped. The head is excluded since
+    the preceding voiced vowel may leak into it.
+    """
+    mask = np.zeros(len(phones), bool)
+    if len(phones) == 0:
+        return mask
+    fric = np.isin(phones, list(FRICATIVES))
+    b = np.flatnonzero(np.r_[True, phones[1:] != phones[:-1], True])
+    for s, e in itertools.pairwise(b):
+        if fric[s] and e - s >= min_len:
+            mask[int(s + lo * (e - s)) : int(np.ceil(s + hi * (e - s)))] = True
+    return mask
+
+
+def eer_threshold(pos: np.ndarray, neg: np.ndarray) -> float:
+    """Threshold minimising (pos rate <= th + neg rate > th) / 2 (balanced error)."""
+    q = np.linspace(0, 100, 201)
+    cand = np.unique(np.concatenate([np.percentile(pos, q), np.percentile(neg, q)]))
+    fnr = np.searchsorted(np.sort(pos), cand, "right") / len(pos)
+    fpr = 1 - np.searchsorted(np.sort(neg), cand, "right") / len(neg)
+    return float(cand[np.argmin(fnr + fpr)])
+
+
+def fit_vuv_threshold_eer(
+    hnr: np.ndarray,
+    voiced: np.ndarray,
+    phones: np.ndarray,
+    core: np.ndarray,
+    fric: np.ndarray,
+    min_unvoiced: int = 200,
+) -> float:
+    """Balanced-error threshold between voiced vowel cores and fricative tails.
+
+    ``fric`` (``fricative_tail_mask``) frames are used whether or not harvest finds
+    them voiced. NaN if either group has too few frames.
+    """
+    ok = np.isfinite(hnr)
+    pos = hnr[phone_group(phones)["vowel"] & core & voiced & ok]
+    neg = hnr[fric & ok]
+    if len(pos) == 0 or len(neg) < min_unvoiced:
+        return float("nan")
+    return eer_threshold(pos, neg)
+
+
+def group_voiced_rates(
+    hnr: np.ndarray, voiced: np.ndarray, phones: np.ndarray, threshold: float
+) -> dict[str, float]:
+    """Voiced rate (%) of each phoneme group for the HNR threshold."""
+    v = voiced & np.isfinite(hnr) & (hnr >= threshold)
+    return {
+        k: float(100 * v[m].mean()) if m.any() else float("nan")
+        for k, m in phone_group(phones).items()
+    }
 
 
 def fit_f0_margin(

@@ -95,3 +95,24 @@ def test_fit_without_voiced_vowel() -> None:
     )
     assert np.isnan(th) and np.isnan(rates["vowel"])
     assert llsm.fit_f0_margin(np.array([])) == (6, 2)
+
+
+def test_fricative_tail_mask() -> None:
+    phones = np.array(["a"] * 3 + ["sh"] * 10 + ["a"] * 3 + ["s"] * 4, dtype=object)
+    m = llsm.fricative_tail_mask(phones)
+    assert np.flatnonzero(m).tolist() == list(range(8, 12))  # 50-90 % of 10 frames
+
+
+def test_fit_threshold_eer() -> None:
+    rng = np.random.default_rng(0)
+    n = 3000
+    hnr = np.r_[rng.normal(30, 5, n), rng.normal(-5, 5, n)]
+    phones = np.array(["a"] * n + ["s"] * n, dtype=object)
+    voiced = np.r_[np.ones(n, bool), np.zeros(n, bool)]
+    core = np.r_[np.ones(n, bool), np.zeros(n, bool)]
+    fric = ~core
+    th = llsm.fit_vuv_threshold_eer(hnr, voiced, phones, core, fric)
+    assert 10 < th < 15  # between the groups (equal-std midpoint 12.5)
+    assert np.isnan(llsm.fit_vuv_threshold_eer(hnr, voiced, phones, core, fric & False))
+    rates = llsm.group_voiced_rates(hnr, voiced | fric, phones, th)
+    assert rates["vowel"] > 95 and rates["unvoiced_consonant"] < 5
