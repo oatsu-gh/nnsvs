@@ -654,6 +654,37 @@ def save_checkpoint(
         shutil.copyfile(path, out_dir / f"latest{postfix}.pth")
 
 
+class EarlyStopping:
+    """Stop training when the dev loss has not improved for ``patience`` epochs.
+
+    Args:
+        patience (int | None): Number of epochs without improvement before
+            stopping. ``None`` or ``0`` disables early stopping.
+        min_delta (float): Only an improvement larger than this counts.
+    """
+
+    def __init__(self, patience: int | None = None, min_delta: float = 0.0) -> None:
+        self.patience = patience or 0
+        self.min_delta = min_delta
+        self.best_loss = float("inf")
+        self.best_epoch = 0
+        self.num_bad_epochs = 0
+
+    @property
+    def enabled(self) -> bool:
+        return self.patience > 0
+
+    def step(self, loss: float, epoch: int) -> bool:
+        """Update with the dev loss of ``epoch`` and return True if training should stop."""
+        if loss < self.best_loss - self.min_delta:
+            self.best_loss = loss
+            self.best_epoch = epoch
+            self.num_bad_epochs = 0
+        else:
+            self.num_bad_epochs += 1
+        return self.enabled and self.num_bad_epochs >= self.patience
+
+
 def optimizer_step(optimizer: Optimizer, loss: torch.Tensor) -> None:
     """``step()``, or ``step_func(loss)`` for Polyak step-size optimizers."""
     if hasattr(optimizer, "step_func"):

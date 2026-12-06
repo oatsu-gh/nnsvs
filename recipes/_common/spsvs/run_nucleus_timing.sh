@@ -2,7 +2,8 @@
 # Prepare data for and train the nucleus timing model (replaces timelag + duration).
 # Run from a recipe directory after stage 0 (data/acoustic/label_phone_{score,align}):
 #   bash ../../_common/spsvs/run_nucleus_timing.sh [extra train.py overrides]
-# Uses conf/train/nucleus_timing/{model,train,data}. Set CUDA_VISIBLE_DEVICES= for CPU.
+# Uses conf/train/nucleus_timing/{model,train,data}; train config: nucleus_timing_train
+# in config.yaml (default myconfig_earlystop). Set CUDA_VISIBLE_DEVICES= for CPU.
 # Default: Laplace regression with log consonant durations. The old MDN setup:
 #   nucleus_timing_model: nucleus_timing_vp_mdn and nucleus_timing_linear_consonant: true
 #   in config.yaml (train.feats_criterion is ignored by MDN models).
@@ -24,7 +25,7 @@ python "$NNSVS_ROOT/nnsvs/bin/prepare_nucleus_timing.py" \
     $([ "${nucleus_timing_linear_consonant:-false}" = true ] && echo --linear_consonant)
 
 python "$NNSVS_ROOT/nnsvs/bin/train.py" --config-dir conf/train/nucleus_timing \
-    model=$model train=myconfig data=myconfig \
+    model=$model train=${nucleus_timing_train:-myconfig_earlystop} data=myconfig \
     data.train_no_dev.in_dir=$dump_norm_dir/train_no_dev/in_nucleus_timing/ \
     data.train_no_dev.out_dir=$dump_norm_dir/train_no_dev/out_nucleus_timing/ \
     data.dev.in_dir=$dump_norm_dir/dev/in_nucleus_timing/ \
