@@ -8,6 +8,10 @@ dev:
   in_dir:
   out_dir:
 
+# hed file. Used to set/check in_ph_start_idx and in_ph_end_idx of
+# phoneme embedding (embed_dim) automatically
+question_path:
+
 # data loader
 num_workers: 2
 batch_size: 8

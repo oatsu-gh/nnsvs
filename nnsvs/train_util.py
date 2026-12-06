@@ -52,6 +52,7 @@ from nnsvs.multistream import (
     select_streams,
     split_streams,
 )
+from nnsvs.phoneme_embedding import check_phoneme_one_hot, resolve_in_ph_indices
 from nnsvs.pitch import lowpass_filter, note_segments
 from nnsvs.util import (
     MinMaxScaler,
@@ -786,6 +787,13 @@ def setup(
     else:
         grad_scaler = None
 
+    # Phoneme embedding: check/resolve in_ph_start_idx and in_ph_end_idx with hed
+    ph_range = resolve_in_ph_indices(
+        config.model, config.data.get("question_path"), logger
+    )
+    if ph_range is not None:
+        check_phoneme_one_hot(config.data, *ph_range, logger)
+
     # Model
     model = hydra.utils.instantiate(config.model.netG).to(device)
     logger.info(model)
@@ -930,6 +938,13 @@ def setup_gan(
         grad_scaler = GradScaler("cuda")
     else:
         grad_scaler = None
+
+    # Phoneme embedding: check/resolve in_ph_start_idx and in_ph_end_idx with hed
+    ph_range = resolve_in_ph_indices(
+        config.model, config.data.get("question_path"), logger
+    )
+    if ph_range is not None:
+        check_phoneme_one_hot(config.data, *ph_range, logger)
 
     # Model G
     netG = hydra.utils.instantiate(config.model.netG).to(device)
