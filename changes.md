@@ -25,7 +25,7 @@
 | ⚠   | wavehax 推論の F0 を無声区間で 0 にする | 71bfbc9 | `predict_waveform` の wavehax 分岐が連続 F0 を渡しており、学習 (`use_continuous_f0: false`、無声は 0) と食い違っていた。vuv < `vuv_threshold` を 0 にする。WORLD 特徴量でも同じで、**既存の wavehax checkpoint の合成結果が変わる** |
 | ⚠   | llsm encode の eenv 比 (eenv_ampl/edc) を発散させない | 667eb14 | edc (矩形 2 周期) と eenv (blackman 4 周期) の窓の違いで、onset/offset や無音の有声フレームで edc≈0 となり比が最大 4e15 に発散し、`interp_unvoiced` で無声区間に広がっていた。edc ≤ 1e-12 は z=0、|z| は位相を保って `EENV_MAX_DEPTH` (1.5) に clip してから補間する。decode は従来どおり。**dev-48k-llsm は re-dump・scaler 再計算・再学習が必要** |
 | ⚠   | llsm の hmc / phase の解析を、20 Hz 平滑化後の f0 (目標 lf0 と同じもの) で行う | 244903e | 従来は平滑化前の refined f0 で解析しており、往復で nhar 一致率が nit 71 % / ritsu 87 %、phase 誤差が最大 2.0 だった。揃えると一致率 100 %、phase 誤差 1e-16。mel LSD の悪化は +0.03 dB 以下。差の大きいフレームは f0 スパイクで、平滑化後の方が頑健 (`.temp/f0_align/gap_report.md`)。**re-dump が必要** |
-| ⚠   | llsm `encode_phase` が全無声の発話で落ちない | 8e67a8a | 倍音列のない psi (幅 0) で ValueError になっていた。位相 0 のまま返す |
+| ⚠   | llsm `encode_phase` が全無声の発話で落ちない | b1a96ce | 倍音列のない psi (幅 0) で ValueError になっていた。位相 0 のまま返す |
 | ⚠   | llsm の stage 1 で `out_postfilter` を作らない | 4229818 | llsm の `out_postfilter` は `out_acoustic` と同じ内容で、postfilter も llsm 非対応のため未使用だった。`prepare_features.py` は llsm のとき `out_postfilter` を保存せず、次元の log 用に 1 曲目を再解析する処理も省く。`feature_generation.sh` は llsm のとき postfilter の scaler 計算と正規化を省く。`out_acoustic` の `-wave.npy` (wavehax の学習に必要) は従来どおり |
 
 ## 2. 追加機能
