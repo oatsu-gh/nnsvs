@@ -1010,11 +1010,15 @@ def fit_vuv_threshold(
 
     Inputs are concatenated over utterances (``voiced``: harvest V/UV, ``core``:
     ``core_mask``). Also returns the voiced rate (%) of each phoneme group at the
-    threshold; ``upper_vowel`` is measured before it is forced unvoiced.
+    threshold; ``upper_vowel`` is measured before it is forced unvoiced. Without
+    any voiced vowel-core frame the threshold is NaN (no V/UV decision by HNR).
     """
     g = phone_group(phones)
     ok = voiced & np.isfinite(hnr)
-    th = float(np.percentile(hnr[g["vowel"] & core & ok], 100 - percentile))
+    vowel_core = hnr[g["vowel"] & core & ok]
+    if len(vowel_core) == 0:
+        return float("nan"), {k: float("nan") for k in g}
+    th = float(np.percentile(vowel_core, 100 - percentile))
     v = ok & (hnr >= th)
     rates = {
         k: float(100 * v[m].mean()) if m.any() else float("nan") for k, m in g.items()
@@ -1025,7 +1029,12 @@ def fit_vuv_threshold(
 def fit_f0_margin(
     semitones: np.ndarray, lo_pct: float = 0.1, hi_pct: float = 99.9, extra: float = 1
 ) -> tuple[int, int]:
-    """(below, above) search margins in semitones from F0 minus note pitch."""
+    """(below, above) search margins in semitones from F0 minus note pitch.
+
+    Falls back to the default (6, 2) without any voiced frame on a note.
+    """
+    if len(semitones) == 0:
+        return 6, 2
     lo = np.percentile(semitones, lo_pct)
     hi = np.percentile(semitones, hi_pct)
     return int(np.ceil(-lo + extra)), int(np.ceil(hi + extra))

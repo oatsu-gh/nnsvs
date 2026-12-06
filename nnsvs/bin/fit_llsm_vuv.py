@@ -6,6 +6,7 @@ writes ``acoustic.llsm_fit_json``, which ``prepare_features`` reads for
 """
 
 import json
+import logging
 from concurrent.futures import ProcessPoolExecutor
 
 import hydra
@@ -25,16 +26,18 @@ def _fit_one(source: FileSourceDataset, idx: int) -> dict[str, np.ndarray]:
     return source.file_data_source.fit_utterance(wav_path, label_path)
 
 
-def fit(
-    stats: list[dict[str, np.ndarray]], percentile: float
-) -> dict[str, float | list[int] | dict[str, float]]:
+def fit(stats: list[dict[str, np.ndarray]], percentile: float) -> dict[str, object]:
     cat = {k: np.concatenate([s[k] for s in stats]) for k in stats[0]}
     th, rates = llsm.fit_vuv_threshold(
         cat["hnr"], cat["voiced"], cat["phones"], cat["core"], percentile
     )
     margin = llsm.fit_f0_margin(cat["semitones"])
+    if np.isnan(th):
+        logging.getLogger("nnsvs").warning(
+            "no voiced vowel frames: V/UV is decided by harvest only"
+        )
     return {
-        "vuv_hnr_threshold": th,
+        "vuv_hnr_threshold": None if np.isnan(th) else th,
         "vuv_auto_percentile": percentile,
         "voiced_rate_percent": rates,  # upper_vowel is before it is forced unvoiced
         "f0_range_margin": list(margin),
@@ -42,6 +45,7 @@ def fit(
         "f0_semitone_percentiles": {
             str(q): float(np.percentile(cat["semitones"], q))
             for q in (0.1, 1, 5, 50, 95, 99, 99.9)
+            if len(cat["semitones"])
         },
         "num_utterances": len(stats),
     }

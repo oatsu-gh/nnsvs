@@ -86,3 +86,12 @@ def test_hnr_separates_harmonic_from_noise() -> None:
     n = len(x) // 240 + 1
     h = llsm.hnr_w4k(x, np.full(n, 200.0), fs)
     assert h[20:180].mean() > h[220:380].mean() + 10
+
+
+def test_fit_without_voiced_vowel() -> None:
+    phones = np.array(["a", "s"], dtype=object)
+    th, rates = llsm.fit_vuv_threshold(
+        np.zeros(2), np.zeros(2, bool), phones, np.ones(2, bool)
+    )
+    assert np.isnan(th) and np.isnan(rates["vowel"])
+    assert llsm.fit_f0_margin(np.array([])) == (6, 2)
