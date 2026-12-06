@@ -24,6 +24,7 @@
 | ⚠   | acoustic 学習 (`train_acoustic.py`) に early stopping を追加 | 380d104 | timing と同じ仕様 (`train.early_stopping`、既定 `defaults.yaml` は無効)。監視値は dev の総合 loss (全 stream の特徴量 loss + `pitch_reg_weight` × pitch 正則化 loss の平均、`best_loss.pth` と同じ値)。終了時の checkpoint は停止 epoch 名になる。`EarlyStopping` に `from_config` / `sync` (DDP) / `finish` (restore と tensorboard 記録) を追加し、`train.py` も同じ helper を使う (動作は同じ)。recipe conf に `train_acoustic/train/myconfig_earlystop` (patience 30) と `test_earlystop` (nepochs 5、patience 1、min_delta 1.0 で epoch 2 に停止) を追加し、nit-song070/dev-48k-llsm と test-48k-llsm の `acoustic_train` をこれにした。`train_postfilter.py` は対象外 |
 | ⚠   | wavehax 推論の F0 を無声区間で 0 にする | 71bfbc9 | `predict_waveform` の wavehax 分岐が連続 F0 を渡しており、学習 (`use_continuous_f0: false`、無声は 0) と食い違っていた。vuv < `vuv_threshold` を 0 にする。WORLD 特徴量でも同じで、**既存の wavehax checkpoint の合成結果が変わる** |
 | ⚠   | llsm encode の eenv 比 (eenv_ampl/edc) を発散させない | 667eb14 | edc (矩形 2 周期) と eenv (blackman 4 周期) の窓の違いで、onset/offset や無音の有声フレームで edc≈0 となり比が最大 4e15 に発散し、`interp_unvoiced` で無声区間に広がっていた。edc ≤ 1e-12 は z=0、|z| は位相を保って `EENV_MAX_DEPTH` (1.5) に clip してから補間する。decode は従来どおり。**dev-48k-llsm は re-dump・scaler 再計算・再学習が必要** |
+| ⚠   | llsm の stage 1 で `out_postfilter` を作らない | 4229818 | llsm の `out_postfilter` は `out_acoustic` と同じ内容で、postfilter も llsm 非対応のため未使用だった。`prepare_features.py` は llsm のとき `out_postfilter` を保存せず、次元の log 用に 1 曲目を再解析する処理も省く。`feature_generation.sh` は llsm のとき postfilter の scaler 計算と正規化を省く。`out_acoustic` の `-wave.npy` (wavehax の学習に必要) は従来どおり |
 
 ## 2. 追加機能
 
