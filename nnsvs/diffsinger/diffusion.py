@@ -101,8 +101,12 @@ class GaussianDiffusion(BaseModel):
                 scheduler_params = {"s": 0.008}
 
         if encoder is not None:
-            assert encoder.in_dim == in_dim, "encoder input dim must match in_dim"
-        assert out_dim == denoise_fn.in_dim, "denoise_fn input dim must match out_dim"
+            assert encoder.in_dim == in_dim, (
+                f"encoder.in_dim ({encoder.in_dim}) does not match in_dim ({in_dim})"
+            )
+        assert out_dim == denoise_fn.in_dim, (
+            f"denoise_fn.in_dim ({denoise_fn.in_dim}) does not match out_dim ({out_dim})"
+        )
 
         if pndm_speedup:
             raise NotImplementedError("pndm_speedup is not implemented yet")

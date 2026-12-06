@@ -82,6 +82,12 @@ def train_step(
     with autocast("cuda", enabled=grad_scaler is not None):
         pred_out_feats = netG(in_feats, lengths)
 
+    if out_feats.shape != pred_out_feats.shape:
+        raise ValueError(
+            f"Shape mismatch between out_feats ({out_feats.shape}) "
+            f"and pred_out_feats ({pred_out_feats.shape})"
+        )
+
     real_netD_in_feats = select_streams(
         out_feats, model_config.stream_sizes, adv_streams
     )

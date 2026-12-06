@@ -1127,7 +1127,7 @@ Please consider the following parameters in your model config:
     out_lf0_scale: {out_scaler.scale_[model.out_lf0_idx]}
 """
             )
-        raise ValueError("The model config has wrong configurations.")
+        raise ValueError("The model config has wrong resf0 configurations.")
 
     # Overwrite the parameters to the config
     for key in ["in_lf0_min", "in_lf0_max", "out_lf0_mean", "out_lf0_scale"]:

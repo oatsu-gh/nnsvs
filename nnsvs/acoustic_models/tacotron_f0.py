@@ -752,7 +752,9 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all(), (
+                "Input phoneme features must be one-hot encoded"
+            )
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         if isinstance(lengths, torch.Tensor):
