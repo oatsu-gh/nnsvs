@@ -1,6 +1,7 @@
 """Prepare input features for training neural vocoders"""
 
 import os
+import shutil
 from concurrent.futures import ProcessPoolExecutor
 from os.path import exists, islink, join
 
@@ -53,7 +54,12 @@ def _prepare_voc_features(
     # target waveform needs to be created in the same directory as the vocoder input features.
     save_wave_path = join(out_dir, utt_id + "-wave.npy")
     if (not exists(save_wave_path)) and (not islink(save_wave_path)):
-        os.symlink(join(in_dir, utt_id + "-wave.npy"), save_wave_path)
+        src = join(in_dir, utt_id + "-wave.npy")
+        if os.name == "nt":
+            # symlinks need admin rights on Windows
+            shutil.copy2(src, save_wave_path)
+        else:
+            os.symlink(src, save_wave_path)
 
 
 @hydra.main(config_path="conf/prepare_static_features", config_name="config")
