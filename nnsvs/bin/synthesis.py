@@ -136,7 +136,7 @@ def my_app(config: DictConfig) -> None:
     out_dir = to_absolute_path(config.out_dir)
     os.makedirs(out_dir, exist_ok=True)
     utt_ids = load_utt_list(to_absolute_path(config.utt_list))
-    float_on_clip = config.synthesis.get("float_on_clip", False)
+    float_on_clip = config.synthesis.get("float_on_clip", True)
     logger.info("Processes %s utterances...", len(utt_ids))
     for utt_id in tqdm(utt_ids, colour="green"):
         labels = hts.load(join(in_dir, f"{utt_id}.lab"))
