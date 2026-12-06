@@ -390,7 +390,7 @@ def encode(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Parameters -> (hmc (T, 60), src (T, 215 or 233)). lf0/vuv are left to the caller."""
     vuv = p.f0 > 0
-    nspec = p.vt.shape[1]
+    nspec = p.vt.shape[1] or NFFT // 2 + 1  # vt is (T, 0) when all-unvoiced
     hmc = np.zeros((len(p.f0), HMC_ORDER + 1))
     if vuv.any():
         h = p.vt[vuv] + source_lip_db(p.f0[vuv], p.rd[vuv], fs)

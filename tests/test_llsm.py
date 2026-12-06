@@ -234,3 +234,16 @@ def test_encode_phase_all_unvoiced() -> None:
     out = encode_phase(np.zeros((t, 0)), np.zeros(t, int), np.zeros(t, bool))
     assert out.shape == (t, 2 * (NUM_PHASE_HARMONICS - 1))
     assert np.isfinite(out).all()
+
+
+def test_encode_all_unvoiced() -> None:
+    """encode works on an utterance with no voiced frames."""
+    from nnsvs import llsm
+
+    fs = 48000
+    x = np.random.default_rng(0).standard_normal(fs // 4) * 0.01
+    t = len(x) // llsm._hop(fs, 5) + 1
+    p = llsm.analyze(x, np.zeros(t), fs, 5, refine=False)
+    hmc, src = llsm.encode(p, fs)
+    assert np.isfinite(hmc).all() and np.isfinite(src).all()
+    assert src.shape[1] == llsm.stream_sizes()[3]
