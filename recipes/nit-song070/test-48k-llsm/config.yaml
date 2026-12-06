@@ -47,11 +47,11 @@ base_dump_norm_dir:
 # *_data: data configs (e.g., batch size)
 
 timelag_model: timelag_test
-timelag_train: test
+timelag_train: test_earlystop
 timelag_data: test
 
 duration_model: duration_test
-duration_train: test
+duration_train: test_earlystop
 duration_data: test
 
 acoustic_model: acoustic_nnsvs_llsm_test
