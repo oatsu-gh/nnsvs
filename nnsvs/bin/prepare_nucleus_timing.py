@@ -45,6 +45,11 @@ def get_parser() -> argparse.ArgumentParser:
     p.add_argument("--allowed_range_rest", type=float, nargs=2, default=[-1000, 1000])
     p.add_argument("--no_offset_correction", action="store_true")
     p.add_argument("--frame_period", type=float, default=5)
+    p.add_argument(
+        "--linear_consonant",
+        action="store_true",
+        help="C targets are durations [ms] instead of log durations (old behavior)",
+    )
     return p
 
 
@@ -83,7 +88,7 @@ def main() -> None:
         g = g.copy()
         g[1:] -= delta
         end = float(score.end_times[-1])
-        y = extract_targets(s, g, end, note_indices, roles)
+        y = extract_targets(s, g, end, note_indices, roles, not args.linear_consonant)
         valid = np.ones(len(roles), dtype=bool)
         excl = 0
         for k, (a, n, b) in enumerate(notes):
@@ -118,6 +123,7 @@ def main() -> None:
         ],
         "global_median_vowel_lag_ms": global_median,
         "consonant_ratio_p95": float(np.percentile(ratio, 95)),
+        "log_consonant": not args.linear_consonant,
     }
     logger.info("role stats: %s", stats)
 

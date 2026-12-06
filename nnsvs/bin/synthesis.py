@@ -103,7 +103,8 @@ def my_app(config: DictConfig) -> None:
             config.synthesis.vocoder_type = "world"
 
     # Optional nucleus timing model that replaces timelag + duration, e.g.
-    # +nucleus_timing.exp_dir=exp/yoko/nucleus_timing_vp_mdn +nucleus_timing.tau=20
+    # +nucleus_timing.exp_dir=exp/yoko/nucleus_timing_vp_laplace +nucleus_timing.tau=20
+    # (tau: off by default; uses the Laplace / MDN std)
     # +nucleus_timing.point=top (MDN point estimate; default: mixture median)
     # +nucleus_timing.refine=true (second-stage note context refiner in
     # {exp_dir}/refine, trained by train_nucleus_refine.py; default: off)

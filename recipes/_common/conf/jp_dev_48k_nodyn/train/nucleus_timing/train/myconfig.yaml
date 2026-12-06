@@ -10,12 +10,13 @@ use_ddp: false
 
 # steps can either be specified by steps or epochs
 max_train_steps: -1
-nepochs: 200  # dev loss (MDN NLL) overfits after ~150 epochs
+nepochs: 200
 checkpoint_epoch_interval: 100
 
-# mse (mean squared error; l2 loss) or mae (mean absolute error; l1 loss)
+# laplace (Laplace NLL; model out_dim 2 = [mu, log b]; default),
+# mse (l2) or mae (l1; nucleus_timing_vp_l1)
 # NOTE: no effect for MDN models
-feats_criterion: mse
+feats_criterion: laplace
 
 stream_wise_loss: false
 use_detect_anomaly: false

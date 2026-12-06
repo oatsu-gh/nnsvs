@@ -1,4 +1,5 @@
-# Nucleus timing model with Laplace output [mu, log b]: use train.feats_criterion=laplace
+# Nucleus timing model (nnsvs/nucleus_timing.py; default): replaces timelag + duration
+# Laplace output [mu, log b], train.feats_criterion=laplace
 stream_sizes: [1]
 has_dynamic_features: [false]
 stream_weights: [1]

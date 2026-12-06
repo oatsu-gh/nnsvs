@@ -2,14 +2,15 @@
 
 Each phoneme has one target defined by its role in the note:
 
-* C (phonemes before the nucleus, e.g. consonants): duration [ms]
+* C (phonemes before the nucleus, e.g. consonants): log duration [log ms]
+  (``log_consonant``; duration [ms] for older data without it)
 * N (nucleus; the first vowel of the note, or the first phoneme of a note without
   vowels such as a rest): onset - score note onset [ms]
 * T (trailing phonemes after the nucleus): duration / (note segment end - nucleus
   onset), where the note segment ends at the start of the next note's first phoneme
 
-Targets are normalized role-wise (``role_stats``) so that a single (MDN) output
-dimension models all roles. The role is given to the model as a one-hot input.
+Targets are normalized role-wise (``role_stats``) so that a single output dimension
+(Laplace [mu, log b] by default, or MDN) models all roles. The role is given to the model as a one-hot input.
 Phoneme types are read from the context prefix of jp_dev-style labels (``v@`` ...).
 """
 
@@ -35,6 +36,7 @@ from nnsvs.nucleus_refine import note_features, refine_offsets
 
 ROLE_C, ROLE_N, ROLE_T = 0, 1, 2
 MS = 1e4  # 100 ns units per ms
+MIN_CONSONANT_MS = 1.0  # floor of C durations before log
 
 
 def get_roles(labels: hts.HTSLabelFile) -> tuple[list[int], np.ndarray]:
@@ -61,8 +63,9 @@ def extract_targets(
     end_time: float,
     note_indices: list[int],
     roles: np.ndarray,
+    log_consonant: bool = True,
 ) -> np.ndarray:
-    """Compute per-phoneme targets (ms / ms / fraction) from ground-truth timings.
+    """Compute per-phoneme targets (log ms / ms / fraction) from ground-truth timings.
 
     Args:
         score_starts: score start time of each phoneme (= note onset) [100 ns]
@@ -70,6 +73,7 @@ def extract_targets(
         end_time: end time of the utterance [100 ns]
         note_indices: note start indices
         roles: role of each phoneme
+        log_consonant: C targets are log durations [log ms] (False: durations [ms])
 
     """
     g = np.append(gt_starts, end_time).astype(np.float64)
@@ -78,6 +82,9 @@ def extract_targets(
         y[a:n] = np.diff(g[a : n + 1]) / MS
         y[n] = (g[n] - score_starts[n]) / MS
         y[n + 1 : b] = np.diff(g[n + 1 : b + 1]) / max(g[b] - g[n], 1.0)
+    if log_consonant:
+        c = roles == ROLE_C
+        y[c] = np.log(np.maximum(y[c], MIN_CONSONANT_MS))
     return y
 
 
@@ -108,7 +115,7 @@ def reconstruct_start_times(
     max_trailing_ratio: float = 0.9,
     frame_period: float = 5,
 ) -> np.ndarray:
-    """Convert per-phoneme values (see :func:`extract_targets`) to start times.
+    """Convert per-phoneme values (C in ms; see :func:`extract_targets`) to start times.
 
     Nucleus onset = note onset + N offset; C phonemes precede it with their
     durations; T phonemes split the span from the nucleus onset to the next note's
@@ -251,7 +258,7 @@ def predict_nucleus_values(
     """First-stage per-phoneme values (see :func:`extract_targets`).
 
     Returns:
-        values y (ms / ms / fraction), their std (None for plain regression) and the note
+        values y (C converted to ms / ms / fraction), their std (in the target domain) (None for plain regression) and the note
         pitch of each phoneme [semitones] (previous / current / next note)
 
     """
@@ -284,6 +291,8 @@ def predict_nucleus_values(
             sigma = 2**0.5 * log_b.exp().squeeze(0).cpu().numpy()[:, 0]
             sigma = sigma * np.sqrt(out_scaler.var_[0]) * std
     y = out_scaler.inverse_transform(mu.squeeze(0).cpu().numpy())[:, 0] * std + mean
+    if role_stats.get("log_consonant", False):  # exp(median of log) = median
+        y[roles == ROLE_C] = np.exp(y[roles == ROLE_C])
     return y, sigma, semitone
 
 
@@ -307,7 +316,8 @@ def predict_nucleus_timing(
     """Predict phoneme timings from score labels (replaces ``predict_timing``).
 
     Args:
-        role_stats: ``{"mean": [C, N, T], "std": [C, N, T]}`` of the raw targets
+        role_stats: ``{"mean": [C, N, T], "std": [C, N, T]}`` of the raw targets;
+            ``"log_consonant": true`` if C targets are log durations
         tau: std of the prior on N offsets [ms] centred on the score note onset
             (None: off). Needs an MDN or Laplace model.
         max_consonant_ratio: see :func:`reconstruct_start_times`

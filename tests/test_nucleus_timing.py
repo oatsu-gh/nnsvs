@@ -50,11 +50,14 @@ def test_round_trip() -> None:
     score, gt = _labels(gt=False), _labels(gt=True)
     s, g = np.asarray(score.start_times), np.asarray(gt.start_times)
     note_indices, roles = get_roles(score)
-    y = extract_targets(s, g, END * F, note_indices, roles)
+    y = extract_targets(s, g, END * F, note_indices, roles, log_consonant=False)
     assert y[2] == 20.0  # N offset [ms]
     assert y[1] == 80.0  # C duration [ms]
     rec = reconstruct_start_times(s, END * F, note_indices, roles, y)
     np.testing.assert_array_equal(rec, g)
+    y_log = extract_targets(s, g, END * F, note_indices, roles)  # C: log ms
+    np.testing.assert_allclose(np.exp(y_log[roles == ROLE_C]), y[roles == ROLE_C])
+    np.testing.assert_array_equal(y_log[roles != ROLE_C], y[roles != ROLE_C])
 
 
 def test_constraints() -> None:

@@ -1,4 +1,4 @@
-# Nucleus timing model (nnsvs/nucleus_timing.py): replaces timelag + duration
+# Nucleus timing model with a 4-component MDN output (old default)
 stream_sizes: [1]
 has_dynamic_features: [false]
 stream_weights: [1]
