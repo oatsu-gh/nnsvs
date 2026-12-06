@@ -696,7 +696,10 @@ def _resume(
 ) -> None:
     if resume_config.checkpoint is not None and len(resume_config.checkpoint) > 0:
         logger.info("Load weights from %s", resume_config.checkpoint)
-        checkpoint = torch.load(to_absolute_path(resume_config.checkpoint))
+        # NOTE: schedulefree optimizer states contain omegaconf objects
+        checkpoint = torch.load(
+            to_absolute_path(resume_config.checkpoint), weights_only=False
+        )
         state_dict = checkpoint["state_dict"]
         model_dict = model.state_dict()
         valid_state_dict = {

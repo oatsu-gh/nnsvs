@@ -485,10 +485,18 @@ def load_vocoder(
         checkpoint = torch.load(
             path,
             map_location=lambda storage, loc: storage,
+            weights_only=False,
         )
 
         vocoder = instantiate(vocoder_config.generator).to(device)
-        vocoder.load_state_dict(checkpoint["model"]["generator"])
+        # Accept checkpoints trained with nn.utils.parametrizations.weight_norm
+        state_dict = {
+            k.replace("parametrizations.weight.original0", "weight_g").replace(
+                "parametrizations.weight.original1", "weight_v"
+            ): v
+            for k, v in checkpoint["model"]["generator"].items()
+        }
+        vocoder.load_state_dict(state_dict)
         vocoder.remove_weight_norm()
         vocoder = USFGANWrapper(vocoder_config, vocoder)
 
