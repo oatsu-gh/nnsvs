@@ -5,7 +5,7 @@ from functools import partial
 import numpy as np
 import torch
 from torch import nn
-from tqdm import tqdm
+from tqdm.auto import tqdm
 
 from nnsvs.base import BaseModel, Lengths, PredictionType
 
@@ -369,6 +369,7 @@ class GaussianDiffusion(BaseModel):
                 reversed(range(0, t, iteration_interval)),
                 desc="sample time step",
                 total=t // iteration_interval,
+                leave=False,
             ):
                 x = self.p_sample_plms(
                     x,
@@ -377,7 +378,9 @@ class GaussianDiffusion(BaseModel):
                     cond,
                 )
         else:
-            for i in tqdm(reversed(range(0, t)), desc="sample time step", total=t):
+            for i in tqdm(
+                reversed(range(0, t)), desc="sample time step", total=t, leave=False
+            ):
                 x = self.p_sample(
                     x, torch.full((B,), i, device=device, dtype=torch.long), cond
                 )

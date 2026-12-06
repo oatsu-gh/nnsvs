@@ -19,6 +19,7 @@ from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
+from tqdm.contrib.logging import logging_redirect_tqdm
 
 from nnsvs.multistream import select_streams
 from nnsvs.train_util import (
@@ -262,6 +263,7 @@ def train_step(
     return loss, log_metrics
 
 
+@logging_redirect_tqdm()  # keep tqdm bars intact while logging
 def train_loop(
     config: DictConfig,
     logger: logging.Logger,
@@ -296,10 +298,12 @@ def train_loop(
             return x
 
     else:
-        from tqdm import tqdm
+        from tqdm.auto import tqdm
 
     train_iter = 1
-    for epoch in tqdm(range(1, config.train.nepochs + 1)):
+    for epoch in tqdm(
+        range(1, config.train.nepochs + 1), desc="Epochs", colour="green"
+    ):
         for phase in data_loaders:
             train = phase.startswith("train")
             # schedulefree optimizers need to switch between train and eval modes
