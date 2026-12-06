@@ -20,6 +20,7 @@ from nnsvs.gen import (
     predict_waveform,
 )
 from nnsvs.logger import getLogger
+from nnsvs.nucleus_refine import load_nucleus_refine
 from nnsvs.nucleus_timing import load_nucleus_timing, predict_nucleus_timing
 from nnsvs.util import extract_static_scaler, init_seed, load_utt_list, load_vocoder
 
@@ -103,6 +104,9 @@ def my_app(config: DictConfig) -> None:
 
     # Optional nucleus timing model that replaces timelag + duration, e.g.
     # +nucleus_timing.exp_dir=exp/yoko/nucleus_timing_vp_mdn +nucleus_timing.tau=20
+    # +nucleus_timing.point=top (MDN point estimate; default: mixture median)
+    # +nucleus_timing.refine=true (second-stage note context refiner in
+    # {exp_dir}/refine, trained by train_nucleus_refine.py; default: off)
     nt = config.get("nucleus_timing")
     if nt is not None:
         nt_kwargs = load_nucleus_timing(
@@ -112,6 +116,15 @@ def my_app(config: DictConfig) -> None:
         nt_kwargs["max_consonant_ratio"] = nt.get(
             "max_consonant_ratio", nt_kwargs["role_stats"]["consonant_ratio_p95"]
         )
+        nt_kwargs["point"] = nt.get("point", "median")
+        if nt.get("refine", False):
+            # the refiner was trained on a fixed point estimate, which overrides point
+            nt_kwargs.update(
+                load_nucleus_refine(
+                    to_absolute_path(nt.get("refine_dir", f"{nt.exp_dir}/refine")),
+                    device,
+                )
+            )
 
     # Run synthesis for each utt.
     binary_dict, numeric_dict = hts.load_question_set(

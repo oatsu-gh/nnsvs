@@ -30,6 +30,8 @@ from omegaconf import OmegaConf
 from nnsvs.base import BaseModel, PredictionType
 from nnsvs.gen import _MIN_MAX_SCALERS, InScaler, OutScaler, _midi_to_hz
 from nnsvs.io.hts import get_note_indices, get_pitch_indices
+from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
+from nnsvs.nucleus_refine import note_features, refine_offsets
 
 ROLE_C, ROLE_N, ROLE_T = 0, 1, 2
 MS = 1e4  # 100 ns units per ms
@@ -198,7 +200,88 @@ def nucleus_timing_features(
     return np.hstack([x, extra]).astype(np.float32)
 
 
+def mdn_point(
+    log_pi: torch.Tensor, log_sigma: torch.Tensor, mu: torch.Tensor, point: str
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Point estimate and std of a 1-dim MDN output.
+
+    Args:
+        log_pi: (B, T, G)
+        log_sigma: (B, T, G, 1)
+        mu: (B, T, G, 1)
+        point: ``top`` (mean of the most probable component; nnsvs default),
+            ``median`` (mixture median; minimizes the expected absolute error) or
+            ``mean`` (mixture mean)
+
+    Returns:
+        point estimate (B, T, 1) and the std of the most probable component (B, T, 1)
+
+    """
+    sigma, top = mdn_get_most_probable_sigma_and_mu(log_pi, log_sigma, mu)
+    pi, s, m = log_pi.exp()[..., None], log_sigma.exp(), mu
+    if point == "top":
+        return top, sigma
+    if point == "mean":
+        return (pi * m).sum(2), sigma
+    if point != "median":
+        raise ValueError(f"unknown point estimate: {point}")
+    lo, hi = (m - 8 * s).amin(2), (m + 8 * s).amax(2)
+    for _ in range(40):  # bisection on the mixture CDF
+        mid = (lo + hi) / 2
+        cdf = (pi * 0.5 * (1 + torch.erf((mid[:, :, None] - m) / (s * 2**0.5)))).sum(2)
+        lo, hi = torch.where(cdf < 0.5, mid, lo), torch.where(cdf < 0.5, hi, mid)
+    return (lo + hi) / 2, sigma
+
+
 @torch.no_grad()
+def predict_nucleus_values(
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    binary_dict: dict,
+    numeric_dict: dict,
+    model: BaseModel,
+    in_scaler: InScaler,
+    out_scaler: OutScaler,
+    role_stats: dict,
+    point: str = "median",
+    log_f0_conditioning: bool = True,
+    force_clip_input_features: bool = True,
+    frame_period: float = 5,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
+    """First-stage per-phoneme values (see :func:`extract_targets`).
+
+    Returns:
+        values y (ms / ms / fraction), their std (None without MDN) and the note
+        pitch of each phoneme [semitones] (previous / current / next note)
+
+    """
+    _, roles = get_roles(labels)
+    raw = nucleus_timing_features(
+        labels, binary_dict, numeric_dict, log_f0_conditioning, frame_period
+    )
+    pitch = get_pitch_indices(binary_dict, numeric_dict)
+    semitone = raw[:, pitch]
+    if log_f0_conditioning:
+        semitone = 12 * np.log2(np.maximum(np.exp(semitone), 1.0))
+    x = in_scaler.transform(raw)
+    if force_clip_input_features and isinstance(in_scaler, _MIN_MAX_SCALERS):
+        keep = [i for i in range(x.shape[1]) if i not in pitch]
+        x[:, keep] = np.clip(x[:, keep], *in_scaler.feature_range)
+    xt = torch.from_numpy(x).float().unsqueeze(0).to(device)
+
+    mean = np.asarray(role_stats["mean"])[roles]
+    std = np.asarray(role_stats["std"])[roles]
+    if model.prediction_type() == PredictionType.PROBABILISTIC:
+        log_pi, log_sigma, mu = model(xt, [xt.shape[1]])
+        mu, sigma = mdn_point(log_pi, log_sigma, mu, point)
+        sigma = sigma.squeeze(0).cpu().numpy()[:, 0] * np.sqrt(out_scaler.var_[0])
+        sigma = sigma * std
+    else:
+        mu, sigma = model.inference(xt, [xt.shape[1]]), None
+    y = out_scaler.inverse_transform(mu.squeeze(0).cpu().numpy())[:, 0] * std + mean
+    return y, sigma, semitone
+
+
 def predict_nucleus_timing(
     device: torch.device | str,
     labels: hts.HTSLabelFile,
@@ -210,6 +293,8 @@ def predict_nucleus_timing(
     role_stats: dict,
     tau: float | None = None,
     max_consonant_ratio: float | None = None,
+    point: str = "median",
+    refiner: torch.nn.Module | None = None,
     log_f0_conditioning: bool = True,
     force_clip_input_features: bool = True,
     frame_period: float = 5,
@@ -221,6 +306,10 @@ def predict_nucleus_timing(
         tau: std of the prior on N offsets [ms] centred on the score note onset
             (None: off). Needs an MDN model.
         max_consonant_ratio: see :func:`reconstruct_start_times`
+        point: MDN point estimate (see :func:`mdn_point`)
+        refiner: optional second-stage note context model
+            (:class:`nnsvs.nucleus_refine.NoteRefiner`) that corrects the N offsets
+            of sung notes before ``tau``
 
     Returns:
         labels with predicted start/end times
@@ -230,27 +319,27 @@ def predict_nucleus_timing(
     labels = copy.deepcopy(labels)
     labels.frame_shift = shift
     note_indices, roles = get_roles(labels)
-
-    x = in_scaler.transform(
-        nucleus_timing_features(
-            labels, binary_dict, numeric_dict, log_f0_conditioning, frame_period
-        )
+    y, sigma, semitone = predict_nucleus_values(
+        device,
+        labels,
+        binary_dict,
+        numeric_dict,
+        model,
+        in_scaler,
+        out_scaler,
+        role_stats,
+        point,
+        log_f0_conditioning,
+        force_clip_input_features,
+        frame_period,
     )
-    if force_clip_input_features and isinstance(in_scaler, _MIN_MAX_SCALERS):
-        pitch = get_pitch_indices(binary_dict, numeric_dict)
-        keep = [i for i in range(x.shape[1]) if i not in pitch]
-        x[:, keep] = np.clip(x[:, keep], *in_scaler.feature_range)
-    xt = torch.from_numpy(x).float().unsqueeze(0).to(device)
-
-    mean = np.asarray(role_stats["mean"])[roles]
-    std = np.asarray(role_stats["std"])[roles]
-    if model.prediction_type() == PredictionType.PROBABILISTIC:
-        mu, sigma = model.inference(xt, [xt.shape[1]])
-        sigma = sigma.squeeze(0).cpu().numpy()[:, 0] * np.sqrt(out_scaler.var_[0])
-        sigma = sigma * std
-    else:
-        mu, sigma = model.inference(xt, [xt.shape[1]]), None
-    y = out_scaler.inverse_transform(mu.squeeze(0).cpu().numpy())[:, 0] * std + mean
+    starts = np.asarray(labels.start_times, dtype=np.float64)
+    if refiner is not None:
+        notes = _notes(note_indices, roles)
+        sung = np.array([labels.contexts[n].startswith("v@") for _, n, _ in notes])
+        f = note_features(notes, sung, y, sigma, starts, labels.end_times[-1], semitone)
+        nuclei = np.array([n for _, n, _ in notes])
+        y[nuclei[sung]] += refine_offsets(refiner, f, device)[sung]
     if tau is not None:
         if sigma is None:
             raise ValueError("tau requires an MDN model")
@@ -258,7 +347,7 @@ def predict_nucleus_timing(
         y[is_n] = shrink_to_score(y[is_n], sigma[is_n], tau)
 
     starts = reconstruct_start_times(
-        np.asarray(labels.start_times),
+        starts,
         labels.end_times[-1],
         note_indices,
         roles,

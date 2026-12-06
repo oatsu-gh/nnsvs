@@ -3,6 +3,8 @@
 # Run from a recipe directory after stage 0 (data/acoustic/label_phone_{score,align}):
 #   bash ../../_common/spsvs/run_nucleus_timing.sh [extra train.py overrides]
 # Uses conf/train/nucleus_timing/{model,train,data}. Set CUDA_VISIBLE_DEVICES= for CPU.
+# With `nucleus_refine: true` in config.yaml, also trains the second-stage note
+# context refiner ({expdir}/{model}/refine; default off).
 set -euo pipefail
 
 NNSVS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -30,3 +32,9 @@ python "$NNSVS_ROOT/nnsvs/bin/train.py" --config-dir conf/train/nucleus_timing \
 
 cp -v $dump_norm_dir/*_nucleus_timing_scaler.joblib \
     $dump_norm_dir/out_nucleus_timing_role_stats.json $expdir/$model/
+
+if [ "${nucleus_refine:-false}" = true ]; then
+    python "$NNSVS_ROOT/nnsvs/bin/train_nucleus_refine.py" \
+        --question_path "$question_path" --exp_dir $expdir/$model \
+        --checkpoint "${nucleus_refine_checkpoint:-best_loss.pth}"
+fi
