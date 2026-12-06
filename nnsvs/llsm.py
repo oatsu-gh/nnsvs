@@ -347,7 +347,8 @@ def encode_phase(psi: np.ndarray, nhar: np.ndarray, vuv: np.ndarray) -> np.ndarr
     k = NUM_PHASE_HARMONICS
     d = np.zeros((len(psi), k - 1))
     w = min(k, psi.shape[1])
-    d[:, : w - 1] = psi[:, 1:w]
+    if w > 1:  # psi may have no harmonic columns (all-unvoiced utterance)
+        d[:, : w - 1] = psi[:, 1:w]
     d[np.arange(1, k)[None, :] >= nhar[:, None]] = 0.0
     return interp_unvoiced(np.concatenate([np.cos(d), np.sin(d)], 1), vuv)
 

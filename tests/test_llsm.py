@@ -224,3 +224,13 @@ def test_predict_waveform(analysed: tuple[np.ndarray, llsm.LLSMParams]) -> None:
     assert len(wav) == len(p.f0) * HOP and np.isfinite(wav).all()
     with pytest.raises(ValueError):
         predict_waveform("cpu", streams, feature_type="llsm", vocoder_type="world")
+
+
+def test_encode_phase_all_unvoiced() -> None:
+    """All-unvoiced utterances give psi with no harmonic columns."""
+    from nnsvs.llsm import NUM_PHASE_HARMONICS, encode_phase
+
+    t = 5
+    out = encode_phase(np.zeros((t, 0)), np.zeros(t, int), np.zeros(t, bool))
+    assert out.shape == (t, 2 * (NUM_PHASE_HARMONICS - 1))
+    assert np.isfinite(out).all()
