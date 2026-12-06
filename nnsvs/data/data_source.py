@@ -27,6 +27,8 @@ from nnsvs.pitch import (
 )
 from nnsvs.util import init_seed
 
+WIDE_F0_MARGIN = (12, 12)  # semitones around the notes for fitting the margin
+
 
 def _collect_files(data_root: str | Path, utt_list: str | Path, ext: str) -> list[str]:
     with open(utt_list) as f:
@@ -71,7 +73,9 @@ def _f0_search_range(
     pitch_idx: int,
     f0_floor: float | None,
     f0_ceil: float | None,
+    margin: tuple[float, float] = (6, 2),
 ) -> tuple[float, float]:
+    """F0 search range from the score; ``margin`` = (below, above) in semitones."""
     notes = l_features[:, pitch_idx]
     notes = notes[notes > 0]
     # allow 200 cent upper and 600 cent lower to properly handle F0 estimation of
@@ -80,8 +84,8 @@ def _f0_search_range(
     # https://acoustics.jp/qanda/answer/50.html
     # NOTE: sinsy allows 30-150 cent frequency range for vibrato (as of 2010)
     # https://staff.aist.go.jp/m.goto/PAPER/SIGMUS201007oura.pdf
-    min_f0 = max(63.5, librosa.midi_to_hz(min(notes) - 6))
-    max_f0 = librosa.midi_to_hz(max(notes) + 2)
+    min_f0 = max(63.5, librosa.midi_to_hz(min(notes) - margin[0]))
+    max_f0 = librosa.midi_to_hz(max(notes) + margin[1])
     assert max_f0 > min_f0
 
     # Use fixed f0 range for HARVEST if specified
@@ -835,6 +839,10 @@ class LLSMAcousticSource(FileDataSource):
         correct_f0: bool = False,
         res_type: str = "scipy",
         psdres_stats: bool = False,
+        vuv_hnr_threshold: float | None = None,
+        f0_range_margin: tuple[float, float] = (6, 2),
+        f0_outlier_win: int = 0,
+        f0_outlier_cent: float = 100.0,
     ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
@@ -856,21 +864,25 @@ class LLSMAcousticSource(FileDataSource):
         self.correct_vuv = correct_vuv
         self.correct_f0 = correct_f0
         self.res_type = res_type
+        # V/UV by llsm HNR (None: harvest only), F0 search margin (semitones) and
+        # median outlier suppression (win 0: off); see nnsvs.llsm
+        self.vuv_hnr_threshold = vuv_hnr_threshold
+        self.f0_range_margin = f0_range_margin
+        self.f0_outlier_win = f0_outlier_win
+        self.f0_outlier_cent = f0_outlier_cent
 
     def collect_files(self) -> tuple[list[str], list[str]]:
         wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
         label_paths = _collect_files(self.label_root, self.utt_list, ".lab")
         return wav_paths, label_paths
 
-    def collect_features(  # ty: ignore[incompatible-method-override]  # base class takes *args
+    def _load(
         self, wav_path: str, label_path: str
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[None, None, None]:
-        from nnsvs import llsm
-
+    ) -> tuple[hts.HTSLabelFile, np.ndarray, np.ndarray, int]:
+        """Labels, linguistic features, waveform and sample rate."""
         labels = hts.load(label_path)
         hts_frame_shift = int(self.frame_period * 1e4)
         labels.frame_shift = hts_frame_shift
-        num_frames = int(labels.num_frames(frame_shift=hts_frame_shift))
         l_features = fe.linguistic_features(
             labels,
             self.binary_dict,
@@ -879,11 +891,6 @@ class LLSMAcousticSource(FileDataSource):
             subphone_features="coarse_coding",
             frame_shift=hts_frame_shift,
         )
-        f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
-        min_f0, max_f0 = _f0_search_range(
-            l_features, self.pitch_idx, self.f0_floor, self.f0_ceil
-        )
-
         x, fs = sf.read(wav_path)
         assert np.max(x) <= 1.0
         if fs != self.sample_rate:
@@ -891,7 +898,18 @@ class LLSMAcousticSource(FileDataSource):
                 x, orig_sr=fs, target_sr=self.sample_rate, res_type=self.res_type
             )
             fs = self.sample_rate
+        return labels, l_features, x, fs
 
+    def _harvest(
+        self,
+        x: np.ndarray,
+        fs: int,
+        l_features: np.ndarray,
+        margin: tuple[float, float],
+    ) -> np.ndarray:
+        min_f0, max_f0 = _f0_search_range(
+            l_features, self.pitch_idx, self.f0_floor, self.f0_ceil, margin
+        )
         f0, _ = _extract_f0(
             x,
             fs,
@@ -902,6 +920,41 @@ class LLSMAcousticSource(FileDataSource):
             self.f0_floor,
             self.f0_ceil,
         )
+        return f0
+
+    def fit_utterance(self, wav_path: str, label_path: str) -> dict[str, np.ndarray]:
+        """Per-frame statistics for ``nnsvs.bin.fit_llsm_vuv`` (wide F0 range).
+
+        Returns the harvest V/UV mask, HNR, phonemes, the core-of-phone mask and the
+        semitone offsets of the voiced F0 from the note pitch (where a note exists).
+        """
+        from nnsvs import llsm
+
+        labels, l_features, x, fs = self._load(wav_path, label_path)
+        f0 = self._harvest(x, fs, l_features, WIDE_F0_MARGIN)
+        f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
+        if self.correct_vuv:
+            f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
+        n = min(len(f0), len(f0_score))
+        f0, score = f0[:n], f0_score[:n]
+        phones = llsm.phones_per_frame(labels, n, self.frame_period)
+        both = (f0 > 0) & (score > 0)
+        return {
+            "voiced": f0 > 0,
+            "hnr": llsm.hnr_w4k(x, f0, fs, self.frame_period),
+            "phones": phones.astype(str),
+            "core": llsm.core_mask(phones),
+            "semitones": 12 * np.log2(f0[both] / score[both]),
+        }
+
+    def _f0_track(
+        self, x: np.ndarray, fs: int, labels: hts.HTSLabelFile, l_features: np.ndarray
+    ) -> tuple[np.ndarray, int]:
+        """Refined F0 (0 = unvoiced) and the number of suppressed outlier frames."""
+        from nnsvs import llsm
+
+        f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
+        f0 = self._harvest(x, fs, l_features, self.f0_range_margin)
         # NOTE: score-based corrections must precede LLSM analysis (F0 is refined)
         if self.correct_vuv:
             f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
@@ -910,7 +963,28 @@ class LLSMAcousticSource(FileDataSource):
             f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=20)
             f0 = f0 * compute_f0_correction_ratio(f0_smooth, f0_score)
 
+        f0_harvest = f0
         f0 = llsm.refine_f0(x, f0, fs, self.frame_period)
+        if self.vuv_hnr_threshold is not None:
+            phones = llsm.phones_per_frame(labels, len(f0), self.frame_period)
+            hnr = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
+            f0 = llsm.apply_vuv(f0, hnr, self.vuv_hnr_threshold, phones)
+        n_outlier = 0
+        if self.f0_outlier_win > 0:
+            f0, n_outlier = llsm.suppress_f0_outliers(
+                f0, self.f0_outlier_win, self.f0_outlier_cent
+            )
+        return f0, n_outlier
+
+    def collect_features(  # ty: ignore[incompatible-method-override]  # base class takes *args
+        self, wav_path: str, label_path: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[None, None, None]:
+        from nnsvs import llsm
+
+        labels, l_features, x, fs = self._load(wav_path, label_path)
+        num_frames = int(labels.num_frames(frame_shift=int(self.frame_period * 1e4)))
+        sr_f0 = int(1 / (self.frame_period * 0.001))
+        f0, _ = self._f0_track(x, fs, labels, l_features)
 
         lf0 = f0[:, np.newaxis].copy()
         nonzero_indices = np.nonzero(lf0)

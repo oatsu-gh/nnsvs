@@ -1,3 +1,4 @@
+import json
 import os
 from concurrent.futures import ProcessPoolExecutor
 from os.path import basename, join, splitext
@@ -77,6 +78,56 @@ def _prepare_acoustic_feature(
     if out_postfilter_root is not None:
         pfpath = join(out_postfilter_root, name + "-feats.npy")
         np.save(pfpath, y_pf, allow_pickle=False)
+
+
+def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticSource:
+    """LLSMAcousticSource of the config.
+
+    ``auto`` settings are read from ``acoustic.llsm_fit_json`` unless ``fitting``
+    (then the defaults are used; see ``nnsvs.bin.fit_llsm_vuv``).
+    """
+    acoustic = config.acoustic
+    if acoustic.relative_f0:
+        raise ValueError("relative_f0 is not supported for llsm")
+    utt_list = to_absolute_path(config.utt_list)
+    question_path = acoustic.question_path or to_absolute_path(config.question_path)
+    threshold = acoustic.get("vuv_hnr_threshold")
+    margin = acoustic.get("f0_range_margin", (6, 2))
+    if fitting:
+        threshold, margin = None, (6, 2)
+    if threshold == "auto" or margin == "auto":
+        fit_path = to_absolute_path(acoustic.llsm_fit_json)
+        if not os.path.exists(fit_path):
+            raise FileNotFoundError(f"{fit_path}: run nnsvs-fit-llsm-vuv first")
+        with open(fit_path) as f:
+            fit = json.load(f)
+        if threshold == "auto":
+            threshold = fit["vuv_hnr_threshold"]
+        if margin == "auto":
+            margin = fit["f0_range_margin"]
+    return LLSMAcousticSource(
+        utt_list,
+        to_absolute_path(acoustic.wav_dir),
+        to_absolute_path(acoustic.label_dir),
+        question_path,
+        f0_extractor=acoustic.f0_extractor,
+        f0_ceil=acoustic.f0_ceil,
+        f0_floor=acoustic.f0_floor,
+        frame_period=acoustic.frame_period,
+        sample_rate=acoustic.sample_rate,
+        trajectory_smoothing=acoustic.trajectory_smoothing,
+        trajectory_smoothing_cutoff=acoustic.trajectory_smoothing_cutoff,
+        trajectory_smoothing_f0=acoustic.trajectory_smoothing_f0,
+        trajectory_smoothing_cutoff_f0=acoustic.trajectory_smoothing_cutoff_f0,
+        correct_vuv=acoustic.correct_vuv,
+        correct_f0=acoustic.correct_f0,
+        res_type=acoustic.res_type,
+        psdres_stats=acoustic.get("psdres_stats", False),
+        vuv_hnr_threshold=None if threshold is None else float(threshold),
+        f0_range_margin=(float(margin[0]), float(margin[1])),
+        f0_outlier_win=int(acoustic.get("f0_outlier_win") or 0),
+        f0_outlier_cent=float(acoustic.get("f0_outlier_cent", 100.0)),
+    )
 
 
 @hydra.main(config_path="conf/prepare_features", config_name="config")
@@ -207,27 +258,7 @@ def my_app(config: DictConfig) -> None:
             num_mels=config.acoustic.num_mels,
         )
     elif config.acoustic.feature_type == "llsm":
-        if config.acoustic.relative_f0:
-            raise ValueError("relative_f0 is not supported for llsm")
-        out_acoustic_source = LLSMAcousticSource(
-            utt_list,
-            to_absolute_path(config.acoustic.wav_dir),
-            to_absolute_path(config.acoustic.label_dir),
-            question_path,
-            f0_extractor=config.acoustic.f0_extractor,
-            f0_ceil=config.acoustic.f0_ceil,
-            f0_floor=config.acoustic.f0_floor,
-            frame_period=config.acoustic.frame_period,
-            sample_rate=config.acoustic.sample_rate,
-            trajectory_smoothing=config.acoustic.trajectory_smoothing,
-            trajectory_smoothing_cutoff=config.acoustic.trajectory_smoothing_cutoff,
-            trajectory_smoothing_f0=config.acoustic.trajectory_smoothing_f0,
-            trajectory_smoothing_cutoff_f0=config.acoustic.trajectory_smoothing_cutoff_f0,
-            correct_vuv=config.acoustic.correct_vuv,
-            correct_f0=config.acoustic.correct_f0,
-            res_type=config.acoustic.res_type,
-            psdres_stats=config.acoustic.get("psdres_stats", False),
-        )
+        out_acoustic_source = make_llsm_source(config)
     else:
         raise ValueError(f"Unknown feature type: {config.acoustic.feature_type}")
 

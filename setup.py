@@ -94,6 +94,7 @@ setup(
             "nnsvs-prepare-static-features = nnsvs.bin.prepare_static_features:entry",
             "nnsvs-prepare-voc-features = nnsvs.bin.prepare_voc_features:entry",
             "nnsvs-fit-scaler = nnsvs.bin.fit_scaler:entry",
+            "nnsvs-fit-llsm-vuv = nnsvs.bin.fit_llsm_vuv:entry",
             "nnsvs-preprocess-normalize = nnsvs.bin.preprocess_normalize:entry",
             "nnsvs-train = nnsvs.bin.train:entry",
             "nnsvs-train-acoustic = nnsvs.bin.train_acoustic:entry",

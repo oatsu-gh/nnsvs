@@ -24,6 +24,7 @@ import ctypes
 import ctypes.util
 import dataclasses
 import functools
+import itertools
 from typing import Any
 
 import numpy as np
@@ -879,3 +880,152 @@ def sample_psdres_fluct(
         x[t] = a1[t] * x1 + a2[t] * x2 + gain[t] * e[t]
         x1, x2 = x[t], x1
     return x @ _band_basis(npsd, fs)
+
+
+# ---------------------------------------------------------------- F0 / V/UV cleanup
+VOWELS = frozenset("aiueoN")
+UPPER_VOWELS = frozenset("AIUEO")  # devoiced vowels: always unvoiced
+VOICED_CONSONANTS = frozenset({"m", "n", "r", "g", "b", "d", "z", "j", "w", "y"})
+UNVOICED_CONSONANTS = frozenset({"s", "sh", "k", "t", "ts", "ch", "h", "f", "p"})
+VUV_EDGE = 3  # frames dropped at both ends of a phone for the "core" statistics
+HNR_BAND_HZ = 4000
+
+
+def suppress_f0_outliers(
+    f0: np.ndarray, win: int = 7, cent: float = 100.0
+) -> tuple[np.ndarray, int]:
+    """Replace F0 outliers by the median of the voiced run (other frames unchanged).
+
+    Within each voiced run (``f0 > 0``) of at least ``win`` frames, a frame whose F0
+    deviates from the centred ``win``-frame median by more than ``cent`` is replaced
+    by that median. The window is clipped at the run edges. Returns ``(f0, count)``.
+    """
+    f0 = np.asarray(f0, np.float64)
+    out = f0.copy()
+    voiced = np.r_[False, f0 > 0, False]
+    edges = np.flatnonzero(voiced[1:] != voiced[:-1]).reshape(-1, 2)
+    half = win // 2
+    count = 0
+    for s, e in edges:
+        if e - s < win:
+            continue
+        run = f0[s:e]
+        for i in range(e - s):
+            med = np.median(run[max(0, i - half) : i + half + 1])
+            if abs(1200 * np.log2(run[i] / med)) > cent:
+                out[s + i] = med
+                count += 1
+    return out, count
+
+
+def phone_name(context: str) -> str:
+    """Current phoneme of a full-context label (palatalised ``ky`` -> ``k``)."""
+    p = context.split("-")[1].split("+")[0]
+    return p[:-1] if len(p) == 2 and p.endswith("y") and p != "sh" else p
+
+
+def phones_per_frame(labels: Any, num_frames: int, frame_period: float) -> np.ndarray:  # noqa: ANN401  # hts label
+    """Phoneme of every frame ("xx" where no label covers it)."""
+    unit = int(frame_period * 1e4)  # HTS time unit is 100 ns
+    ph = np.full(num_frames, "xx", dtype=object)
+    for st, en, ctx in zip(
+        labels.start_times, labels.end_times, labels.contexts, strict=True
+    ):
+        ph[int(st) // unit : min(num_frames, int(en) // unit)] = phone_name(ctx)
+    return ph
+
+
+def phone_group(phones: np.ndarray) -> dict[str, np.ndarray]:
+    """Boolean frame masks of each phoneme group."""
+    return {
+        "vowel": np.isin(phones, list(VOWELS)),
+        "voiced_consonant": np.isin(phones, list(VOICED_CONSONANTS)),
+        "unvoiced_consonant": np.isin(phones, list(UNVOICED_CONSONANTS)),
+        "upper_vowel": np.isin(phones, list(UPPER_VOWELS)),
+        "pau": phones == "pau",
+    }
+
+
+def core_mask(phones: np.ndarray, edge: int = VUV_EDGE) -> np.ndarray:
+    """Frames of runs of the same phoneme, without ``edge`` frames at both ends."""
+    core = np.zeros(len(phones), bool)
+    if len(phones) == 0:
+        return core
+    b = np.flatnonzero(np.r_[True, phones[1:] != phones[:-1], True])
+    for s, e in itertools.pairwise(b):
+        if e - s > 2 * edge:
+            core[s + edge : e - edge] = True
+    return core
+
+
+def hnr_w4k(
+    x: np.ndarray, f0: np.ndarray, fs: int, frame_period: float = 5
+) -> np.ndarray:
+    """Per-frame harmonic-to-noise ratio (dB) below 4 kHz from libllsm2's split.
+
+    ``10 log10(E[x - x_ap] / E[x_ap])`` of 1024-point Hann STFT power (NFFT-point
+    FFT) over 0-``HNR_BAND_HZ``, where ``x_ap`` is the aperiodic part that
+    ``pyllsm2.analyze_chunk`` returns for the given F0 (one value per frame).
+    """
+    pyllsm2 = import_pyllsm2()
+    hop, n = _hop(fs, frame_period), len(f0)
+    x = np.asarray(x, np.float64)
+    xs = np.pad(x[: n * hop + hop], (0, max(0, n * hop + hop - len(x))))
+    l0, xap = pyllsm2.analyze_chunk(
+        analysis_options(frame_period),
+        xs.astype(np.float32),
+        fs,
+        np.array(f0, dtype=np.float32, copy=True),
+        return_xap=True,
+    )
+    l0.close()
+    xap = np.asarray(xap, np.float64)[: len(xs)]
+    band = np.fft.rfftfreq(NFFT, 1 / fs) <= HNR_BAND_HZ
+    w = np.hanning(1024)
+    idx = np.arange(n)[:, None] * hop + (NFFT // 2 - 512) + np.arange(1024)[None]
+
+    def power(sig: np.ndarray) -> np.ndarray:
+        pad = np.pad(sig, (NFFT // 2, NFFT // 2 + n * hop))
+        return (np.abs(np.fft.rfft(pad[idx] * w, NFFT)) ** 2)[:, band].sum(1) + 1e-20
+
+    return 10 * np.log10(power(xs - xap) / power(xap))
+
+
+def apply_vuv(
+    f0: np.ndarray, hnr: np.ndarray, threshold: float, phones: np.ndarray
+) -> np.ndarray:
+    """F0 with unvoiced frames zeroed: HNR below ``threshold`` or devoiced vowels."""
+    voiced = (f0 > 0) & (hnr >= threshold) & ~phone_group(phones)["upper_vowel"]
+    return np.where(voiced, f0, 0.0)
+
+
+def fit_vuv_threshold(
+    hnr: np.ndarray,
+    voiced: np.ndarray,
+    phones: np.ndarray,
+    core: np.ndarray,
+    percentile: float = 99.5,
+) -> tuple[float, dict[str, float]]:
+    """HNR threshold keeping ``percentile`` % of voiced vowel-core frames voiced.
+
+    Inputs are concatenated over utterances (``voiced``: harvest V/UV, ``core``:
+    ``core_mask``). Also returns the voiced rate (%) of each phoneme group at the
+    threshold; ``upper_vowel`` is measured before it is forced unvoiced.
+    """
+    g = phone_group(phones)
+    ok = voiced & np.isfinite(hnr)
+    th = float(np.percentile(hnr[g["vowel"] & core & ok], 100 - percentile))
+    v = ok & (hnr >= th)
+    rates = {
+        k: float(100 * v[m].mean()) if m.any() else float("nan") for k, m in g.items()
+    }
+    return th, rates
+
+
+def fit_f0_margin(
+    semitones: np.ndarray, lo_pct: float = 0.1, hi_pct: float = 99.9, extra: float = 1
+) -> tuple[int, int]:
+    """(below, above) search margins in semitones from F0 minus note pitch."""
+    lo = np.percentile(semitones, lo_pct)
+    hi = np.percentile(semitones, hi_pct)
+    return int(np.ceil(-lo + extra)), int(np.ceil(hi + extra))
