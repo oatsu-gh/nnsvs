@@ -964,7 +964,10 @@ def predict_waveform(
     if feature_type == "neutrino" and not use_world_codec:
         raise ValueError("use_world_codec must be True when feature_type is neutrino")
 
-    if (vocoder_type == "llsm") != (feature_type == "llsm"):
+    # llsm features: llsm or wavehax vocoder only
+    if (vocoder_type == "llsm" and feature_type != "llsm") or (
+        feature_type == "llsm" and vocoder_type not in ["llsm", "wavehax"]
+    ):
         raise ValueError(f"{vocoder_type} vocoder does not support {feature_type}")
 
     # Waveform generation by WORLD
@@ -1120,6 +1123,8 @@ def predict_waveform(
             aux_feats = [mgc, bap]
         elif feature_type == "melf0":
             aux_feats = [mel]
+        elif feature_type == "llsm":
+            aux_feats = [hmc, src]
         elif feature_type == "world_org":
             raise NotImplementedError()
 
@@ -1131,12 +1136,10 @@ def predict_waveform(
             .to(device)
         )
 
-        # NOTE: unlike uSFGAN, Wavehax has no external excitation-signal
-        # generator or sine_f0_type config -- it synthesizes its own harmonic
-        # prior internally from continuous F0. Passing continuous (non-gated)
-        # F0 here; whether unvoiced frames should be zeroed instead is unverified
-        # (see Open Questions in the implementation plan).
+        # NOTE: zero F0 for unvoiced frames as in training (the "f0" HDF5 key
+        # written by utils/nnsvs2wavehax.py, use_continuous_f0: false)
         f0_inp = np.exp(lf0)
+        f0_inp[vuv < vuv_threshold] = 0
         wav = vocoder.inference(f0_inp, aux_feats).view(-1).to("cpu").numpy()
 
     return wav

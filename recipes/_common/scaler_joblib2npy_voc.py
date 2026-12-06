@@ -13,7 +13,7 @@ import numpy as np
 from sklearn.preprocessing import StandardScaler
 
 from nnsvs.multistream import get_static_features
-from nnsvs.util import get_world_stream_info
+from nnsvs.util import get_llsm_stream_info, get_world_stream_info
 
 
 def get_parser() -> argparse.ArgumentParser:
@@ -22,7 +22,7 @@ def get_parser() -> argparse.ArgumentParser:
     parser.add_argument("out_dir", type=str, help="out directory")
     parser.add_argument("--sample_rate", type=int, default=48000, help="sampling rate")
     parser.add_argument(
-        "--feature_type", type=str, default="world", help="world or melf0"
+        "--feature_type", type=str, default="world", help="world, melf0 or llsm"
     )
     parser.add_argument("--mgc_order", type=int, default=59, help="mgc order")
     parser.add_argument("--num_windows", type=int, default=3, help="number of windows")
@@ -65,6 +65,10 @@ if __name__ == "__main__":
 
     if feature_type == "melf0":
         stream_sizes = [len(mean) - 2, 1, 1]
+    elif feature_type == "llsm":
+        # NOTE: src is 215 or 233 (psdres_stats) dims
+        stream_sizes = get_llsm_stream_info(len(mean) > sum(get_llsm_stream_info()))
+        assert len(mean) == sum(stream_sizes)
     else:
         stream_sizes = get_world_stream_info(
             args.sample_rate,
@@ -92,7 +96,9 @@ if __name__ == "__main__":
         )
 
         # NOTE: use up to 4 streams
-        # [mgc, lf0, bap, vuv]
+        # [mgc, lf0, vuv, bap]
+        # or
+        # [hmc, lf0, vuv, src]
         # or
         # (mel, lf0, vuv)
         streams = list(map(lambda x: x.reshape(-1), streams))[:4]

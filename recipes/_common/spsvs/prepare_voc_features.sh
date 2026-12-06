@@ -43,7 +43,10 @@ ext="$ext --feature_type $feature_type"
 
 local_config_path=conf/prepare_static_features/acoustic/${acoustic_features}.yaml
 global_config_path=$NNSVS_ROOT/nnsvs/bin/conf/prepare_static_features/acoustic/${acoustic_features}.yaml
-if [ -e $local_config_path ]; then
+if [ $feature_type == "llsm" ]; then
+    # NOTE: llsm stream sizes are fixed (nnsvs.util.get_llsm_stream_info)
+    :
+elif [ -e $local_config_path ]; then
     mgc_order=$(grep mgc_order $local_config_path | awk '{print $2}')
     use_mcep_aperiodicity=$(grep use_mcep_aperiodicity $local_config_path | awk '{print $2}')
     mcep_aperiodicity_order=$(grep mcep_aperiodicity_order $local_config_path | awk '{print $2}')

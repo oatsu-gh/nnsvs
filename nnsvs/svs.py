@@ -596,7 +596,10 @@ WORLD is only supported for waveform generation"""
 
         if vocoder_type == "auto":
             if self.feature_type == "llsm":
-                vocoder_type = "llsm"
+                if isinstance(self.vocoder, WavehaxWrapper):
+                    vocoder_type = "wavehax"
+                else:
+                    vocoder_type = "llsm"
             elif self.feature_type == "melf0":
                 assert self.vocoder is not None
                 if isinstance(self.vocoder, USFGANWrapper):

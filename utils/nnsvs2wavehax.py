@@ -13,7 +13,7 @@ from scipy.io import wavfile
 from tqdm.auto import tqdm
 from wavehax.utils import write_hdf5
 
-from nnsvs.util import StandardScaler
+from nnsvs.util import StandardScaler, get_llsm_stream_info
 
 
 def split_streams(
@@ -127,6 +127,24 @@ if __name__ == "__main__":
             ),
         }
         feat_names = ["mel"]
+    elif args.feature_type == "llsm":
+        # (hmc, lf0, vuv, src); src is 215 or 233 (psdres_stats)
+        stream_sizes = get_llsm_stream_info(
+            len(scaler.mean_) > sum(get_llsm_stream_info())
+        )
+        assert len(scaler.mean_.reshape(-1)) == sum(stream_sizes)
+        src_start = sum(stream_sizes[:3])
+        wavehax_scaler = {
+            "hmc": StandardScaler(
+                scaler.mean_[0:60], scaler.var_[0:60], scaler.scale_[0:60]
+            ),
+            "src": StandardScaler(
+                scaler.mean_[src_start:],
+                scaler.var_[src_start:],
+                scaler.scale_[src_start:],
+            ),
+        }
+        feat_names = ["hmc", "src"]
     else:
         raise ValueError(f"Unknown feature type: {args.feature_type}")
 
@@ -161,6 +179,9 @@ if __name__ == "__main__":
             elif args.feature_type == "melf0":
                 mel, lf0, vuv = split_streams(feats, stream_sizes)
                 aux_channels = mel.shape[1]
+            elif args.feature_type == "llsm":
+                hmc, lf0, vuv, src = split_streams(feats, stream_sizes)
+                aux_channels = hmc.shape[-1] + src.shape[-1]
 
             vuv = (vuv > 0.5).astype(np.float32)
             assert len(lf0.shape) == 2
@@ -186,6 +207,9 @@ if __name__ == "__main__":
                 write_hdf5(wavehax_feat_path, "/codeap", bap)
             elif args.feature_type == "melf0":
                 write_hdf5(wavehax_feat_path, "/mel", mel)
+            elif args.feature_type == "llsm":
+                write_hdf5(wavehax_feat_path, "/hmc", hmc)
+                write_hdf5(wavehax_feat_path, "/src", src)
 
             # NNSVSの前処理で波形はfloat32に変換されているが、Wavehaxは生の波形を
             # 読み込む想定なので、そのままwavファイルとして書き出す
