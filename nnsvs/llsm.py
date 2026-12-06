@@ -5,7 +5,9 @@ Requires the optional dependency ``pyllsm2`` (GPL-3): ``pip install nnsvs[llsm]`
 Features: 4 streams in WORLD order ``[hmc (60), lf0 (1), vuv (1), src (215)]``.
 
 - ``hmc``: full harmonic envelope ``H = VT + G(Rd) + lip`` (dB) as mel-cepstrum.
-- ``lf0`` / ``vuv``: refined F0 of ``pyllsm2.analyze`` (``f0_refine=1``).
+- ``lf0`` / ``vuv``: F0 refined by libllsm2 (``refine_f0``). For training data the
+  (smoothed) target lf0 is also the analysis F0 (``refine=False``), so that hmc /
+  phase / nhar match the F0 used at decoding.
 - ``src``: ``[rd (1), phase (126), psd (40), psdres (16), eenv (32)]``.
 
 ``phase`` is (cos, sin) of the layer-1 source phase (VSPHSE, relative phase shift
@@ -129,13 +131,33 @@ def _hop(fs: int, frame_period: float) -> int:
     return int(hop)
 
 
-def analysis_options(frame_period: float = 5) -> Any:  # noqa: ANN401  # pyllsm2 type
+def analysis_options(frame_period: float = 5, f0_refine: bool = True) -> Any:  # noqa: ANN401  # pyllsm2 type
     return import_pyllsm2().AnalysisOptions(
         maxnhar=MAXNHAR,
         thop=frame_period / 1000,
-        f0_refine=1,
+        f0_refine=int(f0_refine),
         lip_radius=LIP_RADIUS,
     )
+
+
+def refine_f0(
+    x: np.ndarray, f0: np.ndarray, fs: int, frame_period: float = 5
+) -> np.ndarray:
+    """libllsm2's F0 refinement (the ``f0_refine`` step of analyze), V/UV kept."""
+    import_pyllsm2()
+    from pyllsm2.raw import ffi, lib
+
+    xf = np.ascontiguousarray(x, np.float32)
+    f = np.array(f0, dtype=np.float32, copy=True)
+    lib.llsm_refine_f0(
+        ffi.from_buffer("FP_TYPE[]", xf),
+        xf.size,
+        float(fs),
+        ffi.from_buffer("FP_TYPE[]", f),
+        f.size,
+        frame_period / 1000,
+    )
+    return f.astype(np.float64)
 
 
 # ---------------------------------------------------------------- LF / lip tables
@@ -272,13 +294,21 @@ def wrap(p: np.ndarray) -> np.ndarray:
 
 # ---------------------------------------------------------------- analysis
 def analyze(
-    x: np.ndarray, f0: np.ndarray, fs: int, frame_period: float = 5
+    x: np.ndarray,
+    f0: np.ndarray,
+    fs: int,
+    frame_period: float = 5,
+    refine: bool = True,
 ) -> LLSMParams:
-    """Waveform + F0 (one value per frame) -> layer-1 parameters (refined F0)."""
+    """Waveform + F0 (one value per frame) -> layer-1 parameters.
+
+    With ``refine``, F0 is refined (``refine_f0``) before the analysis and
+    ``LLSMParams.f0`` is the refined F0; otherwise ``f0`` is used as is.
+    """
     pyllsm2 = import_pyllsm2()
     # NOTE: analyze() refines F0 in place -> pass a copy
     l0 = pyllsm2.analyze(
-        analysis_options(frame_period),
+        analysis_options(frame_period, refine),
         np.asarray(x, np.float32),
         fs,
         np.array(f0, dtype=np.float32, copy=True),

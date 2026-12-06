@@ -193,6 +193,24 @@ def test_data_source(excerpt: Path) -> None:
     assert len(wave) == num_frames * HOP
     assert np.isfinite(feats).all()
     np.testing.assert_array_equal(np.unique(feats[:, 61]), [0, 1])
+    # analysed with the (smoothed) target F0 -> phase / nhar survive decode-encode
+    hmc, lf0, vuv, s = llsm.split_features(feats)
+    h2, s2 = llsm.encode(llsm.decode(hmc, lf0, vuv, s, FS), FS)
+    v = vuv[:, 0] > 0.5
+    ph = llsm.SRC_SLICES["phase"]
+    assert np.abs(s2[v, ph] - s[v, ph]).max() < 1e-3
+    assert np.abs(h2[v] - hmc[v]).max() < 1e-3
+
+
+def test_refine_f0(excerpt: Path, analysed: tuple[np.ndarray, llsm.LLSMParams]) -> None:
+    f0, p = analysed
+    x, _ = sf.read(excerpt / "wav" / f"{UTT}.wav")
+    fr = llsm.refine_f0(x, f0, FS)
+    np.testing.assert_allclose(fr, p.f0, rtol=1e-6)
+    np.testing.assert_array_equal(fr > 0, f0 > 0)
+    q = llsm.analyze(x, fr, FS, refine=False)
+    np.testing.assert_allclose(q.f0, p.f0, rtol=1e-6)
+    np.testing.assert_array_equal(q.nhar, p.nhar)
 
 
 def test_predict_waveform(analysed: tuple[np.ndarray, llsm.LLSMParams]) -> None:

@@ -910,9 +910,7 @@ class LLSMAcousticSource(FileDataSource):
             f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=20)
             f0 = f0 * compute_f0_correction_ratio(f0_smooth, f0_score)
 
-        params = llsm.analyze(x, f0, fs, self.frame_period)
-        f0 = params.f0
-        hmc, src = llsm.encode(params, fs, self.psdres_stats)
+        f0 = llsm.refine_f0(x, f0, fs, self.frame_period)
 
         lf0 = f0[:, np.newaxis].copy()
         nonzero_indices = np.nonzero(lf0)
@@ -927,6 +925,12 @@ class LLSMAcousticSource(FileDataSource):
             self.trajectory_smoothing_f0,
             self.trajectory_smoothing_cutoff_f0,
         )
+
+        # NOTE: analyze with the target (smoothed) F0 so that hmc / phase / nhar
+        # are consistent with the F0 decoded from lf0
+        f0_target = np.where(vuv[:, 0] > 0, np.exp(lf0[:, 0]), 0.0)
+        params = llsm.analyze(x, f0_target, fs, self.frame_period, refine=False)
+        hmc, src = llsm.encode(params, fs, self.psdres_stats)
 
         # NOTE: phase / noise streams are not smoothed
         if self.trajectory_smoothing:
