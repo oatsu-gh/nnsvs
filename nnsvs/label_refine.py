@@ -5,11 +5,14 @@ Moves three kinds of boundaries to the nearest V/UV switch of ``llsm.hnr_w4k``:
 - vowel -> unvoiced consonant (VC): end of the voiced run
 - unvoiced consonant -> vowel (CV): start of the voiced run
 - pau -> vowel (PV): start of the voiced run with an energy rise (breath stays in pau)
-- vowel -> pau (VP, optional, off by default): end of the voiced run
+- vowel -> pau (VP, optional): end of the voiced run (provisional). Off by default:
+  the original label was best in the user's listening test.
 
 Other boundaries (voiced consonants, devoiced vowels ``A I U E O``, ``cl``, ...) are
-kept. The HNR threshold is one value per DB (``fric_eer``: balanced error of vowel
-cores vs fricative tails, ``llsm.fit_vuv_threshold_eer``). Holes of up to
+kept. The F0 search range and the HNR threshold are fitted once per DB on the
+original labels by ``llsm.fit_vuv_params`` (same as ``nnsvs-fit-llsm-vuv``; see
+``FitConfig``); the threshold is ``fric_eer`` (balanced error of vowel cores vs
+fricative tails). Holes of up to
 ``fill_holes`` unvoiced frames are closed before searching for switches (a switch
 must last 2 frames).
 
@@ -22,10 +25,13 @@ phoneme >= 1 frame and >= ``min_ratio`` x its original length, and a consonant
 """
 
 import dataclasses
+import importlib
 import itertools
+import json
 import logging
 import math
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -54,6 +60,7 @@ RATE_GROUPS = {
 }
 HNR_CHUNK_FRAMES = 6000  # 30 s at 5 ms: bounds the memory of llsm.hnr_w4k
 ENERGY_WIN = 1024  # same window as llsm.hnr_w4k
+GB_PER_SONG = 3.0  # memory estimate of one song (about 2.4 GB for 4 minutes)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -63,6 +70,7 @@ class RefineConfig:
     growth_limit: float = 2.0  # <= 1: no limit
     fill_holes: int = 3  # frames
     pau_vowel_energy_db: float = 6.0
+    # V->pau: kept off (the original label was best in the user's listening test)
     refine_v_pau: bool = False
     frame_period: float = 5
 
@@ -299,41 +307,130 @@ def apply_boundaries(
 # --- features -----------------------------------------------------------------
 
 
+@dataclasses.dataclass(frozen=True)
+class FitConfig:
+    """F0 range and HNR threshold fitting (``llsm.fit_vuv_params``).
+
+    1st pass: F0 scan (``f0_scan_method``) within the song's note range +-
+    ``scan_margin`` semitones -> F0 margin. 2nd pass: ``f0_extractor`` within the
+    fitted margin -> HNR, V/UV threshold and the refinement.
+    """
+
+    sample_rate: int = 48000
+    f0_scan_method: str = "harvest"  # harvest | dio (dio + stonemask)
+    f0_extractor: str = "harvest"
+    scan_margin: tuple[float, float] = (12, 12)  # = data_source.WIDE_F0_MARGIN
+    margin_percentile: tuple[float, float] = (1, 99)
+    vuv_percentile: float = 99.5
+    threshold_method: str = "fric_eer"
+    correct_vuv: bool = False  # zero F0 away from notes (as acoustic.correct_vuv)
+    f0_range: tuple[float, float] = (70, 1200)  # Hz, songs without notes
+    res_type: str = "scipy"
+    frame_period: float = 5
+
+
+NOTE_RE = re.compile(r"/E:([^\]/]+)\]")
+
+
+def note_pitches(texts: Sequence[str]) -> np.ndarray:
+    """MIDI note of each full-context label line (0: no note / mono label)."""
+    import librosa
+
+    out = np.zeros(len(texts))
+    for i, t in enumerate(texts):
+        m = NOTE_RE.search(t)
+        if m and m.group(1) != "xx":
+            out[i] = librosa.note_to_midi(m.group(1))
+    return out
+
+
+def frame_notes(label: Label, pitches: np.ndarray, cfg: RefineConfig) -> np.ndarray:
+    """MIDI note of each frame of the aligned ``label`` (0: no note)."""
+    p0 = frame_boundaries(label, cfg)
+    out = np.zeros(max(int(p0[-1]), 0))
+    for k, m in enumerate(pitches):
+        out[max(p0[k], 0) : max(p0[k + 1], 0)] = m
+    return out
+
+
+def _fit_len(x: np.ndarray, n: int) -> np.ndarray:
+    return np.pad(x[:n], (0, max(0, n - len(x))))
+
+
+def _f0(
+    x: np.ndarray,
+    fs: int,
+    notes: np.ndarray,
+    margin: tuple[float, float],
+    method: str,
+    fit: FitConfig,
+) -> np.ndarray:
+    """F0 within the song's note range + ``margin`` (``fit.f0_range`` without notes)."""
+    from nnsvs.data.data_source import (
+        _correct_vuv_by_score,
+        _extract_f0,
+        _f0_search_range,
+    )
+
+    if (notes > 0).any():
+        lo, hi = _f0_search_range(notes[:, None], 0, None, None, margin)
+    else:
+        lo, hi = fit.f0_range
+    f0, _ = _extract_f0(x, fs, method, fit.frame_period, lo, hi, None, None)
+    if fit.correct_vuv and (notes > 0).any():
+        score = _fit_len(
+            np.where(notes > 0, 440 * 2 ** ((notes - 69) / 12), 0), len(f0)
+        )
+        f0 = _correct_vuv_by_score(f0, score, fit.frame_period)
+    return f0
+
+
+def load_wav(path: str | Path, fit: FitConfig) -> tuple[np.ndarray, int]:
+    import librosa
+    import soundfile as sf
+
+    x, fs = sf.read(path)
+    if x.ndim > 1:
+        x = x.mean(1)
+    if fs != fit.sample_rate:
+        x = librosa.resample(
+            x, orig_sr=fs, target_sr=fit.sample_rate, res_type=fit.res_type
+        )
+    return np.ascontiguousarray(x, np.float64), fit.sample_rate
+
+
+def scan_semitones(
+    wav_path: str | Path, notes: np.ndarray, fit: FitConfig
+) -> np.ndarray:
+    """1st pass: voiced F0 - note (semitones) with the wide scan range."""
+    x, fs = load_wav(wav_path, fit)
+    f0 = _f0(x, fs, notes, fit.scan_margin, fit.f0_scan_method, fit)
+    nt = _fit_len(notes, len(f0))
+    both = (f0 > 0) & (nt > 0)
+    return 12 * np.log2(f0[both] / (440 * 2 ** ((nt[both] - 69) / 12)))
+
+
 def analyze(
     wav_path: str | Path,
-    sample_rate: int = 48000,
-    f0_floor: float = 70,
-    f0_ceil: float = 1200,
-    frame_period: float = 5,
+    notes: np.ndarray,
+    margin: tuple[float, float],
+    fit: FitConfig,
 ) -> dict[str, np.ndarray]:
-    """harvest V/UV, HNR (``llsm.hnr_w4k``) and frame energy (dB) of a wav file."""
-    import librosa
-    import pyworld
-    import soundfile as sf
+    """2nd pass: V/UV, HNR (``llsm.hnr_w4k``) and frame energy (dB)."""
     from scipy.signal import fftconvolve
 
     from nnsvs import llsm
 
-    x, fs = sf.read(wav_path)
-    if x.ndim > 1:
-        x = x.mean(1)
-    if fs != sample_rate:
-        x = librosa.resample(x, orig_sr=fs, target_sr=sample_rate, res_type="scipy")
-        fs = sample_rate
-    x = np.ascontiguousarray(x, np.float64)
-    f0, _ = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
-        x, fs, frame_period=frame_period, f0_floor=f0_floor, f0_ceil=f0_ceil
-    )
-    n, hop = len(f0), round(fs * frame_period / 1000)
+    x, fs = load_wav(wav_path, fit)
+    f0 = _f0(x, fs, notes, margin, fit.f0_extractor, fit)
+    n, hop = len(f0), round(fs * fit.frame_period / 1000)
+    ch = HNR_CHUNK_FRAMES
     hnr = np.concatenate(
         [
             llsm.hnr_w4k(
-                x[s * hop : (s + HNR_CHUNK_FRAMES + 1) * hop],
-                f0[s : s + HNR_CHUNK_FRAMES],
-                fs,
-                frame_period,
+                x[s * hop : (s + ch + 1) * hop], f0[s : s + ch], fs, fit.frame_period
             )
-            for s in range(0, n, HNR_CHUNK_FRAMES)
+            for s in range(0, n, ch)
         ]
     )
     # Hann-weighted power centred on each frame (same window as hnr_w4k)
@@ -355,37 +452,51 @@ def frame_phones(label: Label, n: int, cfg: RefineConfig) -> np.ndarray:
     return ph
 
 
-def fit_threshold(
-    labels: Sequence[Label], feats: Sequence[dict[str, np.ndarray]], cfg: RefineConfig
-) -> tuple[float, str]:
-    """DB-wide HNR threshold: fric_eer, or vowel_pct (99.5 %) without fricatives."""
+def fit_stats(
+    label: Label, feat: dict[str, np.ndarray], semitones: np.ndarray, cfg: RefineConfig
+) -> dict[str, np.ndarray]:
+    """Per-utterance input of ``llsm.fit_vuv_params``."""
     from nnsvs import llsm
 
-    ph = [
-        frame_phones(lab, len(f["hnr"]), cfg)
-        for lab, f in zip(labels, feats, strict=True)
-    ]
-    cat = {
-        "hnr": np.concatenate([f["hnr"] for f in feats]),
-        "voiced": np.concatenate([f["voiced"] for f in feats]),
-        "phones": np.concatenate(ph).astype(str),
-        "core": np.concatenate([llsm.core_mask(p) for p in ph]),
-        "fric": np.concatenate([llsm.fricative_tail_mask(p) for p in ph]),
+    ph = frame_phones(label, len(feat["hnr"]), cfg)
+    return {
+        "hnr": feat["hnr"],
+        "voiced": feat["voiced"],
+        "phones": ph.astype(str),
+        "core": llsm.core_mask(ph),
+        "fric": llsm.fricative_tail_mask(ph),
+        "semitones": semitones,
     }
-    th = llsm.fit_vuv_threshold_eer(
-        cat["hnr"], cat["voiced"], cat["phones"], cat["core"], cat["fric"]
-    )
-    if not np.isnan(th):
-        return th, "fric_eer"
-    logging.getLogger("nnsvs").warning(
-        "too few fricative frames: fall back to vowel_pct"
-    )
-    th, _ = llsm.fit_vuv_threshold(
-        cat["hnr"], cat["voiced"], cat["phones"], cat["core"]
-    )
-    if np.isnan(th):
-        raise ValueError("no voiced vowel frames: cannot fit the HNR threshold")
-    return th, "vowel_pct"
+
+
+def available_memory_gb() -> float | None:
+    """Available memory (psutil, else /proc/meminfo; None if unknown)."""
+    try:
+        psutil = importlib.import_module("psutil")
+        return psutil.virtual_memory().available / 2**30
+    except ImportError:
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 2**20
+    except OSError:
+        pass
+    return None
+
+
+def limit_workers(num_workers: int, gb_per_job: float = GB_PER_SONG) -> int:
+    """``num_workers`` limited by the available memory (``gb_per_job`` per song)."""
+    n = max(1, num_workers)
+    avail = available_memory_gb()
+    if avail is None:
+        return n
+    m = max(1, min(n, int(avail // gb_per_job)))
+    if m < n:
+        logging.getLogger("nnsvs").warning(
+            "num_workers %d -> %d (available memory %.1f GB)", n, m, avail
+        )
+    return m
 
 
 # --- report -------------------------------------------------------------------
@@ -518,8 +629,11 @@ def format_report(rep: dict) -> str:
 # --- DB -----------------------------------------------------------------------
 
 
-def _analyze_job(args: tuple) -> dict[str, np.ndarray]:
-    return analyze(*args)
+def _map(fn: Callable, args: list[tuple], num_workers: int) -> list:
+    if num_workers > 1 and len(args) > 1:
+        with ProcessPoolExecutor(min(num_workers, len(args))) as ex:
+            return list(ex.map(fn, *zip(*args, strict=True)))
+    return [fn(*a) for a in args]
 
 
 def refine_db(
@@ -527,25 +641,58 @@ def refine_db(
     lab_paths: Sequence[str | Path],
     out_dir: str | Path | None = None,
     cfg: RefineConfig | None = None,
+    fit: FitConfig | None = None,
+    pitch_lab_paths: Sequence[str | Path] | None = None,
     threshold: float | None = None,
-    sample_rate: int = 48000,
-    f0_floor: float = 70,
-    f0_ceil: float = 1200,
     num_workers: int = 1,
     top_n: int = 20,
+    fit_json: str | Path | None = None,
 ) -> dict:
-    """Refine all labels of a DB (``out_dir`` None: dry-run) and return the report."""
-    cfg = cfg or RefineConfig()
+    """Fit the F0 margin / HNR threshold, refine all labels of a DB and report.
+
+    ``out_dir`` None: dry-run. ``pitch_lab_paths``: full-context labels with the
+    notes (same phonemes as ``lab_paths``; default: ``lab_paths``). The fit (on the
+    original labels) is written to ``fit_json`` in the ``llsm_fit_json`` format.
+    """
+    from nnsvs import llsm
+
+    cfg, fit = cfg or RefineConfig(), fit or FitConfig()
     labels = [Label.load(p) for p in lab_paths]
-    jobs = [(w, sample_rate, f0_floor, f0_ceil, cfg.frame_period) for w in wav_paths]
-    if num_workers > 1:
-        with ProcessPoolExecutor(num_workers) as ex:
-            feats = list(ex.map(_analyze_job, jobs))
-    else:
-        feats = [_analyze_job(j) for j in jobs]
+    pitch_labels = [Label.load(p) for p in pitch_lab_paths or lab_paths]
+    notes = []
+    for p, lab, pl in zip(lab_paths, labels, pitch_labels, strict=True):
+        if len(pl.texts) != len(lab.texts):
+            raise ValueError(f"{p}: phonemes differ from its pitch label")
+        notes.append(frame_notes(lab, note_pitches(pl.texts), cfg))
+    workers = limit_workers(num_workers)
+    semis = _map(
+        scan_semitones,
+        [(w, n, fit) for w, n in zip(wav_paths, notes, strict=True)],
+        workers,
+    )
+    margin = llsm.fit_f0_margin(np.concatenate(semis), *fit.margin_percentile)
+    feats = _map(
+        analyze,
+        [(w, n, margin, fit) for w, n in zip(wav_paths, notes, strict=True)],
+        workers,
+    )
+    stats = [
+        fit_stats(lab, f, s, cfg)
+        for lab, f, s in zip(labels, feats, semis, strict=True)
+    ]
+    params = llsm.fit_vuv_params(
+        stats, fit.vuv_percentile, fit.threshold_method, fit.margin_percentile
+    )
+    params |= {"source": "nnsvs.label_refine", "f0_scan_method": fit.f0_scan_method}
+    if fit_json is not None:
+        Path(fit_json).parent.mkdir(parents=True, exist_ok=True)
+        Path(fit_json).write_text(json.dumps(params, indent=2))
     method = "given"
     if threshold is None:
-        threshold, method = fit_threshold(labels, feats, cfg)
+        th = params["vuv_hnr_threshold"]
+        if not isinstance(th, float):
+            raise ValueError("no voiced vowel frames: cannot fit the HNR threshold")
+        threshold, method = th, str(params["vuv_threshold_method"])
     results = [
         refine_utterance(lab, f["hnr"], f["energy"], threshold, cfg)
         for lab, f in zip(labels, feats, strict=True)
@@ -557,6 +704,9 @@ def refine_db(
                 Path(out_dir) / Path(p).name
             )
     names = [Path(p).stem for p in lab_paths]
-    return make_report(
+    rep = make_report(
         names, labels, [f["hnr"] for f in feats], results, threshold, method, cfg, top_n
     )
+    rep["fit"] = params
+    rep["num_workers"] = workers
+    return rep

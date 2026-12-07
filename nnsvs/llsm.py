@@ -25,6 +25,7 @@ import ctypes.util
 import dataclasses
 import functools
 import itertools
+import logging
 from typing import Any
 
 import numpy as np
@@ -1106,3 +1107,58 @@ def fit_f0_margin(
     lo = np.percentile(semitones, lo_pct)
     hi = np.percentile(semitones, hi_pct)
     return int(np.ceil(-lo + extra)), int(np.ceil(hi + extra))
+
+
+def fit_vuv_params(
+    stats: list[dict[str, np.ndarray]],
+    percentile: float,
+    method: str = "vowel_pct",
+    margin_percentile: tuple[float, float] = (1, 99),
+) -> dict[str, object]:
+    """V/UV threshold and F0 search margin (``llsm_fit_json``) from per-utterance stats.
+
+    ``stats``: dicts of ``hnr``, ``voiced``, ``phones``, ``core``, ``fric`` (per frame)
+    and ``semitones`` (voiced F0 - note). Used by ``nnsvs-fit-llsm-vuv`` and
+    ``nnsvs.label_refine``.
+    """
+    cat = {k: np.concatenate([s[k] for s in stats]) for k in stats[0]}
+    th, rates = fit_vuv_threshold(
+        cat["hnr"], cat["voiced"], cat["phones"], cat["core"], percentile
+    )
+    margin = fit_f0_margin(cat["semitones"], *margin_percentile)
+    log = logging.getLogger("nnsvs")
+    th_eer = fit_vuv_threshold_eer(
+        cat["hnr"], cat["voiced"], cat["phones"], cat["core"], cat["fric"]
+    )
+    thresholds = {"vowel_pct": th, "fric_eer": th_eer}
+    if method not in thresholds:
+        raise ValueError(f"unknown vuv_threshold_method: {method}")
+    rates_by_method = {"vowel_pct": rates}
+    if not np.isnan(th_eer):
+        rates_by_method["fric_eer"] = group_voiced_rates(
+            cat["hnr"], cat["voiced"], cat["phones"], th_eer
+        )
+    if method == "fric_eer" and np.isnan(th_eer):
+        log.warning("too few fricative frames: fall back to vowel_pct")
+        method = "vowel_pct"
+    th, rates = thresholds[method], rates_by_method[method]
+    if np.isnan(th):
+        logging.getLogger("nnsvs").warning(
+            "no voiced vowel frames: V/UV is decided by harvest only"
+        )
+    return {
+        "vuv_hnr_threshold": None if np.isnan(th) else th,
+        "vuv_threshold_method": method,
+        "thresholds": {k: None if np.isnan(v) else v for k, v in thresholds.items()},
+        "voiced_rate_percent_by_method": rates_by_method,
+        "vuv_auto_percentile": percentile,
+        "voiced_rate_percent": rates,  # upper_vowel is before it is forced unvoiced
+        "f0_range_margin": list(margin),
+        # F0 - note (semitones); heavy tails are mostly octave errors of the wide range
+        "f0_semitone_percentiles": {
+            str(q): float(np.percentile(cat["semitones"], q))
+            for q in (0.1, 1, 5, 50, 95, 99, 99.9)
+            if len(cat["semitones"])
+        },
+        "num_utterances": len(stats),
+    }

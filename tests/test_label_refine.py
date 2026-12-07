@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from nnsvs import label_refine as lr
 
@@ -115,3 +116,21 @@ def test_label_roundtrip(tmp_path: Path) -> None:
     rows = (tmp_path / "b.lab").read_text().splitlines()
     assert rows[0] == f"0 3000001 {ctx}"  # unmoved times are kept as they are
     assert rows[1:] == ["3000001 4100000 k", "4100000 9000000 a"]
+
+
+def test_note_pitches_and_frames() -> None:
+    texts = ["p@xx^xx-pau+k=a/E:xx]x", "a@pau^xx-k+a=x/E:A4]x", "x-a+x/E:Gb4]7^2", "k"]
+    pitches = lr.note_pitches(texts)
+    assert pitches.tolist() == [0, 69, 66, 0]
+    lab = make_label([("pau", 2), ("k", 1), ("a", 3), ("k", 1)])
+    assert lr.frame_notes(lab, pitches, CFG).tolist() == [0, 0, 69, 66, 66, 66, 0]
+
+
+def test_limit_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lr, "available_memory_gb", lambda: 10.0)
+    assert lr.limit_workers(8) == 3  # 3 GB per song
+    assert lr.limit_workers(2) == 2
+    monkeypatch.setattr(lr, "available_memory_gb", lambda: 1.0)
+    assert lr.limit_workers(8) == 1
+    monkeypatch.setattr(lr, "available_memory_gb", lambda: None)
+    assert lr.limit_workers(8) == 8
