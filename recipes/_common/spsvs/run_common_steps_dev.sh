@@ -178,3 +178,9 @@ EOL
 
     . $NNSVS_COMMON_ROOT/pack_model.sh
 fi
+
+# Only with `--stage 15` or `nucleus_timing: true` in config.yaml (not in a plain stage range)
+if [ ${stage} -le 15 ] && [ ${stop_stage} -ge 15 ] && { [ ${stage} -eq 15 ] || [ "${nucleus_timing:-false}" = true ]; }; then
+    echo "stage 15: Training nucleus timing model (optional; replaces timelag + duration)"
+    bash $NNSVS_COMMON_ROOT/run_nucleus_timing.sh
+fi

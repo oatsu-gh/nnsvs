@@ -1,0 +1,7 @@
+# myconfig_earlystop with nepochs 1000 (stops early by the dev loss)
+defaults:
+  - myconfig_earlystop
+  - _self_
+
+nepochs: 1000
+checkpoint_epoch_interval: 100

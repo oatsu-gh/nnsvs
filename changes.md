@@ -54,6 +54,8 @@
 | ➕  | Windows で `prepare_voc_features` が symlink の代わりに copy する | d572cd0 | symlink に管理者権限が要るため |
 | ➕  | `AdamCScheduleFreePlusPaper` optimizer | 486502f | PyPI の schedulefree 1.4.1 にないため `nnsvs/adamc_schedulefree_plus_paper.py` に同梱。`step_func(loss)` が要るので trainer は `optimizer_step()` を呼び、train/eval 切替は `train()` を持つ全 optimizer に適用 |
 | ➕  | timelag/duration の `test_earlystop` train config | 86dbd98 | `test-48k-llsm` が使う |
+| ➕  | timing 用 train config `myconfig_earlystop_1000ep` と recipe の stage 15 (nucleus_timing) | (this commit) | timelag/duration/nucleus_timing の `train` conf に nepochs 1000 + early stopping (patience 150) を追加。nit-song070/dev-48k-llsm の `timelag_train` / `duration_train` はこれに変更。`run_common_steps_dev.sh` に stage 15 (`run_nucleus_timing.sh`) を追加。`--stage 15` か config の `nucleus_timing: true` のときだけ実行し、通常の stage 範囲では走らない |
+| ➕  | `namine_ritsu_utagoe_db/dev-48k-llsm` recipe (llsm) | (this commit) | dev-48k-world を元に llsm 化。stage 0 末尾にラベル補正と llsm_fit.json の one-time fit を追加 (nit-song070/dev-48k-llsm と同じ) |
 | ➕  | llsm 特徴量を wavehax vocoder で合成できる | 71bfbc9 | aux は `[hmc, src]` (275、`psdres_stats` なら 293)。`utils/nnsvs2wavehax.py --feature_type llsm`、`prepare_voc_features.sh` / `scaler_joblib2npy_voc.py` の llsm 対応、config `train_wavehax/{data/nnsvs_llsm_sr48k(_test), generator/nnsvs_llsm(_psdres_stats)_wavehax_sr48k}`、synthesis 設定 `llsm_gv_wavehax` を追加。SPSVS の `vocoder_type=auto` は vocoder が Wavehax なら wavehax、なければ llsm |
 
 ## 3. 削除

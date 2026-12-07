@@ -63,16 +63,21 @@ base_dump_norm_dir:
 # *_data: data configs (e.g., batch size)
 
 timelag_model: timelag_vp_mdn
-timelag_train: myconfig_earlystop
+timelag_train: myconfig_earlystop_1000ep
 timelag_data: myconfig
 
 duration_model: duration_vp_mdn
-duration_train: myconfig_earlystop
+duration_train: myconfig_earlystop_1000ep
 duration_data: myconfig
 
 acoustic_model: acoustic_nnsvs_llsm_multi_ar_f0
 acoustic_train: myconfig_earlystop
 acoustic_data: llsm_nit-song070
+
+# Nucleus timing model (stage 15, optional; replaces timelag + duration).
+# Run with: bash run.sh --stage 15 --stop-stage 15
+# (model conf: conf/train/nucleus_timing/model, default nucleus_timing_vp_laplace)
+nucleus_timing_train: myconfig_earlystop_1000ep
 
 # NOTE: the post-filter (stages 7-8) is not supported for llsm
 
