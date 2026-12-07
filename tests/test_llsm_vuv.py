@@ -122,3 +122,18 @@ def test_fit_f0_margin_percentile() -> None:
     d = np.r_[np.linspace(-5, 2, 1000), -12.0, 8.0]
     assert llsm.fit_f0_margin(d) == (6, 3)
     assert llsm.fit_f0_margin(d, 0, 100) == (13, 9)
+
+
+def test_eer_threshold_exact() -> None:
+    pos = np.array([5.0, 6.0, 7.0, 8.0])
+    neg = np.array([0.0, 1.0, 2.0, 4.0])
+    assert llsm.eer_threshold(pos, neg) == 5.0
+    # voiced = hnr >= th (same rule as group_voiced_rates): a tie counts as voiced
+    assert llsm.eer_threshold(np.array([3.0, 3.0]), np.array([2.0, 2.0])) == 3.0
+
+
+def test_eer_threshold_grid_resolution() -> None:
+    rng = np.random.default_rng(1)
+    pos = rng.normal(20, 3, 50000)
+    neg = rng.normal(0, 3, 50000)
+    assert abs(llsm.eer_threshold(pos, neg) - 10) < 0.3

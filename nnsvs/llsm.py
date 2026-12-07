@@ -1046,12 +1046,19 @@ def fricative_tail_mask(
     return mask
 
 
-def eer_threshold(pos: np.ndarray, neg: np.ndarray) -> float:
-    """Threshold minimising (pos rate <= th + neg rate > th) / 2 (balanced error)."""
-    q = np.linspace(0, 100, 201)
-    cand = np.unique(np.concatenate([np.percentile(pos, q), np.percentile(neg, q)]))
-    fnr = np.searchsorted(np.sort(pos), cand, "right") / len(pos)
-    fpr = 1 - np.searchsorted(np.sort(neg), cand, "right") / len(neg)
+def eer_threshold(
+    pos: np.ndarray, neg: np.ndarray, max_candidates: int = 20000
+) -> float:
+    """Threshold minimising the balanced error (voiced = ``hnr >= th``).
+
+    Error = (rate of ``pos < th`` + rate of ``neg >= th``) / 2. Candidates are all
+    unique values, or a 0.05 dB grid if there are more than ``max_candidates``.
+    """
+    cand = np.unique(np.concatenate([pos, neg]))
+    if len(cand) > max_candidates:
+        cand = np.arange(cand[0], cand[-1] + 0.05, 0.05)
+    fnr = np.searchsorted(np.sort(pos), cand, "left") / len(pos)
+    fpr = 1 - np.searchsorted(np.sort(neg), cand, "left") / len(neg)
     return float(cand[np.argmin(fnr + fpr)])
 
 
