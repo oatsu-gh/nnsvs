@@ -5,3 +5,9 @@ defaults:
 
 nepochs: 1000
 checkpoint_epoch_interval: 100
+
+# StepLR step_size 20 (myconfig) decays lr to ~0 within 200 epochs and underfits
+optim:
+  lr_scheduler:
+    params:
+      step_size: 200
