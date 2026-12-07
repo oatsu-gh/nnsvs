@@ -1,0 +1,117 @@
+from pathlib import Path
+
+import numpy as np
+
+from nnsvs import label_refine as lr
+
+CFG = lr.RefineConfig()
+UNIT = CFG.unit  # 100 ns per frame
+
+
+def make_label(segs: list[tuple[str, int]]) -> lr.Label:
+    """Mono label from (phone, length in frames)."""
+    starts, ends, t = [], [], 0
+    for _, n in segs:
+        starts.append(t * UNIT)
+        ends.append((t + n) * UNIT)
+        t += n
+    return lr.Label(starts, ends, [p for p, _ in segs])
+
+
+def voiced(n: int, *runs: tuple[int, int]) -> np.ndarray:
+    v = np.full(n, -10.0)
+    for s, e in runs:
+        v[s:e] = 30.0
+    return v
+
+
+def run(
+    label: lr.Label,
+    hnr: np.ndarray,
+    energy: np.ndarray | None = None,
+    refine_v_pau: bool = False,
+) -> dict:
+    cfg = lr.RefineConfig(refine_v_pau=refine_v_pau)
+    e = np.zeros(len(hnr)) if energy is None else energy
+    return lr.refine_utterance(label, hnr, e, 0.0, cfg)
+
+
+def test_vc_cv_move_to_switch() -> None:
+    lab = make_label([("pau", 50), ("a", 50), ("k", 40), ("a", 60), ("pau", 50)])
+    # voiced: a = 50..110 (V->C 10 frames late), a = 130.. (C->V 10 frames early)
+    r = run(lab, voiced(250, (50, 110), (130, 200)))
+    assert r["types"][2:4] == ["VC", "CV"]
+    assert r["p1"][2] == 110 and r["p1"][3] == 130
+
+
+def test_order_and_min_ratio() -> None:
+    # consonant 100..120 (20 frames, >= 6 after shrink); switches at 110 / 114
+    lab = make_label([("pau", 60), ("a", 40), ("s", 20), ("a", 80), ("pau", 60)])
+    r = run(lab, voiced(260, (60, 110), (114, 200)))
+    p = r["p1"]
+    assert np.all(np.diff(p) >= 1)
+    # original-based: >= ceil(0.3 * 20) even though a sequential update would allow 4
+    assert p[3] - p[2] >= 6
+    assert abs(p[2] - 110) + abs(p[3] - 114) == 2  # as close as the constraint allows
+
+
+def test_growth_limit() -> None:
+    # voiced ends 30 frames before the 20-frame consonant: >= 2x -> rejected
+    lab = make_label([("pau", 60), ("a", 80), ("t", 20), ("a", 80), ("pau", 60)])
+    hnr = voiced(300, (60, 110), (160, 240))
+    r = run(lab, hnr)
+    assert r["p1"][2] == r["p0"][2]
+    assert r["unguarded"][2] == 110
+    # 15 frames early: 35 < 40 frames -> accepted
+    r = run(lab, voiced(300, (60, 125), (160, 240)))
+    assert r["p1"][2] == 125
+
+
+def test_v_pau_off_by_default() -> None:
+    lab = make_label([("pau", 60), ("a", 80), ("pau", 60)])
+    hnr = voiced(200, (60, 120))  # voiced ends 20 frames before pau
+    assert run(lab, hnr)["types"][2] is None
+    assert run(lab, hnr)["p1"][2] == 140
+    r = run(lab, hnr, refine_v_pau=True)
+    assert r["types"][2] == "VP" and r["p1"][2] == 120
+
+
+def test_pau_vowel_needs_energy_rise() -> None:
+    lab = make_label([("pau", 60), ("a", 80), ("pau", 60)])
+    hnr = voiced(200, (70, 140))  # voiced from 70 (label: 60)
+    assert run(lab, hnr)["p1"][1] == 60  # no energy rise: kept
+    e = np.where(np.arange(200) >= 70, 0.0, -20.0)
+    assert run(lab, hnr, e)["p1"][1] == 70
+
+
+def test_other_boundaries_kept() -> None:
+    # voiced consonant, devoiced vowel, cl, N
+    segs = [("pau", 60), ("m", 20), ("a", 40), ("k", 20), ("U", 20), ("cl", 20)]
+    segs += [("s", 20), ("a", 40), ("N", 30), ("pau", 60)]
+    lab = make_label(segs)
+    r = run(lab, voiced(330, (75, 95), (180, 200)))
+    keep = [k for k, t in enumerate(r["types"]) if t is None]
+    assert np.array_equal(r["p1"][keep], r["p0"][keep])
+    types = [r["types"][k] for k in (1, 2, 3, 4, 7, 8)]
+    assert types == [None, None, "VC", None, "CV", None]
+
+
+def test_close_holes() -> None:
+    v = np.array([1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], bool)
+    assert lr.close_holes(v, 3).tolist() == [1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0]
+
+
+def test_label_roundtrip(tmp_path: Path) -> None:
+    ctx = "p@xx^xx-pau+k=a_xx/A:xx"
+    src = tmp_path / "a.lab"
+    src.write_text(f"0 3000001 {ctx}\n3000001 4000000 k\n4000000 9000000 a\n")
+    lab = lr.Label.load(src)
+    assert lab.phones == ["pau", "k", "a"]
+    p0 = lr.frame_boundaries(lab, CFG)
+    p1 = p0.copy()
+    p1[2] += 2
+    out = lr.apply_boundaries(lab, p0, p1, CFG)
+    out.save(tmp_path / "b.lab")
+    rows = (tmp_path / "b.lab").read_text().splitlines()
+    assert rows[0] == f"0 3000001 {ctx}"  # unmoved times are kept as they are
+    assert rows[1:] == ["3000001 4100000 k", "4100000 9000000 a"]
