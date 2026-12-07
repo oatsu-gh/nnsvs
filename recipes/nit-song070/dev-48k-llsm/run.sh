@@ -71,6 +71,10 @@ if [ ${stage} -le 0 ] && [ ${stop_stage} -ge 0 ]; then
     head -n 1 data/list/utt_list.txt > data/list/$eval_set.list
     head -n 6 data/list/utt_list.txt | tail -n 5 > data/list/$dev_set.list
     tail -n $n data/list/utt_list.txt > data/list/$train_set.list
+
+    # Label boundary refinement and the llsm F0 margin / V/UV threshold fit
+    # (refine_label_boundary in config.yaml)
+    . $NNSVS_COMMON_ROOT/refine_label_boundary.sh
 fi
 
 # Run the rest of the steps

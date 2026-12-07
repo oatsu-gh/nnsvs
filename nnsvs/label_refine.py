@@ -11,7 +11,7 @@ Moves three kinds of boundaries to the nearest V/UV switch of ``llsm.hnr_w4k``:
 Other boundaries (voiced consonants, devoiced vowels ``A I U E O``, ``cl``, ...) are
 kept. The F0 search range and the HNR threshold are fitted once per DB on the
 original labels by ``llsm.fit_vuv_params`` (same as ``nnsvs-fit-llsm-vuv``; see
-``FitConfig``); the threshold is ``fric_eer`` (balanced error of vowel cores vs
+``FitConfig``); the threshold is ``vowel_fric_err`` (balanced error of vowel cores vs
 fricative tails). Holes of up to
 ``fill_holes`` unvoiced frames are closed before searching for switches (a switch
 must last 2 frames).
@@ -304,6 +304,28 @@ def apply_boundaries(
     return Label(starts, ends, list(label.texts))
 
 
+def sync_label(orig: Label, refined: Label, target: Label) -> Label:
+    """``target`` (e.g. a subset of ``orig``) with the boundary moves of ``refined``.
+
+    Lines are matched by (time, text) to the lines of ``orig``; others are kept.
+    """
+    starts = {
+        (s, t): r
+        for s, t, r in zip(orig.starts, orig.texts, refined.starts, strict=True)
+    }
+    ends = {
+        (e, t): r for e, t, r in zip(orig.ends, orig.texts, refined.ends, strict=True)
+    }
+    return Label(
+        [
+            starts.get((s, t), s)
+            for s, t in zip(target.starts, target.texts, strict=True)
+        ],
+        [ends.get((e, t), e) for e, t in zip(target.ends, target.texts, strict=True)],
+        list(target.texts),
+    )
+
+
 # --- features -----------------------------------------------------------------
 
 
@@ -322,7 +344,7 @@ class FitConfig:
     scan_margin: tuple[float, float] = (12, 12)  # = data_source.WIDE_F0_MARGIN
     margin_percentile: tuple[float, float] = (1, 99)
     vuv_percentile: float = 99.5
-    threshold_method: str = "fric_eer"
+    threshold_method: str = "vowel_fric_err"
     correct_vuv: bool = False  # zero F0 away from notes (as acoustic.correct_vuv)
     f0_range: tuple[float, float] = (70, 1200)  # Hz, songs without notes
     res_type: str = "scipy"

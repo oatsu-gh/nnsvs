@@ -1109,6 +1109,10 @@ def fit_f0_margin(
     return int(np.ceil(-lo + extra)), int(np.ceil(hi + extra))
 
 
+# old names of vuv_threshold_method (accepted for compatibility)
+VUV_METHOD_ALIASES = {"fric_eer": "vowel_fric_err"}
+
+
 def fit_vuv_params(
     stats: list[dict[str, np.ndarray]],
     percentile: float,
@@ -1118,7 +1122,8 @@ def fit_vuv_params(
     """V/UV threshold and F0 search margin (``llsm_fit_json``) from per-utterance stats.
 
     ``stats``: dicts of ``hnr``, ``voiced``, ``phones``, ``core``, ``fric`` (per frame)
-    and ``semitones`` (voiced F0 - note). Used by ``nnsvs-fit-llsm-vuv`` and
+    and ``semitones`` (voiced F0 - note). ``method``: ``vowel_pct`` or
+    ``vowel_fric_err`` (old name ``fric_eer``). Used by ``nnsvs-fit-llsm-vuv`` and
     ``nnsvs.label_refine``.
     """
     cat = {k: np.concatenate([s[k] for s in stats]) for k in stats[0]}
@@ -1130,15 +1135,16 @@ def fit_vuv_params(
     th_eer = fit_vuv_threshold_eer(
         cat["hnr"], cat["voiced"], cat["phones"], cat["core"], cat["fric"]
     )
-    thresholds = {"vowel_pct": th, "fric_eer": th_eer}
+    method = VUV_METHOD_ALIASES.get(method, method)
+    thresholds = {"vowel_pct": th, "vowel_fric_err": th_eer}
     if method not in thresholds:
         raise ValueError(f"unknown vuv_threshold_method: {method}")
     rates_by_method = {"vowel_pct": rates}
     if not np.isnan(th_eer):
-        rates_by_method["fric_eer"] = group_voiced_rates(
+        rates_by_method["vowel_fric_err"] = group_voiced_rates(
             cat["hnr"], cat["voiced"], cat["phones"], th_eer
         )
-    if method == "fric_eer" and np.isnan(th_eer):
+    if method == "vowel_fric_err" and np.isnan(th_eer):
         log.warning("too few fricative frames: fall back to vowel_pct")
         method = "vowel_pct"
     th, rates = thresholds[method], rates_by_method[method]

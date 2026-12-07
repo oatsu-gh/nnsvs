@@ -134,3 +134,15 @@ def test_limit_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     assert lr.limit_workers(8) == 1
     monkeypatch.setattr(lr, "available_memory_gb", lambda: None)
     assert lr.limit_workers(8) == 8
+
+
+def test_sync_label() -> None:
+    orig = make_label([("pau", 10), ("k", 4), ("a", 10), ("pau", 6)])
+    p0 = lr.frame_boundaries(orig, CFG)
+    p1 = p0.copy()
+    p1[1] += 2  # pau|k
+    refined = lr.apply_boundaries(orig, p0, p1, CFG)
+    # timelag-style subset (note onsets) and a line not in orig
+    target = lr.Label([10 * UNIT, 0], [14 * UNIT, 5], ["k", "x"])
+    out = lr.sync_label(orig, refined, target)
+    assert out.starts == [12 * UNIT, 0] and out.ends == [14 * UNIT, 5]

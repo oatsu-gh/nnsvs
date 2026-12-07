@@ -23,6 +23,22 @@ out_dir: "./data"
 # HTS-style question used for extracting musical/linguistic context from musicxml files
 question_path: "../../_common/hed/jp_dev_latest.hed"
 
+###########################################################
+#                LABEL REFINEMENT (stage 0)               #
+###########################################################
+# Move vowel <-> unvoiced consonant and pau -> vowel boundaries to the V/UV switch of
+# the llsm HNR (originals: data/*/label_phone_align_orig, report:
+# data/refine_label_boundary.{json,txt}). The llsm F0 margin / V/UV threshold are
+# fitted once on the original labels (data/llsm_fit.json) and reused by stage 1.
+# Vowel -> pau is not moved (the original was best by listening).
+# dry_run: fit and report only. f0_scan_method: 1st F0 pass (score range +-12
+# semitones) for the margin, harvest or dio. num_workers is limited by the available
+# memory (3 GB per song).
+refine_label_boundary: true
+refine_label_boundary_dry_run: false
+refine_label_boundary_f0_scan_method: harvest
+refine_label_boundary_num_workers: 8
+
 timelag_features: defaults
 duration_features: defaults
 acoustic_features: nnsvs_contrib_llsm_48k

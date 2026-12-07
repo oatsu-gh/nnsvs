@@ -137,3 +137,27 @@ def test_eer_threshold_grid_resolution() -> None:
     pos = rng.normal(20, 3, 50000)
     neg = rng.normal(0, 3, 50000)
     assert abs(llsm.eer_threshold(pos, neg) - 10) < 0.3
+
+
+def test_fit_vuv_params_method_alias() -> None:
+    n = 1000
+    phones = np.array(["a"] * n + ["s"] * n, dtype=object)
+    hnr = np.r_[np.linspace(10, 40, n), np.linspace(-20, 5, n)]
+    stats = [
+        {
+            "hnr": hnr,
+            "voiced": np.ones(2 * n, bool),
+            "phones": phones.astype(str),
+            "core": np.ones(2 * n, bool),
+            "fric": phones == "s",
+            "semitones": np.zeros(10),
+        }
+    ]
+    new = llsm.fit_vuv_params(stats, 99.5, "vowel_fric_err")
+    old = llsm.fit_vuv_params(stats, 99.5, "fric_eer")  # old name
+    assert (
+        new["vuv_threshold_method"] == old["vuv_threshold_method"] == "vowel_fric_err"
+    )
+    assert new["vuv_hnr_threshold"] == old["vuv_hnr_threshold"]
+    th = new["vuv_hnr_threshold"]
+    assert isinstance(th, float) and 5 <= th <= 10
