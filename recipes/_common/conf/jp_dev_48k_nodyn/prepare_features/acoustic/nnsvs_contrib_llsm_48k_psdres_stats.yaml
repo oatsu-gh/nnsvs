@@ -67,8 +67,9 @@ vuv_hnr_threshold: auto
 vuv_auto_percentile: 99.5
 
 # F0 search range of harvest: [semitones below the lowest note, above the highest note].
-# auto: fitted by nnsvs-fit-llsm-vuv (0.1 / 99.9 percentile of F0 - note + 1 semitone).
+# auto: fitted by nnsvs-fit-llsm-vuv (f0_margin_percentile of F0 - note, + 1 semitone, rounded up).
 f0_range_margin: auto
+f0_margin_percentile: [1, 99]
 
 # Result of nnsvs-fit-llsm-vuv (set by the recipe scripts).
 llsm_fit_json: dump/llsm_fit.json

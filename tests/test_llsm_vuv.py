@@ -116,3 +116,9 @@ def test_fit_threshold_eer() -> None:
     assert np.isnan(llsm.fit_vuv_threshold_eer(hnr, voiced, phones, core, fric & False))
     rates = llsm.group_voiced_rates(hnr, voiced | fric, phones, th)
     assert rates["vowel"] > 95 and rates["unvoiced_consonant"] < 5
+
+
+def test_fit_f0_margin_percentile() -> None:
+    d = np.r_[np.linspace(-5, 2, 1000), -12.0, 8.0]
+    assert llsm.fit_f0_margin(d) == (6, 3)
+    assert llsm.fit_f0_margin(d, 0, 100) == (13, 9)

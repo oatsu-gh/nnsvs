@@ -1088,7 +1088,7 @@ def group_voiced_rates(
 
 
 def fit_f0_margin(
-    semitones: np.ndarray, lo_pct: float = 0.1, hi_pct: float = 99.9, extra: float = 1
+    semitones: np.ndarray, lo_pct: float = 1, hi_pct: float = 99, extra: float = 1
 ) -> tuple[int, int]:
     """(below, above) search margins in semitones from F0 minus note pitch.
 

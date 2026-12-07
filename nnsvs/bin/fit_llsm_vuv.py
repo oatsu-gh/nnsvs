@@ -30,12 +30,13 @@ def fit(
     stats: list[dict[str, np.ndarray]],
     percentile: float,
     method: str = "vowel_pct",
+    margin_percentile: tuple[float, float] = (1, 99),
 ) -> dict[str, object]:
     cat = {k: np.concatenate([s[k] for s in stats]) for k in stats[0]}
     th, rates = llsm.fit_vuv_threshold(
         cat["hnr"], cat["voiced"], cat["phones"], cat["core"], percentile
     )
-    margin = llsm.fit_f0_margin(cat["semitones"])
+    margin = llsm.fit_f0_margin(cat["semitones"], *margin_percentile)
     log = logging.getLogger("nnsvs")
     th_eer = llsm.fit_vuv_threshold_eer(
         cat["hnr"], cat["voiced"], cat["phones"], cat["core"], cat["fric"]
@@ -98,6 +99,7 @@ def my_app(config: DictConfig) -> None:
         stats,
         float(acoustic.get("vuv_auto_percentile", 99.5)),
         acoustic.get("vuv_threshold_method", "vowel_pct"),
+        tuple(acoustic.get("f0_margin_percentile", (1, 99))),
     )
     with open(out_path, "w") as f:
         json.dump(result, f, indent=2)
