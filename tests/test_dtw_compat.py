@@ -44,6 +44,5 @@ def test_get_dtw_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
         return 0.0, [(0, 0), (1, 1), (1, 2)]
 
     monkeypatch.setattr(fastdtw, "fastdtw", bad)
-    monkeypatch.setattr(sys.modules["fastdtw.fastdtw"], "fastdtw", bad)
     with pytest.warns(UserWarning):
         assert dtw_compat.get_dtw() is dtw_compat.librosa_dtw

@@ -1,9 +1,9 @@
 """DTW that works around a broken fastdtw (https://github.com/slaypni/fastdtw/issues/46).
 
-``get_dtw`` returns fastdtw's ``fastdtw`` when it passes ``check_dtw``. Otherwise it
-tries the pure Python implementation (``fastdtw.fastdtw.fastdtw``) and finally an exact
-DTW by ``librosa.sequence.dtw``. All of them are called as ``dtw(x, y, radius=...)`` and
-return ``(distance, [(i, j), ...])``.
+``get_dtw`` returns fastdtw's ``fastdtw`` when it passes ``check_dtw``. Otherwise an
+exact DTW by ``librosa.sequence.dtw`` (O(NM) memory; fine for label sequences). The
+pure Python fastdtw has the same bug. Both are called as ``dtw(x, y, radius=...)`` and
+return ``(distance, [(i, j), ...])`` in ascending order.
 """
 
 import warnings
@@ -47,14 +47,6 @@ def get_dtw() -> DtwFunc:
     if check_dtw(cython_or_default):
         return cython_or_default
     warnings.warn("fastdtw is not working correctly (issue 46)", stacklevel=2)
-    try:
-        from fastdtw.fastdtw import fastdtw as pure_python
-
-        if check_dtw(pure_python):
-            warnings.warn("using the pure Python fastdtw", stacklevel=2)
-            return pure_python
-    except ImportError:
-        pass
     if not check_dtw(librosa_dtw):  # pragma: no cover
         raise RuntimeError("no working DTW implementation")
     warnings.warn("using librosa.sequence.dtw instead of fastdtw", stacklevel=2)
