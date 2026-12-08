@@ -9,7 +9,7 @@ return ``(distance, [(i, j), ...])`` in ascending order.
 import warnings
 from collections.abc import Callable, Sequence
 
-import numpy as np  # ty: ignore[import-not-found]
+import numpy as np
 
 DtwFunc = Callable[..., tuple[float, list[tuple[int, int]]]]
 
@@ -29,7 +29,7 @@ def librosa_dtw(
     radius: int | None = None,
 ) -> tuple[float, list[tuple[int, int]]]:
     """Exact DTW with absolute difference (the same cost as fastdtw's default)."""
-    import librosa  # ty: ignore[import-not-found]
+    import librosa
 
     del radius  # exact DTW needs no search radius
 
@@ -42,7 +42,7 @@ def librosa_dtw(
 
 def get_dtw() -> DtwFunc:
     """Return the first working DTW function."""
-    from fastdtw import fastdtw as cython_or_default  # ty: ignore[import-not-found]
+    from fastdtw import fastdtw as cython_or_default
 
     if check_dtw(cython_or_default):
         return cython_or_default

@@ -3,10 +3,10 @@ import sys
 from glob import glob
 from os.path import basename, join
 
-import yaml  # ty: ignore[import-not-found]
+import yaml
 from dtw_compat import get_dtw
-from nnmnkwii.io import hts  # ty: ignore[import-not-found]
-from tqdm import tqdm  # ty: ignore[import-not-found]
+from nnmnkwii.io import hts
+from tqdm import tqdm
 from util import fix_mono_lab_after_align, ph2numeric, prep_ph2num  # ty: ignore[missing-module-member]  # script-dir util, ty resolves another util
 
 if len(sys.argv) != 2:

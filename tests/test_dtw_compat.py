@@ -1,8 +1,8 @@
 import sys
 from pathlib import Path
 
-import numpy as np  # ty: ignore[import-not-found]
-import pytest  # ty: ignore[import-not-found]
+import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
 
@@ -29,14 +29,14 @@ def test_get_dtw_keeps_a_working_fastdtw(monkeypatch: pytest.MonkeyPatch) -> Non
     ) -> tuple[float, list[tuple[int, int]]]:
         return 0.0, [(i, i) for i in range(len(x))]
 
-    import fastdtw  # ty: ignore[import-not-found]
+    import fastdtw
 
     monkeypatch.setattr(fastdtw, "fastdtw", good)
     assert dtw_compat.get_dtw() is good
 
 
 def test_get_dtw_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    import fastdtw  # ty: ignore[import-not-found]
+    import fastdtw
 
     def bad(
         x: list[int], y: list[int], radius: int = 1
