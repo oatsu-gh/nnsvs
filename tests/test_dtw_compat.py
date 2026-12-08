@@ -1,12 +1,12 @@
 import sys
 from pathlib import Path
 
-import numpy as np
-import pytest
+import numpy as np  # ty: ignore[import-not-found]
+import pytest  # ty: ignore[import-not-found]
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
 
-import dtw_compat
+import dtw_compat  # ty: ignore[import-not-found]
 
 
 def test_librosa_dtw_passes_check() -> None:
@@ -29,14 +29,14 @@ def test_get_dtw_keeps_a_working_fastdtw(monkeypatch: pytest.MonkeyPatch) -> Non
     ) -> tuple[float, list[tuple[int, int]]]:
         return 0.0, [(i, i) for i in range(len(x))]
 
-    import fastdtw
+    import fastdtw  # ty: ignore[import-not-found]
 
     monkeypatch.setattr(fastdtw, "fastdtw", good)
     assert dtw_compat.get_dtw() is good
 
 
 def test_get_dtw_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    import fastdtw
+    import fastdtw  # ty: ignore[import-not-found]
 
     def bad(
         x: list[int], y: list[int], radius: int = 1
