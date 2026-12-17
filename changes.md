@@ -62,6 +62,7 @@
 | ➕  | llsm 特徴量を wavehax vocoder で合成できる | 71bfbc9 | aux は `[hmc, src]` (275、`psdres_stats` なら 293)。`utils/nnsvs2wavehax.py --feature_type llsm`、`prepare_voc_features.sh` / `scaler_joblib2npy_voc.py` の llsm 対応、config `train_wavehax/{data/nnsvs_llsm_sr48k(_test), generator/nnsvs_llsm(_psdres_stats)_wavehax_sr48k}`、synthesis 設定 `llsm_gv_wavehax` を追加。SPSVS の `vocoder_type=auto` は vocoder が Wavehax なら wavehax、なければ llsm |
 | ➕  | `offset_correction_mode: segment \| keep_global_median \| none` (no2 `finalize_lab.py`、nit-song070 `data_prep.py --offset-correction-mode`) | (this commit) | timelag 学習用の score offset 補正。既定 `segment` は従来どおり。`keep_global_median` は DB 全 segment の offset 中央値を残し、残差のみ補正 (歌手の系統的な先行を timelag 目標に残す)。外れ値除外は全モード共通。dev-48k-llsm の 2 recipe は `keep_global_median` |
 | ➕  | timelag model `timelag_vp_mdn_h128_l5` | (this commit) | VP-MDN hidden 128 × 5 層、kernel 5、dropout 0.3。dev-48k-llsm の 2 recipe が使う |
+| ➕  | 拍内位置の hed `jp_dev_latest_beat.hed` と no2 `beat_position_field` | (this commit) | 既定 off。no2 config の `beat_position_field: true` で `ust2lab.py` が utaupy (dev 37e6ea1 以降) の `ust2hts(beat_position_field=True)` を呼び、休符以外の e9 (Sinsy で未定義、常に xx) に onset tick mod 480 の階層 (1 beat, 2 8th, 3 16th, 4 8th 3 連, 5 32nd, 6 16th 3 連, 7 1/96, 8 other、±5 tick 吸着) を書く。新 hed は jp_dev_latest.hed に e9 の CQS 1 個と QS 8 個を加えたもの (timelag/duration 91 次元、lf0 idx 59)。既存 hed は変更なし。MusicXML 経路は未対応 |
 
 ## 3. 削除
 
