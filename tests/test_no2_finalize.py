@@ -5,7 +5,7 @@ from nnmnkwii.io import hts
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
 
-from util import shift_score  # ty: ignore[import-not-found]
+from util import score_shift_falls_back, shift_score  # ty: ignore[import-not-found]
 
 
 def _lab(rows: list[tuple[int, int, str]]) -> hts.HTSLabelFile:
@@ -27,6 +27,12 @@ def test_shift_score_falls_back_when_first_phoneme_ends_before_audio() -> None:
     lab = _lab([(1319600000, 1320000000, "k"), (1320000000, 1323150000, "w")])
     out = shift_score(lab, 1320000000)
     assert list(out.start_times) == [0, 400000]
+
+
+def test_score_shift_falls_back() -> None:
+    lab = _lab([(1319600000, 1320000000, "k")])
+    assert score_shift_falls_back(lab, 1320000000)
+    assert not score_shift_falls_back(lab, 1319000000)
 
 
 def test_offset_corrections_modes() -> None:

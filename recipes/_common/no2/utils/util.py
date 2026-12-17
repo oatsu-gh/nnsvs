@@ -197,13 +197,18 @@ def fix_offset(lab: hts.HTSLabelFile) -> hts.HTSLabelFile:
     return lab
 
 
+def score_shift_falls_back(lab: hts.HTSLabelFile, offset: int) -> bool:
+    """Whether ``shift_score`` falls back to the score's own start (timelag is lost)."""
+    return bool(lab.end_times[0] - offset <= 0)
+
+
 def shift_score(lab: hts.HTSLabelFile, offset: int) -> hts.HTSLabelFile:
     """Shift a score label onto the audio timeline (audio starts at ``offset``).
 
     The first phoneme starts at 0. If it would end before the audio starts (a segment
     starting with a note slightly before the aligned one), fall back to its own start.
     """
-    if lab.end_times[0] - offset <= 0:
+    if score_shift_falls_back(lab, offset):
         offset = lab.start_times[0]
     lab.start_times = list(np.asarray(lab.start_times) - offset)
     lab.end_times = list(np.asarray(lab.end_times) - offset)

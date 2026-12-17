@@ -13,6 +13,7 @@ from util import (
     _is_silence,
     fix_offset,
     get_note_indices,
+    score_shift_falls_back,
     shift_score,
     trim_sil_and_pau,
 )
@@ -143,6 +144,12 @@ for base in tqdm(base_files):
         lab_align = hts.load(lab_align_path)
         lab_score = hts.load(lab_score_path)
         sanity_check_lab(lab_align)
+
+        # shift_score falls back for this segment in the acoustic step: no timelag
+        if score_shift_falls_back(lab_score, lab_align.start_times[0]):
+            print(f"WARNING: {name}: score shift fallback, excluded from timelag.")
+            seg_idx += 1
+            continue
 
         # Pau/sil lengths may differ in score and alignment, so remove it in case.
         lab_align = trim_sil_and_pau(lab_align)
