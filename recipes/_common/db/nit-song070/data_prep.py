@@ -9,7 +9,11 @@ import numpy as np
 import soundfile as sf
 from nnmnkwii.io import hts
 
-from nnsvs.io.hts import get_note_indices
+from nnsvs.io.hts import (
+    OFFSET_CORRECTION_MODES,
+    get_note_indices,
+    offset_corrections,
+)
 
 
 def _is_silence(label: str) -> bool:
@@ -39,6 +43,13 @@ def get_parser() -> argparse.ArgumentParser:
     parser.add_argument("hts_demo_root", type=str, help="HTS demo root")
     parser.add_argument("out_dir", type=str, help="Output directory")
     parser.add_argument("--gain-normalize", action="store_true")
+    parser.add_argument(
+        "--offset-correction-mode",
+        default="segment",
+        choices=OFFSET_CORRECTION_MODES,
+        help="segment: original (threshold applies), keep_global_median: correct "
+        "only the residual from the DB-wide median, none: no correction",
+    )
     return parser
 
 
@@ -48,6 +59,7 @@ hts_demo_root = args.hts_demo_root
 out_dir = args.out_dir
 hts_label_root = join(hts_demo_root, "data/labels")
 gain_normalize = args.gain_normalize
+offset_mode = args.offset_correction_mode
 
 # Time-lag constraints to filter outliers
 timelag_allowed_range = (-20, 19)
@@ -88,7 +100,25 @@ for d in [lab_align_dst_dir, lab_score_dst_dir]:
 
 print("Prepare data for time-lag models")
 full_lab_align_files = sorted(glob(join(full_align_dir, "*.lab")))
-for lab_align_path in full_lab_align_files:
+
+
+def _song_offset(lab_align_path: str) -> int:
+    lab_align = hts.load(lab_align_path)
+    lab_score = hts.load(join(full_dir, basename(lab_align_path)))
+    note_indices = get_note_indices(lab_score)
+    onset_align = np.asarray(lab_align[note_indices].start_times)
+    onset_score = np.asarray(lab_score[note_indices].start_times)
+    return int(round((onset_align - onset_score).mean() / 50000) * 50000)
+
+
+song_offsets = [_song_offset(p) for p in full_lab_align_files]
+residuals = offset_corrections(song_offsets, offset_mode)
+if offset_mode == "keep_global_median":
+    print(f"keep_global_median: median {np.median(song_offsets) * 1e-7:.4f} s")
+
+for lab_align_path, global_offset, residual in zip(
+    full_lab_align_files, song_offsets, residuals, strict=True
+):
     lab_score_path = join(full_dir, basename(lab_align_path))
     assert exists(lab_score_path)
     name = basename(lab_align_path)
@@ -102,16 +132,19 @@ for lab_align_path in full_lab_align_files:
     onset_align = np.asarray(lab_align[note_indices].start_times)
     onset_score = np.asarray(lab_score[note_indices].start_times)
 
-    global_offset = (onset_align - onset_score).mean()
-    global_offset = int(round(global_offset / 50000) * 50000)
-
-    # Apply offset correction only when there is a big gap
-    apply_offset_correction = np.abs(global_offset * 1e-7) > offset_correction_threshold
-    if apply_offset_correction:
-        print(f"{name}: Global offset (in sec): {global_offset * 1e-7}")
-        lab_score.start_times = list(np.asarray(lab_score.start_times) + global_offset)
-        lab_score.end_times = list(np.asarray(lab_score.end_times) + global_offset)
-        onset_score += global_offset
+    # segment mode: apply only when there is a big gap (original behavior)
+    if offset_mode == "segment":
+        apply_offset_correction = (
+            np.abs(global_offset * 1e-7) > offset_correction_threshold
+        )
+        offset_ = global_offset if apply_offset_correction else 0
+    else:
+        offset_ = residual
+    if offset_ != 0:
+        print(f"{name}: offset (in sec): {offset_ * 1e-7}")
+        lab_score.start_times = list(np.asarray(lab_score.start_times) + offset_)
+        lab_score.end_times = list(np.asarray(lab_score.end_times) + offset_)
+        onset_score += offset_
 
     # Exclude large diff parts (probably a bug of musicxml or alignment though)
     valid_note_indices = []

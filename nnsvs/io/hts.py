@@ -413,3 +413,28 @@ def overwrite_phoneme_flags_(labels: hts.HTSLabelFile, flag: str) -> hts.HTSLabe
     labels.contexts = contexts
 
     return labels
+
+
+OFFSET_CORRECTION_MODES = ("segment", "keep_global_median", "none")
+
+
+def offset_corrections(offsets: list[int], mode: str) -> list[int]:
+    """Offset to add to each score segment (HTS 100 ns units, 5 ms grid).
+
+    Args:
+        offsets: Per-segment (align - score) note onset offsets of the whole DB
+        mode: ``segment`` (correct each offset fully), ``keep_global_median``
+            (correct only the residual from the DB-wide median, so the singer's
+            systematic lead is kept) or ``none``.
+
+    Returns:
+        list[int]: Offsets to apply
+    """
+    if mode == "segment":
+        return list(offsets)
+    if mode == "none":
+        return [0] * len(offsets)
+    if mode == "keep_global_median":
+        median = int(round(float(np.median(offsets)) / 50000) * 50000) if offsets else 0
+        return [o - median for o in offsets]
+    raise ValueError(f"Unknown offset_correction_mode: {mode}")

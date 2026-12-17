@@ -17,6 +17,8 @@ from util import (
     trim_sil_and_pau,
 )
 
+from nnsvs.io.hts import offset_corrections
+
 if len(sys.argv) != 2:
     print(f"USAGE: {sys.argv[0]} config_path")
     sys.exit(-1)
@@ -59,6 +61,44 @@ for d in [lab_align_dst_dir, lab_score_dst_dir]:
 
 base_files = sorted(glob(join(config["out_dir"], "full_dtw", "*.lab")))
 black_list = []
+
+# offset_correction_mode: segment (original) / keep_global_median / none
+offset_mode = config.get("offset_correction_mode", "segment")
+
+
+def _segment_offset(lab_align: hts.HTSLabelFile, lab_score: hts.HTSLabelFile) -> int:
+    lab_align = trim_sil_and_pau(lab_align)
+    lab_score = trim_sil_and_pau(lab_score)
+    note_indices = get_note_indices(lab_score)
+    onset_align = np.asarray(lab_align[note_indices].start_times)
+    onset_score = np.asarray(lab_score[note_indices].start_times)
+    return int(round((onset_align - onset_score).mean() / 50000) * 50000)
+
+
+residual_offsets = {}
+if offset_mode == "keep_global_median":
+    # residual from the DB-wide median segment offset (the singer's lead is kept)
+    keys = []
+    for base in base_files:
+        utt_id = splitext(basename(base))[0]
+        seg_idx = 0
+        while exists(join(full_align_dir, f"{utt_id}_seg{seg_idx}.lab")):
+            keys.append((utt_id, seg_idx))
+            seg_idx += 1
+    seg_offsets = [
+        _segment_offset(
+            hts.load(join(full_align_dir, f"{u}_seg{i}.lab")),
+            hts.load(join(full_score_dir, f"{u}_seg{i}.lab")),
+        )
+        for u, i in keys
+    ]
+    residual_offsets = dict(
+        zip(keys, offset_corrections(seg_offsets, offset_mode), strict=True)
+    )
+    print(
+        f"keep_global_median: median {np.median(seg_offsets) * 1e-7:.4f} s, "
+        f"{len(keys)} segments"
+    )
 print("Prepare data for time-lag models")
 for base in tqdm(base_files):
     utt_id = splitext(basename(base))[0]
@@ -119,7 +159,11 @@ for base in tqdm(base_files):
         # Offset adjustment
         segment_offset = (onset_align - onset_score).mean()
         segment_offset = int(round(segment_offset / 50000) * 50000)
-        if apply_offset_correction:
+        if offset_mode == "keep_global_median":
+            offset_ = residual_offsets[(utt_id, seg_idx)]
+        elif offset_mode == "none":
+            offset_ = 0
+        elif apply_offset_correction:
             if config["global_offset_correction"]:
                 offset_ = global_offset
             else:

@@ -16,6 +16,12 @@ db_root: "downloads/HTS-demo_NIT-SONG070-F001"
 # Output directory
 out_dir: "./data"
 
+# Offset correction of the score for timelag training.
+# segment: correct each song/segment fully (original), keep_global_median: correct
+# only the residual from the DB-wide median (the singer's systematic lead is kept),
+# none: no correction
+offset_correction_mode: keep_global_median
+
 ###########################################################
 #                FEATURE EXTRACTION SETTING               #
 ###########################################################
@@ -62,7 +68,7 @@ base_dump_norm_dir:
 # NOTE: *_model: model definition, *_train: general train configs,
 # *_data: data configs (e.g., batch size)
 
-timelag_model: timelag_vp_mdn
+timelag_model: timelag_vp_mdn_h128_l5
 timelag_train: myconfig_earlystop_1000ep
 timelag_data: myconfig
 

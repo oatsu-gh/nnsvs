@@ -41,6 +41,10 @@ force_split_threshold: 5.0
 # If True, offset is computed in an entire song
 # otherwise offset is computed for each segment
 global_offset_correction: False
+# segment: correct each segment fully (original, uses the settings above),
+# keep_global_median: correct only the residual from the DB-wide median segment
+# offset (the singer's systematic lead is kept), none: no correction
+offset_correction_mode: keep_global_median
 offset_correction_threshold: 0.01
 # Time-lag constraints to filter outliers
 timelag_allowed_range: [-20, 19]
@@ -92,7 +96,7 @@ refine_label_boundary_num_workers: 8
 # NOTE: *_model: model definition, *_train: general train configs,
 # *_data: data configs (e.g., batch size)
 
-timelag_model: timelag_vp_mdn
+timelag_model: timelag_vp_mdn_h128_l5
 timelag_train: myconfig_earlystop_1000ep
 timelag_data: myconfig
 

@@ -60,6 +60,8 @@
 | 🔧  | UST 系 recipe の `align_lab.py` が fastdtw の不具合 (issue 46) で止まらない | (this commit) | `no2/utils/dtw_compat.py` を追加。fastdtw が自己 check に失敗する環境 (fastdtw 0.3.4 + 新しい numpy 等) では、`librosa.sequence.dtw` (厳密な DTW、cost は絶対値差、path は昇順) に切り替えて警告を出す (純 Python 版も同じ不具合)。正常な環境の挙動は変わらない |
 | ➕  | `namine_ritsu_utagoe_db/dev-48k-llsm` recipe (llsm) | (this commit) | dev-48k-world を元に llsm 化。stage 0 末尾にラベル補正と llsm_fit.json の one-time fit を追加 (nit-song070/dev-48k-llsm と同じ) |
 | ➕  | llsm 特徴量を wavehax vocoder で合成できる | 71bfbc9 | aux は `[hmc, src]` (275、`psdres_stats` なら 293)。`utils/nnsvs2wavehax.py --feature_type llsm`、`prepare_voc_features.sh` / `scaler_joblib2npy_voc.py` の llsm 対応、config `train_wavehax/{data/nnsvs_llsm_sr48k(_test), generator/nnsvs_llsm(_psdres_stats)_wavehax_sr48k}`、synthesis 設定 `llsm_gv_wavehax` を追加。SPSVS の `vocoder_type=auto` は vocoder が Wavehax なら wavehax、なければ llsm |
+| ➕  | `offset_correction_mode: segment \| keep_global_median \| none` (no2 `finalize_lab.py`、nit-song070 `data_prep.py --offset-correction-mode`) | (this commit) | timelag 学習用の score offset 補正。既定 `segment` は従来どおり。`keep_global_median` は DB 全 segment の offset 中央値を残し、残差のみ補正 (歌手の系統的な先行を timelag 目標に残す)。外れ値除外は全モード共通。dev-48k-llsm の 2 recipe は `keep_global_median` |
+| ➕  | timelag model `timelag_vp_mdn_h128_l5` | (this commit) | VP-MDN hidden 128 × 5 層、kernel 5、dropout 0.3。dev-48k-llsm の 2 recipe が使う |
 
 ## 3. 削除
 
