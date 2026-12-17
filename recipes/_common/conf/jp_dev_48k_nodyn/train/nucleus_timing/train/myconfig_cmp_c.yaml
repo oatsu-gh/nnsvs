@@ -1,0 +1,49 @@
+# scheduler comparison c: RAdamScheduleFree (etk timing defaults), constant lr
+# nepochs 1000 + early stopping on the dev loss
+out_dir: exp
+log_dir: tensorboard/exp
+
+# Use automatic mixed precision training or not
+# only works on supported GPUs
+use_amp: false
+
+# Use distributed training or not. If true, uses distributed data parallel.
+use_ddp: false
+
+# steps can either be specified by steps or epochs
+max_train_steps: -1
+nepochs: 1000
+checkpoint_epoch_interval: 100
+
+# laplace (Laplace NLL; model out_dim 2 = [mu, log b]; default),
+# mse (l2) or mae (l1; nucleus_timing_vp_l1)
+# NOTE: no effect for MDN models
+feats_criterion: laplace
+
+stream_wise_loss: false
+use_detect_anomaly: false
+
+optim:
+  optimizer:
+    name: RAdamScheduleFree
+    params:
+      lr: 0.01  # etk default
+      betas: [0.98, 0.999]
+      weight_decay: 0.001  # etk default
+  lr_scheduler:
+    name: ExponentialLR
+    params:
+      gamma: 1.0  # constant (schedule-free)
+
+resume:
+  checkpoint:
+  load_optimizer: false
+
+cudnn:
+  benchmark: false
+  deterministic: true
+
+early_stopping:
+  patience: 150
+  min_delta: 0.0
+  restore_best: true
