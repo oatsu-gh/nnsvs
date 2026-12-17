@@ -5,7 +5,7 @@ from nnmnkwii.io import hts
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
 
-from util import score_shift_falls_back, shift_score  # ty: ignore[import-not-found]
+from util import score_shift_falls_back, shift_score  # ty: ignore[missing-module-member]
 
 
 def _lab(rows: list[tuple[int, int, str]]) -> hts.HTSLabelFile:

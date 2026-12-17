@@ -1,7 +1,7 @@
 from os.path import isdir, isfile, join
 from typing import Literal, overload
 
-import jaconv  # ty: ignore[import-not-found]  # optional dependency
+import jaconv  # optional dependency
 import numpy as np
 from nnmnkwii.io import hts
 

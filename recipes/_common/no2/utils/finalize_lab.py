@@ -9,13 +9,13 @@ import soundfile as sf
 import yaml
 from nnmnkwii.io import hts
 from tqdm import tqdm
-from util import (
-    _is_silence,
-    fix_offset,
-    get_note_indices,
-    score_shift_falls_back,
-    shift_score,
-    trim_sil_and_pau,
+from util import (  # script-dir util, ty resolves another util
+    _is_silence,  # ty: ignore[missing-module-member]
+    fix_offset,  # ty: ignore[missing-module-member]
+    get_note_indices,  # ty: ignore[missing-module-member]
+    score_shift_falls_back,  # ty: ignore[missing-module-member]
+    shift_score,  # ty: ignore[missing-module-member]
+    trim_sil_and_pau,  # ty: ignore[missing-module-member]
 )
 
 from nnsvs.io.hts import offset_corrections
