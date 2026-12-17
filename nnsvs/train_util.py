@@ -260,6 +260,7 @@ class Dataset(data_utils.Dataset):
         lengths: list[int],
         shuffle: bool = False,
         allow_cache: bool = True,
+        shared_cache: bool = True,
     ) -> None:
         self.in_paths = in_paths
         self.out_paths = out_paths
@@ -267,10 +268,14 @@ class Dataset(data_utils.Dataset):
         self.sort_by_len = True
         self.shuffle = shuffle
         self.allow_cache = allow_cache
-        if allow_cache:
+        self.caches: Any  # ListProxy (shared with the workers) or list
+        if allow_cache and shared_cache:
             # Keep only the proxy: a Manager can't be pickled (forkserver workers)
             self.caches = Manager().list()
             self.caches += [() for _ in range(len(in_paths))]
+        elif allow_cache:
+            # num_workers=0: a plain list avoids the IPC copy of the Manager (~3 ms/utt)
+            self.caches = [() for _ in range(len(in_paths))]
 
     def __getitem__(self, index: int) -> tuple[np.ndarray, np.ndarray]:
         """Get a pair of input and target
@@ -511,6 +516,8 @@ def get_data_loaders(
                 lengths,
                 shuffle=train,
                 allow_cache=data_config.get("allow_cache", False),
+                # The cache is shared with the workers only when there are workers
+                shared_cache=data_config.num_workers > 0,
             )
             if dist.is_initialized():
                 required_batch_size_multiple = dist.get_world_size()
