@@ -757,6 +757,17 @@ def get_stream_weight(
     return w
 
 
+def _instantiate_lr_scheduler(
+    optimizer: Optimizer, lr_scheduler_config: DictConfig | None
+) -> LRScheduler:
+    """Build the LR scheduler. ``lr_scheduler: null`` keeps the learning rate constant
+    (e.g. schedule-free optimizers); same as ExponentialLR(gamma=1.0)."""
+    if lr_scheduler_config is None or lr_scheduler_config.get("name") is None:
+        return optim.lr_scheduler.ExponentialLR(optimizer, gamma=1.0)
+    lr_scheduler_class = getattr(optim.lr_scheduler, lr_scheduler_config.name)
+    return lr_scheduler_class(optimizer, **lr_scheduler_config.get("params", {}))
+
+
 def _instantiate_optim(
     optim_config: DictConfig, model: nn.Module
 ) -> tuple[Optimizer, LRScheduler]:
@@ -765,8 +776,9 @@ def _instantiate_optim(
     optimizer = optimizer_class(model.parameters(), **optim_config.optimizer.params)
 
     # Scheduler
-    lr_scheduler_class = getattr(optim.lr_scheduler, optim_config.lr_scheduler.name)
-    lr_scheduler = lr_scheduler_class(optimizer, **optim_config.lr_scheduler.params)
+    lr_scheduler = _instantiate_lr_scheduler(
+        optimizer, optim_config.get("lr_scheduler")
+    )
 
     return optimizer, lr_scheduler
 
@@ -897,11 +909,8 @@ def setup(
     )
 
     # Scheduler
-    lr_scheduler_class = getattr(
-        optim.lr_scheduler, config.train.optim.lr_scheduler.name
-    )
-    lr_scheduler = lr_scheduler_class(
-        optimizer, **config.train.optim.lr_scheduler.params
+    lr_scheduler = _instantiate_lr_scheduler(
+        optimizer, config.train.optim.get("lr_scheduler")
     )
 
     # DataLoader
