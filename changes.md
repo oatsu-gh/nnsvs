@@ -122,7 +122,8 @@ commit: fe4a832, e86c214, caee39a, fb96761, 77e2420, 737ecfa, 824d6c7。
 - **2 段目の前後関係モデル (既定 off):** ノート単位の小さい双方向 GRU。1 段目の出力 (μ, σ) とノートの並びから、母音の始まりの補正量を予測する。1 段目は固定で、その残差を学習する。過補正を防ぐため、出力 0 から始め、補正量に上限を設け、dev で早期停止する。評価では効果がほぼなかった (±0.1 ms)。
 - **出力分布 (既定 Laplace):** Laplace 回帰 (train の `feats_criterion: laplace`、μ と log b を出力) を既定にした。旧既定の MDN (`nucleus_timing_vp_mdn`) と L1 回帰も使える。精度は 3 方式で同等 (差は seed による揺れの範囲内) で、Laplace は過学習しにくく単純。
 - **子音長を log で予測 (既定):** 子音長の分布は log で左右対称になり、単峰の Laplace に合う。負の長さも出ない。精度は線形と同等。`role_stats` の `log_consonant` で推論側が自動で切り替わるため、旧 dump で学習したモデルもそのまま使える。
-- **後回しにしたもの:** ENUNU と pack 形式への対応。
+- **SPSVS / pack 対応:** packed model の `nucleus_timing/` (`model.pth`, `model.yaml`, scaler joblib, role_stats json, 任意で `refine/model.pth`) と `config.yaml` の `nucleus_timing:` (`dir`, `checkpoint`, `tau`, `point`, `refine`, `max_consonant_ratio`) で使う。`pack_model.sh` は recipe の `nucleus_timing: true` のとき上記を追加する (`nucleus_timing_tau` / `nucleus_timing_point` も反映)。`SPSVS(model_dir, timing_model=None)` の `timing_model` は `"nucleus"` / `"timelag_duration"` で、None なら config に `nucleus_timing` があるとき nucleus、なければ従来の timelag + duration。`predict_timing` / `svs` の出力形式は同じ。`predict_nucleus_timing` メソッドを追加。timelag / duration を含まない packed model も nucleus なら読める。既存の packed model の動作は変わらない。
+- **後回しにしたもの:** ENUNU への対応。
 
 ## 7. 変更していない既知の問題
 

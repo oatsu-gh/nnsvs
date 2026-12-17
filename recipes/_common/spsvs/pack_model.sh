@@ -26,6 +26,36 @@ python $NNSVS_COMMON_ROOT/clean_checkpoint_state.py $expdir/${duration_model}/$d
     $dst_dir/duration_model.pth
 cp $expdir/${duration_model}/model.yaml $dst_dir/duration_model.yaml
 
+# Nucleus timing model (optional; used by SPSVS when `nucleus_timing:` is in config.yaml)
+nt_model=${nucleus_timing_model:-nucleus_timing_vp_laplace}
+nt_ckpt=${nucleus_timing_eval_checkpoint:-latest.pth}
+if [ "${nucleus_timing:-false}" = true ]; then
+    nt_src=$expdir/$nt_model
+    if [ -e $nt_src/$nt_ckpt ]; then
+        mkdir -p $dst_dir/nucleus_timing
+        python $NNSVS_COMMON_ROOT/clean_checkpoint_state.py $nt_src/$nt_ckpt \
+            $dst_dir/nucleus_timing/model.pth
+        cp $nt_src/model.yaml $nt_src/in_nucleus_timing_scaler.joblib \
+            $nt_src/out_nucleus_timing_scaler.joblib \
+            $nt_src/out_nucleus_timing_role_stats.json $dst_dir/nucleus_timing/
+        {
+            echo "# Nucleus timing (replaces timelag + duration; SPSVS timing_model=timelag_duration to disable)"
+            echo "nucleus_timing:"
+            echo "    dir: nucleus_timing"
+            echo "    checkpoint: model.pth"
+            [[ ${nucleus_timing_tau+x} ]] && echo "    tau: ${nucleus_timing_tau}"
+            [[ ${nucleus_timing_point+x} ]] && echo "    point: ${nucleus_timing_point}"
+            if [ "${nucleus_refine:-false}" = true ] && [ -e $nt_src/refine/model.pth ]; then
+                mkdir -p $dst_dir/nucleus_timing/refine
+                cp $nt_src/refine/model.pth $dst_dir/nucleus_timing/refine/
+                echo "    refine: true"
+            fi
+        } >> $dst_dir/config.yaml
+    else
+        echo "WARN: Nucleus timing checkpoint is not found. Skipping."
+    fi
+fi
+
 # Acoustic model
 python $NNSVS_COMMON_ROOT/clean_checkpoint_state.py $expdir/${acoustic_model}/$acoustic_eval_checkpoint \
     $dst_dir/acoustic_model.pth

@@ -32,6 +32,8 @@ from nnsvs.io.hts import (
     segment_labels,
 )
 from nnsvs.logger import getLogger
+from nnsvs.nucleus_refine import load_nucleus_refine
+from nnsvs.nucleus_timing import load_nucleus_timing, predict_nucleus_timing
 from nnsvs.usfgan import USFGANWrapper
 from nnsvs.util import MinMaxScaler, StandardScaler, extract_static_scaler, load_vocoder
 from nnsvs.wavehax import WavehaxWrapper
@@ -80,6 +82,10 @@ class SPSVS(BaseSVS):
         model_dir (str): directory of the model
         device (str): cpu or cuda
         verbose (int): verbosity level
+        timing_model (str): ``nucleus`` or ``timelag_duration``. If None, the
+            nucleus timing model is used when ``config.yaml`` has a
+            ``nucleus_timing`` section (and the model dir has it), otherwise
+            timelag + duration.
 
     Examples:
     Synthesize wavefrom from a musicxml file
@@ -125,6 +131,7 @@ class SPSVS(BaseSVS):
         model_dir: str | Path,
         device: str | torch.device = "cpu",
         verbose: int = 0,
+        timing_model: str | None = None,
     ) -> None:
         self.device = device
 
@@ -149,49 +156,85 @@ class SPSVS(BaseSVS):
         self.pitch_idx = get_pitch_index(self.binary_dict, self.numeric_dict)
         self.pitch_indices = get_pitch_indices(self.binary_dict, self.numeric_dict)
 
-        # Time-lag model
-        self.timelag_config = cast(
-            DictConfig, OmegaConf.load(model_dir / "timelag_model.yaml")
-        )
-        self.timelag_model = instantiate(self.timelag_config.netG).to(device)
-        checkpoint = torch.load(
-            model_dir / "timelag_model.pth",
-            map_location=device,
-        )
-        self.timelag_model.load_state_dict(checkpoint["state_dict"])
+        # Time-lag and duration models (optional if a nucleus timing model is used)
+        self.timelag_model = None
+        self.timelag_config = None
+        self.duration_model = None
+        self.duration_config = None
+        has_timelag_duration = (model_dir / "timelag_model.pth").exists()
+        if has_timelag_duration or timing_model == "timelag_duration":
+            self.timelag_config = cast(
+                DictConfig, OmegaConf.load(model_dir / "timelag_model.yaml")
+            )
+            self.timelag_model = instantiate(self.timelag_config.netG).to(device)
+            checkpoint = torch.load(
+                model_dir / "timelag_model.pth",
+                map_location=device,
+            )
+            self.timelag_model.load_state_dict(checkpoint["state_dict"])
 
-        self.timelag_in_scaler = MinMaxScaler(
-            np.load(model_dir / "in_timelag_scaler_min.npy"),
-            np.load(model_dir / "in_timelag_scaler_scale.npy"),
-        )
-        self.timelag_out_scaler = StandardScaler(
-            np.load(model_dir / "out_timelag_scaler_mean.npy"),
-            np.load(model_dir / "out_timelag_scaler_var.npy"),
-            np.load(model_dir / "out_timelag_scaler_scale.npy"),
-        )
-        self.timelag_model.eval()
+            self.timelag_in_scaler = MinMaxScaler(
+                np.load(model_dir / "in_timelag_scaler_min.npy"),
+                np.load(model_dir / "in_timelag_scaler_scale.npy"),
+            )
+            self.timelag_out_scaler = StandardScaler(
+                np.load(model_dir / "out_timelag_scaler_mean.npy"),
+                np.load(model_dir / "out_timelag_scaler_var.npy"),
+                np.load(model_dir / "out_timelag_scaler_scale.npy"),
+            )
+            self.timelag_model.eval()
 
-        # Duration model
-        self.duration_config = cast(
-            DictConfig, OmegaConf.load(model_dir / "duration_model.yaml")
-        )
-        self.duration_model = instantiate(self.duration_config.netG).to(device)
-        checkpoint = torch.load(
-            model_dir / "duration_model.pth",
-            map_location=device,
-        )
-        self.duration_model.load_state_dict(checkpoint["state_dict"])
+            # Duration model
+            self.duration_config = cast(
+                DictConfig, OmegaConf.load(model_dir / "duration_model.yaml")
+            )
+            self.duration_model = instantiate(self.duration_config.netG).to(device)
+            checkpoint = torch.load(
+                model_dir / "duration_model.pth",
+                map_location=device,
+            )
+            self.duration_model.load_state_dict(checkpoint["state_dict"])
 
-        self.duration_in_scaler = MinMaxScaler(
-            np.load(model_dir / "in_duration_scaler_min.npy"),
-            np.load(model_dir / "in_duration_scaler_scale.npy"),
+            self.duration_in_scaler = MinMaxScaler(
+                np.load(model_dir / "in_duration_scaler_min.npy"),
+                np.load(model_dir / "in_duration_scaler_scale.npy"),
+            )
+            self.duration_out_scaler = StandardScaler(
+                np.load(model_dir / "out_duration_scaler_mean.npy"),
+                np.load(model_dir / "out_duration_scaler_var.npy"),
+                np.load(model_dir / "out_duration_scaler_scale.npy"),
+            )
+            self.duration_model.eval()
+
+        # Nucleus timing model (optional; replaces timelag + duration)
+        self.nucleus_timing_kwargs = None
+        nt = self.config.get("nucleus_timing")
+        nt_dir = model_dir / (
+            nt.get("dir", "nucleus_timing") if nt else "nucleus_timing"
         )
-        self.duration_out_scaler = StandardScaler(
-            np.load(model_dir / "out_duration_scaler_mean.npy"),
-            np.load(model_dir / "out_duration_scaler_var.npy"),
-            np.load(model_dir / "out_duration_scaler_scale.npy"),
-        )
-        self.duration_model.eval()
+        if timing_model is None:
+            timing_model = (
+                "nucleus" if nt is not None and nt_dir.exists() else "timelag_duration"
+            )
+        if timing_model not in ["nucleus", "timelag_duration"]:
+            raise ValueError(f"Unknown timing model: {timing_model}")
+        if timing_model == "nucleus":
+            if not nt_dir.exists():
+                raise FileNotFoundError(f"Nucleus timing model not found: {nt_dir}")
+            nt = nt if nt is not None else OmegaConf.create({})
+            kw = load_nucleus_timing(nt_dir, nt.get("checkpoint", "model.pth"), device)
+            kw["tau"] = nt.get("tau")
+            kw["max_consonant_ratio"] = nt.get(
+                "max_consonant_ratio", kw["role_stats"]["consonant_ratio_p95"]
+            )
+            kw["point"] = nt.get("point", "median")
+            if nt.get("refine", False):
+                # the refiner was trained on a fixed point estimate (overrides point)
+                kw.update(load_nucleus_refine(nt_dir / "refine", device))
+            self.nucleus_timing_kwargs = kw
+        elif self.timelag_model is None:
+            raise FileNotFoundError(f"timelag_model.pth not found in {model_dir}")
+        self.timing_model = timing_model
 
         # Acoustic model
         self.acoustic_config = cast(
@@ -265,16 +308,19 @@ class SPSVS(BaseSVS):
             self.vocoder_in_scaler = None
 
     def __repr__(self) -> str:
-        timelag_str = json.dumps(
-            OmegaConf.to_container(self.timelag_config.netG),
-            sort_keys=False,
-            indent=4,
-        )
-        duration_str = json.dumps(
-            OmegaConf.to_container(self.duration_config.netG),
-            sort_keys=False,
-            indent=4,
-        )
+        if self.timelag_config is not None and self.duration_config is not None:
+            timelag_str = json.dumps(
+                OmegaConf.to_container(self.timelag_config.netG),
+                sort_keys=False,
+                indent=4,
+            )
+            duration_str = json.dumps(
+                OmegaConf.to_container(self.duration_config.netG),
+                sort_keys=False,
+                indent=4,
+            )
+        else:
+            timelag_str = duration_str = "None"
         acoustic_str = json.dumps(
             OmegaConf.to_container(self.acoustic_config.netG),
             sort_keys=False,
@@ -284,6 +330,7 @@ class SPSVS(BaseSVS):
         repr = f"""Statistical parametric SVS (sampling rate: {self.sample_rate})
 Time-lag model: {timelag_str}
 Duration model: {duration_str}
+Timing model: {self.timing_model}
 Acoustic model: {acoustic_str}
 """
         if self.postfilter_model is not None:
@@ -337,8 +384,13 @@ Acoustic model: {acoustic_str}
         """
         self.logger.info(f"Set device to {device}")
         self.device = device
-        self.timelag_model.to(device)
-        self.duration_model.to(device)
+        if self.timelag_model is not None and self.duration_model is not None:
+            self.timelag_model.to(device)
+            self.duration_model.to(device)
+        if self.nucleus_timing_kwargs is not None:
+            for k in ["model", "refiner"]:
+                if k in self.nucleus_timing_kwargs:
+                    self.nucleus_timing_kwargs[k].to(device)
         self.acoustic_model.to(device)
         self.postfilter_model.to(device) if self.postfilter_model is not None else None
         self.vocoder.to(device) if self.vocoder is not None else None
@@ -353,6 +405,9 @@ Acoustic model: {acoustic_str}
             ndarray: Predicted time-lag.
 
         """
+        assert self.timelag_model is not None and self.timelag_config is not None, (
+            "timelag model is not loaded"
+        )
         start_time = time.time()
         lag = predict_timelag(
             self.device,
@@ -388,6 +443,9 @@ Acoustic model: {acoustic_str}
 
         """
         start_time = time.time()
+        assert self.duration_model is not None and self.duration_config is not None, (
+            "duration model is not loaded"
+        )
         durations = predict_duration(
             self.device,
             labels,
@@ -443,12 +501,41 @@ Acoustic model: {acoustic_str}
             nnmnkwii.io.hts.HTSLabelFile: duration modified HTS labels.
 
         """
+        if self.timing_model == "nucleus":
+            return self.predict_nucleus_timing(labels)
         lag = self.predict_timelag(labels)
         durations = self.predict_duration(labels)
         duration_modified_full_labels = self.postprocess_duration(
             labels, durations, lag
         )
         return duration_modified_full_labels
+
+    def predict_nucleus_timing(self, labels: hts.HTSLabelFile) -> hts.HTSLabelFile:
+        """Predict timing from HTS labels with the nucleus timing model
+
+        Args:
+            labels (nnmnkwii.io.hts.HTSLabelFile): HTS labels.
+
+        Returns:
+            nnmnkwii.io.hts.HTSLabelFile: duration modified HTS labels.
+
+        """
+        assert self.nucleus_timing_kwargs is not None, "nucleus timing is not loaded"
+        start_time = time.time()
+        duration_modified_labels = predict_nucleus_timing(
+            device=self.device,
+            labels=labels,
+            binary_dict=self.binary_dict,
+            numeric_dict=self.numeric_dict,
+            log_f0_conditioning=self.config.log_f0_conditioning,
+            force_clip_input_features=self.config.timelag.force_clip_input_features,
+            frame_period=self.config.frame_period,
+            **self.nucleus_timing_kwargs,
+        )
+        self.logger.info(
+            f"Elapsed time for nucleus timing prediction: {time.time() - start_time:.3f} sec"
+        )
+        return duration_modified_labels
 
     def predict_acoustic(
         self, duration_modified_labels: hts.HTSLabelFile, f0_shift_in_cent: float = 0

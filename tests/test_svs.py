@@ -1,7 +1,16 @@
+import json
+import shutil
+from pathlib import Path
+
+import joblib
 import numpy as np
 import pysinsy
 import pytest
+import torch
+from hydra.utils import instantiate
 from nnmnkwii.io import hts
+from omegaconf import OmegaConf
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nnsvs.io.hts import full_to_mono
 from nnsvs.pretrained import retrieve_pretrained_model
@@ -102,3 +111,81 @@ def test_neutrino_phrase() -> None:
 
     wav = engine.predict_waveform(f0, mgc, bap, vocoder_type="world")
     assert np.isfinite(wav).all()
+
+
+def _pack_nucleus_timing(model_dir: Path, tmp_path: Path) -> Path:
+    """Copy a packed model and add a random nucleus timing model to it."""
+    dst = tmp_path / "packed"
+    shutil.copytree(model_dir, dst)
+    binary_dict, numeric_dict = hts.load_question_set(dst / "qst.hed")
+    in_dim = len(binary_dict) + len(numeric_dict) + 5
+    nt = dst / "nucleus_timing"
+    nt.mkdir()
+    conf = OmegaConf.create(
+        {
+            "netG": {
+                "_target_": "nnsvs.model.VariancePredictor",
+                "in_dim": in_dim,
+                "out_dim": 2,
+                "hidden_dim": 16,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "use_mdn": False,
+            }
+        }
+    )
+    OmegaConf.save(conf, nt / "model.yaml")
+    torch.manual_seed(0)
+    model = instantiate(conf.netG)
+    torch.save({"state_dict": model.state_dict()}, nt / "model.pth")
+    rng = np.random.default_rng(0)
+    joblib.dump(
+        MinMaxScaler().fit(rng.random((10, in_dim))),
+        nt / "in_nucleus_timing_scaler.joblib",
+    )
+    joblib.dump(
+        StandardScaler().fit(rng.random((10, 2))[:, :1]),
+        nt / "out_nucleus_timing_scaler.joblib",
+    )
+    stats = {
+        "mean": [100.0, 0.0, 0.0],
+        "std": [50.0, 30.0, 30.0],
+        "log_consonant": False,
+        "consonant_ratio_p95": 0.5,
+    }
+    (nt / "out_nucleus_timing_role_stats.json").write_text(json.dumps(stats))
+    with (dst / "config.yaml").open("a") as f:
+        f.write(
+            "nucleus_timing:\n    dir: nucleus_timing\n    checkpoint: model.pth\n    tau: 20\n"
+        )
+    return dst
+
+
+def test_svs_nucleus_timing(tmp_path: Path) -> None:
+    model_dir = retrieve_pretrained_model("r9y9/yoko_latest")
+    packed = _pack_nucleus_timing(model_dir, tmp_path)
+    contexts = pysinsy.extract_fullcontext(example_xml_file(key="get_over"))
+    labels = hts.HTSLabelFile.create_from_contexts(contexts)
+
+    # existing packed model (no nucleus_timing) keeps timelag + duration
+    assert SPSVS(model_dir).timing_model == "timelag_duration"
+
+    # config.yaml has nucleus_timing: used by default
+    engine = SPSVS(packed)
+    assert engine.timing_model == "nucleus"
+    modified = engine.predict_timing(labels)
+    assert len(modified) == len(labels)
+    assert modified.start_times[0] == 0
+    assert modified.end_times[:-1] == modified.start_times[1:]
+    wav, sr = engine.svs(labels, post_filter_type="none")
+    assert sr == 48000
+    assert np.isfinite(wav).all()
+
+    # switch back by argument
+    engine = SPSVS(packed, timing_model="timelag_duration")
+    assert engine.timing_model == "timelag_duration"
+    engine.predict_timing(labels)
+
+    # explicit nucleus without the model
+    with pytest.raises(FileNotFoundError):
+        SPSVS(model_dir, timing_model="nucleus")
