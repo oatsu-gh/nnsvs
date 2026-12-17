@@ -360,6 +360,10 @@ def train_loop(
     else:
         from tqdm.auto import tqdm
 
+    # eval_model (synthesis + figures/audio for tensorboard) runs on the first dev batch
+    # every eval_epoch_interval epochs (and at the first and the last epoch)
+    eval_epoch_interval = max(1, int(config.train.get("eval_epoch_interval", 1)))
+
     train_iter = 1
     epoch = 0
     for epoch in tqdm(
@@ -376,7 +380,9 @@ def train_loop(
                 sampler.set_epoch(epoch)
             running_loss = 0
             running_metrics = {}
-            evaluated = False
+            evaluated = not (
+                epoch % eval_epoch_interval == 0 or epoch in (1, config.train.nepochs)
+            )
             for in_feats, out_feats, lengths in tqdm(
                 data_loaders[phase], desc=f"{phase} iter", leave=False
             ):
