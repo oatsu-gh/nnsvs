@@ -10,6 +10,7 @@ import torch
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence, pad_sequence
 
 from nnsvs.multistream import get_static_features, get_static_stream_sizes
 from nnsvs.usfgan import USFGANWrapper
@@ -542,3 +543,30 @@ def load_vocoder(
     vocoder.eval()
 
     return vocoder, vocoder_in_scaler, vocoder_config
+
+
+def run_packed_rnn(
+    rnn: nn.Module,
+    x: torch.Tensor,
+    lengths: torch.Tensor | list,
+    total_length: int | None = None,
+    enforce_sorted: bool = True,
+) -> torch.Tensor:
+    """pack_padded_sequence -> rnn -> pad_packed_sequence (batch first).
+
+    On CPU, a packed LSTM with different lengths runs a per-step loop that is 10-40x
+    slower than the fused kernel (an acoustic training step took minutes), so each
+    sequence is run separately there. The output is the same (padded frames are 0).
+    """
+    lens = [int(n) for n in lengths]
+    if x.device.type == "cpu" and len(set(lens)) > 1:
+        out = pad_sequence(
+            [rnn(x[i : i + 1, :n])[0][0] for i, n in enumerate(lens)], batch_first=True
+        )
+        T = max(lens) if total_length is None else total_length
+        return nn.functional.pad(out, (0, 0, 0, T - out.size(1)))
+    packed = pack_padded_sequence(
+        x, torch.tensor(lens), batch_first=True, enforce_sorted=enforce_sorted
+    )
+    out, _ = rnn(packed)
+    return pad_packed_sequence(out, batch_first=True, total_length=total_length)[0]

@@ -4,14 +4,13 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from nnsvs.acoustic_models.util import pad_inference
 from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu, mdn_get_sample
 from nnsvs.model import MDNOutput
 from nnsvs.tacotron.decoder import Prenet, ZoneOutCell
-from nnsvs.util import init_weights
+from nnsvs.util import init_weights, run_packed_rnn
 
 __all__ = [
     "BiLSTMResF0NonAttentiveDecoder",
@@ -765,13 +764,7 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
 
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
         assert lengths is not None
-        sequence = pack_padded_sequence(
-            out,
-            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
-            batch_first=True,
-        )
-        out, _ = self.lstm(sequence)
-        out, _ = pad_packed_sequence(out, batch_first=True)
+        out = run_packed_rnn(self.lstm, out, lengths)
 
         # NOTE: need to concat the lf0 score to the output of the lstm to tell
         # the decoder the lf0

@@ -3,7 +3,6 @@ from warnings import warn
 
 import torch
 from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.dsp import TrTimeInvFIRFilter
@@ -13,7 +12,7 @@ from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu
 from nnsvs.multistream import split_streams
 from nnsvs.transformer.attentions import sequence_mask
 from nnsvs.transformer.encoder import Encoder as _TransformerEncoder
-from nnsvs.util import init_weights
+from nnsvs.util import init_weights, run_packed_rnn
 
 # MDN parameters: (log_pi, log_sigma, mu)
 MDNOutput = tuple[torch.Tensor, torch.Tensor, torch.Tensor]
@@ -437,13 +436,7 @@ class LSTMRNN(BaseModel):
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.to("cpu")
         assert lengths is not None
-        packed = pack_padded_sequence(
-            x,
-            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
-            batch_first=True,
-        )
-        out, _ = self.lstm(packed)
-        out, _ = pad_packed_sequence(out, batch_first=True)
+        out = run_packed_rnn(self.lstm, x, lengths)
         out = self.hidden2out(out)
         return out
 
@@ -578,13 +571,7 @@ class RMDN(BaseModel):
             lengths = lengths.to("cpu")
         out = self.linear(x)
         assert lengths is not None
-        sequence = pack_padded_sequence(
-            self.relu(out),
-            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
-            batch_first=True,
-        )
-        out, _ = self.lstm(sequence)
-        out, _ = pad_packed_sequence(out, batch_first=True)
+        out = run_packed_rnn(self.lstm, self.relu(out), lengths)
         out = self.mdn(out)
         return out
 
@@ -1017,14 +1004,13 @@ class FFConvLSTM(BaseModel):
         out = self.ff(x)
         out = self.conv(out.transpose(1, 2)).transpose(1, 2)
         assert lengths is not None
-        sequence = pack_padded_sequence(
+        out = run_packed_rnn(
+            self.lstm,
             out,
-            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
-            batch_first=True,
+            lengths,
+            total_length=x.size(1),
             enforce_sorted=self.enforce_sorted,
         )
-        out, _ = self.lstm(sequence)
-        out, _ = pad_packed_sequence(out, batch_first=True, total_length=x.size(1))
 
         return self.fc(out)
 
@@ -1286,14 +1272,13 @@ class LSTMEncoder(BaseModel):
             lengths = lengths.to("cpu")
         total_length = x.size(1)
         assert lengths is not None
-        packed = pack_padded_sequence(
+        out = run_packed_rnn(
+            self.lstm,
             x,
-            lengths,  # ty: ignore[invalid-argument-type]  # list[Tensor] lengths work at runtime
-            batch_first=True,
+            lengths,
+            total_length=total_length,
             enforce_sorted=self.enforce_sorted,
         )
-        out, _ = self.lstm(packed)
-        out, _ = pad_packed_sequence(out, batch_first=True, total_length=total_length)
         out = self.hidden2out(out)
         return out
 
