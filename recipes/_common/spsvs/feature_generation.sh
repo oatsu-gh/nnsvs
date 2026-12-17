@@ -39,6 +39,12 @@ if [[ ${acoustic_features} == *"llsm"* ]]; then
     llsm_fit_arg="acoustic.llsm_fit_json=$dump_org_dir/llsm_fit.json"
 fi
 
+# Numeric score features (nnsvs.score_features; score_features in config.yaml)
+score_features_arg=""
+if [[ -n "${score_features:-}" && "${score_features}" != "null" ]]; then
+    score_features_arg="++score_features=${score_features}"
+fi
+
 for s in ${datasets[@]};
 do
     if [ -d conf/prepare_features ]; then
@@ -53,7 +59,7 @@ do
         acoustic.sample_rate=$sample_rate \
         acoustic.trajectory_smoothing=${trajectory_smoothing} \
         acoustic.trajectory_smoothing_cutoff=${trajectory_smoothing_cutoff} \
-        ${llsm_fit_arg}
+        ${llsm_fit_arg} ${score_features_arg}
 done
 
 # NOTE: llsm has no learned post-filter (out_postfilter is not dumped)

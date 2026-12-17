@@ -1,4 +1,5 @@
 import os
+import shutil
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from glob import glob
@@ -14,6 +15,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from tqdm.auto import tqdm
 
 from nnsvs.logger import getLogger
+from nnsvs.score_features import SIDECAR as SCORE_SIDECAR
 
 logger = None
 
@@ -99,6 +101,11 @@ def my_app(config: DictConfig) -> None:
     apply_normalization_dir2dir(
         in_dir, out_dir, scaler, inverse, num_workers, clipping_threshold
     )
+    # setting of the numeric score features (nnsvs.score_features), if any
+    if exists(join(in_dir, SCORE_SIDECAR)):
+        shutil.copy(join(in_dir, SCORE_SIDECAR), join(out_dir, SCORE_SIDECAR))
+    elif exists(join(out_dir, SCORE_SIDECAR)):
+        os.remove(join(out_dir, SCORE_SIDECAR))
 
 
 def entry() -> None:
