@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -48,6 +50,7 @@ def _run_train_loop(
     dev_losses: list[float],
     early_stopping: dict | None,
     mod: ModuleType = train_mod,
+    make_scheduler: Callable | None = None,
 ) -> tuple[int, float]:
     """Run train_loop with a fake train_step; the model weight is set to the epoch."""
     model = nn.Linear(1, 1, bias=False)
@@ -92,6 +95,7 @@ def _run_train_loop(
         )
         extra["in_scaler"] = SimpleNamespace(min_=[0.0], scale_=[1.0])
     optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    default_scheduler = partial(torch.optim.lr_scheduler.StepLR, step_size=100)
     batch = (torch.zeros(1, 1, 1), torch.zeros(1, 1, 1), torch.tensor([1]))
     mod.train_loop(
         config=config,
@@ -99,7 +103,7 @@ def _run_train_loop(
         device=torch.device("cpu"),
         model=model,
         optimizer=optimizer,
-        lr_scheduler=torch.optim.lr_scheduler.StepLR(optimizer, step_size=100),
+        lr_scheduler=(make_scheduler or default_scheduler)(optimizer),
         grad_scaler=None,
         data_loaders={"train_no_dev": [batch], "dev": [batch]},
         samplers={"train_no_dev": None, "dev": None},
@@ -156,3 +160,28 @@ def test_train_acoustic_loop_default(
         tmp_path, monkeypatch, dev_losses, None, mod=train_acoustic_mod
     )
     assert (num_epochs, latest) == (7, 7.0)
+
+
+def test_train_loop_reduce_lr_on_plateau(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ReduceLROnPlateau gets the dev loss and works together with early stopping."""
+    made: list[torch.optim.lr_scheduler.ReduceLROnPlateau] = []
+
+    def make(optimizer: torch.optim.Optimizer) -> torch.optim.lr_scheduler.LRScheduler:
+        sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, factor=0.5, patience=1
+        )
+        made.append(sched)
+        return sched
+
+    dev_losses = [3.0, 2.0, 1.0, 1.5, 1.2, 1.1, 1.3, 1.3, 1.3]
+    es = {"patience": 5, "min_delta": 0.0, "restore_best": True}
+    num_epochs, latest = _run_train_loop(
+        tmp_path, monkeypatch, dev_losses, es, make_scheduler=make
+    )
+    assert num_epochs == 8  # best at 3, stopped after 5 bad epochs
+    assert latest == 3.0
+    # lr is halved after patience (1) + 1 bad epochs; the scheduler saw the dev loss
+    assert made[0].get_last_lr()[0] < 0.1
+    assert made[0].best == 1.0

@@ -16,7 +16,7 @@ from torch import nn
 from torch.amp import GradScaler, autocast
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
-from torch.optim.lr_scheduler import LRScheduler
+from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
@@ -163,6 +163,16 @@ def train_step(
     return loss, distortions
 
 
+def step_lr_scheduler(
+    lr_scheduler: LRScheduler | ReduceLROnPlateau, dev_loss: float
+) -> None:
+    """Step the scheduler once per epoch (ReduceLROnPlateau needs the dev loss)."""
+    if isinstance(lr_scheduler, ReduceLROnPlateau):
+        lr_scheduler.step(dev_loss)
+    else:
+        lr_scheduler.step()
+
+
 @logging_redirect_tqdm()  # keep tqdm bars intact while logging
 def train_loop(
     config: DictConfig,
@@ -285,7 +295,7 @@ def train_loop(
                     logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=True
                 )
 
-        lr_scheduler.step()
+        step_lr_scheduler(lr_scheduler, last_dev_loss)
         if epoch % config.train.checkpoint_epoch_interval == 0:
             save_checkpoint(
                 logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=False
