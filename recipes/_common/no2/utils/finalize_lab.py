@@ -9,7 +9,13 @@ import soundfile as sf
 import yaml
 from nnmnkwii.io import hts
 from tqdm import tqdm
-from util import _is_silence, fix_offset, get_note_indices, trim_sil_and_pau
+from util import (
+    _is_silence,
+    fix_offset,
+    get_note_indices,
+    shift_score,
+    trim_sil_and_pau,
+)
 
 if len(sys.argv) != 2:
     print(f"USAGE: {sys.argv[0]} config_path")
@@ -263,9 +269,14 @@ for base in tqdm(base_files):
         sf.write(wav_slice_path, wav_silce, int(sr))
 
         # Set the beginning time to be zero for convenience
+        # Shift the score by the audio (alignment) offset, not by its own first
+        # start: a leading score rest can start much earlier than the aligned one
+        # (e.g. DTW maps it to the last of many `sil`), which delayed every score
+        # note of the segment by tens of seconds.
+        offset = lab_align.start_times[0]
         lab_align = fix_offset(lab_align)
         sanity_check_lab(lab_align)
-        lab_score = fix_offset(lab_score)
+        lab_score = shift_score(lab_score, offset)
 
         # Save label
         lab_align_dst_path = join(lab_align_dst_dir, f"{name}.lab")

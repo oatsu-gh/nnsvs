@@ -1,0 +1,29 @@
+import sys
+from pathlib import Path
+
+from nnmnkwii.io import hts
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
+
+from util import shift_score  # ty: ignore[import-not-found]
+
+
+def _lab(rows: list[tuple[int, int, str]]) -> hts.HTSLabelFile:
+    lab = hts.HTSLabelFile()
+    for r in rows:
+        lab.append(r)
+    return lab
+
+
+def test_shift_score_uses_audio_offset() -> None:
+    # long leading score rest (starts at 0) vs audio starting at 29.69 s
+    lab = _lab([(0, 309300000, "pau"), (309300000, 312350000, "sh")])
+    out = shift_score(lab, 296900000)
+    assert list(out.start_times) == [0, 12400000]
+    assert list(out.end_times) == [12400000, 15450000]
+
+
+def test_shift_score_falls_back_when_first_phoneme_ends_before_audio() -> None:
+    lab = _lab([(1319600000, 1320000000, "k"), (1320000000, 1323150000, "w")])
+    out = shift_score(lab, 1320000000)
+    assert list(out.start_times) == [0, 400000]
