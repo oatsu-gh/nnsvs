@@ -287,9 +287,13 @@ def train_loop(
 
             if not train:
                 last_dev_loss = ave_loss
-                should_stop = early_stopping.step(ave_loss, epoch)
-            if not train and ave_loss < best_dev_loss:
-                best_dev_loss = ave_loss
+                # optional: monitor the point-estimate RMSE instead of the (MDN NLL) loss
+                monitor = ave_loss
+                if (config.train.get("early_stopping") or {}).get("metric") == "rmse":
+                    monitor = running_metrics["ObjEval_RMSE"] / len(data_loaders[phase])
+                should_stop = early_stopping.step(monitor, epoch)
+            if not train and monitor < best_dev_loss:
+                best_dev_loss = monitor
                 best_epoch = epoch
                 save_checkpoint(
                     logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=True
