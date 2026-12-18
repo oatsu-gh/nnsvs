@@ -96,8 +96,8 @@ refine_label_boundary_num_workers: 8
 # NOTE: *_model: model definition, *_train: general train configs,
 # *_data: data configs (e.g., batch size)
 
-timelag_model: timelag_vp_mdn_h128_l5
-timelag_train: myconfig_earlystop_1000ep
+timelag_model: timelag_vp_mdn_h128_l5_do05
+timelag_train: myconfig_earlystop_1000ep_adam5e4_rmse
 timelag_data: myconfig
 
 duration_model: duration_vp_mdn

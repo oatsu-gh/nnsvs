@@ -1,0 +1,13 @@
+# myconfig_earlystop_1000ep + lr 5e-4, weight_decay 1e-4, early stopping on dev RMSE
+defaults:
+  - myconfig_earlystop_1000ep
+  - _self_
+
+optim:
+  optimizer:
+    params:
+      lr: 0.0005
+      weight_decay: 0.0001
+
+early_stopping:
+  metric: rmse
