@@ -95,6 +95,8 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
     question_path = acoustic.question_path or to_absolute_path(config.question_path)
     threshold = acoustic.get("vuv_hnr_threshold")
     margin = acoustic.get("f0_range_margin", (6, 2))
+    # F0 / HNR computed in advance (e.g. by the label refinement in stage 0)
+    cache_dir = acoustic.get("llsm_cache_dir")
     if fitting:
         threshold, margin = None, (6, 2)
     if threshold == "auto" or margin == "auto":
@@ -129,6 +131,7 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
         f0_range_margin=(float(margin[0]), float(margin[1])),
         f0_outlier_win=int(acoustic.get("f0_outlier_win") or 0),
         f0_outlier_cent=float(acoustic.get("f0_outlier_cent", 100.0)),
+        cache_dir=None if fitting or not cache_dir else to_absolute_path(cache_dir),
     )
 
 

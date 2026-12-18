@@ -1,3 +1,4 @@
+import warnings
 from os.path import basename, join
 from pathlib import Path
 
@@ -150,6 +151,11 @@ def _extract_f0(
     # Workaround for https://github.com/r9y9/nnsvs/issues/7
     f0 = np.maximum(f0, 0)
     return f0, timeaxis
+
+
+def _fit_length(x: np.ndarray, n: int, fill: float) -> np.ndarray:
+    """``x`` cut or padded with ``fill`` to ``n`` frames."""
+    return np.pad(x[:n], (0, max(0, n - len(x))), constant_values=fill)
 
 
 def _correct_vuv_by_score(
@@ -862,6 +868,7 @@ class LLSMAcousticSource(FileDataSource):
         f0_range_margin: tuple[float, float] = (6, 2),
         f0_outlier_win: int = 0,
         f0_outlier_cent: float = 100.0,
+        cache_dir: str | Path | None = None,
     ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
@@ -870,6 +877,10 @@ class LLSMAcousticSource(FileDataSource):
             question_path, append_hat_for_LL=False
         )
         self.pitch_idx = get_pitch_index(self.binary_dict, self.numeric_dict)
+        # <cache_dir>/<utt>.npz: F0 (before correct_vuv) and HNR computed in advance
+        # (e.g. cut from the per-song cache of nnsvs.label_refine); None or a missing
+        # file: computed here
+        self.cache_dir = cache_dir
         self.psdres_stats = psdres_stats
         self.f0_extractor = f0_extractor
         self.f0_floor = f0_floor
@@ -941,6 +952,27 @@ class LLSMAcousticSource(FileDataSource):
         )
         return f0
 
+    def _load_cache(self, wav_path: str) -> dict[str, np.ndarray] | None:
+        """F0 / HNR of ``<cache_dir>/<utt>.npz`` if made with the same F0 settings."""
+        if self.cache_dir is None:
+            return None
+        path = Path(self.cache_dir) / f"{Path(wav_path).stem}.npz"
+        if not path.exists():
+            return None
+        with np.load(path) as c:
+            same = (
+                np.allclose(c["f0_range_margin"], self.f0_range_margin)
+                and str(c["f0_extractor"]) == self.f0_extractor
+                and int(c["sample_rate"]) == self.sample_rate
+                and float(c["frame_period"]) == self.frame_period
+                and self.f0_floor is None
+                and self.f0_ceil is None
+            )
+            if not same:
+                warnings.warn(f"{path}: different F0 settings, not used", stacklevel=2)
+                return None
+            return {"f0": c["f0"], "hnr": c["hnr"]}
+
     def fit_utterance(self, wav_path: str, label_path: str) -> dict[str, np.ndarray]:
         """Per-frame statistics for ``nnsvs.bin.fit_llsm_vuv`` (wide F0 range).
 
@@ -968,13 +1000,26 @@ class LLSMAcousticSource(FileDataSource):
         }
 
     def _f0_track(
-        self, x: np.ndarray, fs: int, labels: hts.HTSLabelFile, l_features: np.ndarray
+        self,
+        x: np.ndarray,
+        fs: int,
+        labels: hts.HTSLabelFile,
+        l_features: np.ndarray,
+        cache: dict[str, np.ndarray] | None = None,
     ) -> tuple[np.ndarray, int]:
-        """Refined F0 (0 = unvoiced) and the number of suppressed outlier frames."""
+        """Refined F0 (0 = unvoiced) and the number of suppressed outlier frames.
+
+        ``cache``: F0 (before correct_vuv) and HNR (see ``_load_cache``); frames past
+        its end are unvoiced.
+        """
         from nnsvs import llsm
 
         f0_score = _midi_to_hz(l_features, self.pitch_idx, False)
-        f0 = self._harvest(x, fs, l_features, self.f0_range_margin)
+        if cache is None:
+            f0 = self._harvest(x, fs, l_features, self.f0_range_margin)
+        else:
+            n = int(1000 * len(x) / fs / self.frame_period) + 1
+            f0 = _fit_length(cache["f0"], n, 0.0)
         # NOTE: score-based corrections must precede LLSM analysis (F0 is refined)
         if self.correct_vuv:
             f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
@@ -987,7 +1032,10 @@ class LLSMAcousticSource(FileDataSource):
         f0 = llsm.refine_f0(x, f0, fs, self.frame_period)
         if self.vuv_hnr_threshold is not None:
             phones = llsm.phones_per_frame(labels, len(f0), self.frame_period)
-            hnr = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
+            if cache is None:
+                hnr = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
+            else:
+                hnr = _fit_length(cache["hnr"], len(f0), -np.inf)
             f0 = llsm.apply_vuv(f0, hnr, self.vuv_hnr_threshold, phones)
         n_outlier = 0
         if self.f0_outlier_win > 0:
@@ -1004,7 +1052,7 @@ class LLSMAcousticSource(FileDataSource):
         labels, l_features, x, fs = self._load(wav_path, label_path)
         num_frames = int(labels.num_frames(frame_shift=int(self.frame_period * 1e4)))
         sr_f0 = int(1 / (self.frame_period * 0.001))
-        f0, _ = self._f0_track(x, fs, labels, l_features)
+        f0, _ = self._f0_track(x, fs, labels, l_features, self._load_cache(wav_path))
 
         lf0 = f0[:, np.newaxis].copy()
         nonzero_indices = np.nonzero(lf0)
