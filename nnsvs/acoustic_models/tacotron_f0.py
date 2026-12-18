@@ -124,6 +124,67 @@ class ResF0NonAttentiveDecoder(BaseModel):
     def is_autoregressive(self) -> bool:
         return True
 
+    # Teacher forcing without zoneout: the decoder inputs are all known, so the LSTMCell
+    # loop is run as one fused LSTM (same output, much faster for long segments)
+    fast_teacher_forcing: bool = True
+
+    def _no_zoneout(self) -> bool:
+        return all(cast(ZoneOutCell, cell).zoneout == 0 for cell in self.lstm)
+
+    def _forward_teacher_forcing(
+        self,
+        encoder_outs: torch.Tensor,
+        decoder_targets: torch.Tensor,
+        lf0_score_denorm: torch.Tensor,
+        max_lf0_ratio: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Vectorized training forward, equivalent to the per-step loop in forward."""
+        B, T = encoder_outs.shape[:2]
+        if self.prenet is not None:
+            # same as the loop: the pre-net gets the target of the current step
+            dec_in = self.prenet(decoder_targets[:, :T])
+        else:
+            prev = torch.cat(
+                [
+                    decoder_targets.new_zeros(B, 1, self.out_dim),
+                    decoder_targets[:, : T - 1],
+                ],
+                dim=1,
+            )
+            dec_in = F.dropout(prev, self.prenet_dropout, training=True)
+        xs = torch.cat([encoder_outs, dec_in], dim=-1)
+        weights = []
+        for cell in self.lstm:
+            lstm_cell = cast(ZoneOutCell, cell).cell
+            weights += [
+                lstm_cell.weight_ih,
+                lstm_cell.weight_hh,
+                lstm_cell.bias_ih,
+                lstm_cell.bias_hh,
+            ]
+        h0 = self._zero_state(encoder_outs).unsqueeze(0).expand(len(self.lstm), -1, -1)
+        h0 = h0.contiguous()
+        hs = torch.lstm(
+            xs, (h0, h0), weights, True, len(self.lstm), 0.0, self.training, False, True
+        )[0]
+        out = self.feat_out(torch.cat([hs, encoder_outs], dim=-1))
+        # (B, T, out_dim * r) -> (B, out_dim, T * r), the layout of the loop
+        out = (
+            out.view(B, T, self.out_dim, -1)
+            .permute(0, 2, 1, 3)
+            .reshape(B, self.out_dim, -1)
+        )
+        if self.scaled_tanh:
+            lf0_residual = max_lf0_ratio * torch.tanh(
+                out[:, self.out_lf0_idx, :]
+            ).unsqueeze(1)
+        else:
+            lf0_residual = out[:, self.out_lf0_idx, :].unsqueeze(1)
+        lf0_pred_denorm = lf0_score_denorm[:, :, : out.shape[2]] + lf0_residual
+        lf0_pred = (lf0_pred_denorm - self.out_lf0_mean) / self.out_lf0_scale
+        out[:, self.out_lf0_idx, :] = lf0_pred.squeeze(1)
+        return out.transpose(1, 2), lf0_residual.transpose(1, 2)
+
     def has_residual_lf0_prediction(self) -> bool:
         return True
 
@@ -176,6 +237,15 @@ class ResF0NonAttentiveDecoder(BaseModel):
                 encoder_outs = encoder_outs[
                     :, self.reduction_factor - 1 :: self.reduction_factor
                 ]
+
+        if (
+            decoder_targets is not None
+            and self.fast_teacher_forcing
+            and self._no_zoneout()
+        ):
+            return self._forward_teacher_forcing(
+                encoder_outs, decoder_targets, lf0_score_denorm, max_lf0_ratio
+            )
 
         h_list, c_list = [], []
         for _ in range(len(self.lstm)):
