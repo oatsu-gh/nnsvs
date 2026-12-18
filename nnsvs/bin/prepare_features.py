@@ -306,65 +306,42 @@ def my_app(config: DictConfig) -> None:
     for d in [in_timelag_root, in_duration_root, in_acoustic_root]:
         save_score_sidecar(d, score_features)
 
-    # Save features for timelag model
+    # All features in one process pool (one startup of the workers)
+    max_workers = config.max_workers
+    if config.get("gb_per_worker"):
+        from nnsvs.label_refine import limit_workers
+
+        max_workers = limit_workers(
+            max_workers or os.cpu_count() or 1, float(config.gb_per_worker)
+        )
+    jobs = []
     if config.timelag.enabled:
         logger.info("Timelag linguistic feature dim: %s", str(in_timelag[0].shape[1]))
         logger.info("Timelag feature dim: %s", str(out_timelag[0].shape[1]))
-        with ProcessPoolExecutor(max_workers=config.max_workers) as executor:
-            futures = [
-                executor.submit(
-                    _prepare_timelag_feature,
-                    in_timelag_root,
-                    out_timelag_root,
-                    in_timelag,
-                    out_timelag,
-                    idx,
-                )
-                for idx in range(len(in_timelag))
-            ]
-            for future in tqdm(futures):
-                future.result()
-
-    # Save features for duration model
+        args = (in_timelag_root, out_timelag_root, in_timelag, out_timelag)
+        jobs += [(_prepare_timelag_feature, *args, i) for i in range(len(in_timelag))]
     if config.duration.enabled:
         logger.info("Duration linguistic feature dim: %s", str(in_duration[0].shape[1]))
         logger.info("Duration feature dim: %s", str(out_duration[0].shape[1]))
-        with ProcessPoolExecutor(max_workers=config.max_workers) as executor:
-            futures = [
-                executor.submit(
-                    _prepare_duration_feature,
-                    in_duration_root,
-                    out_duration_root,
-                    in_duration,
-                    out_duration,
-                    idx,
-                )
-                for idx in range(len(in_duration))
-            ]
-            for future in tqdm(futures):
-                future.result()
-
-    # Save features for acoustic model
+        args = (in_duration_root, out_duration_root, in_duration, out_duration)
+        jobs += [(_prepare_duration_feature, *args, i) for i in range(len(in_duration))]
     if config.acoustic.enabled:
         logger.info("Acoustic linguistic feature dim: %s", str(in_acoustic[0].shape[1]))
         # NOTE: out_acoustic[0] runs the whole analysis again (slow for llsm)
         if not is_llsm:
             logger.info("Acoustic feature dim: %s", str(out_acoustic[0][0].shape[1]))
-        with ProcessPoolExecutor(max_workers=config.max_workers) as executor:
-            futures = [
-                executor.submit(
-                    _prepare_acoustic_feature,
-                    in_acoustic_root,
-                    out_acoustic_root,
-                    out_postfilter_root,
-                    in_acoustic,
-                    out_acoustic,
-                    idx,
-                )
-                for idx in range(len(in_acoustic))
-            ]
-            for future in tqdm(futures):
-                future.result()
+        args = (
+            in_acoustic_root,
+            out_acoustic_root,
+            out_postfilter_root,
+            in_acoustic,
+            out_acoustic,
+        )
+        jobs += [(_prepare_acoustic_feature, *args, i) for i in range(len(in_acoustic))]
+    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(*job) for job in jobs]
+        for future in tqdm(futures):
+            future.result()
 
 
 def entry() -> None:
