@@ -60,7 +60,12 @@ RATE_GROUPS = {
 }
 HNR_CHUNK_FRAMES = 6000  # 30 s at 5 ms: bounds the memory of llsm.hnr_w4k
 ENERGY_WIN = 1024  # same window as llsm.hnr_w4k
+# harvest_chunk: 30 s chunks with 1 s of context on each side. Whole-song harvest is
+# superlinear in time (RTF 0.05 for 24 s, 0.24 for 311 s) and needs 3.7 GB for 5 min
+HARVEST_CHUNK_FRAMES = 6000
+HARVEST_PAD_FRAMES = 200
 GB_PER_SONG = 3.0  # memory estimate of one song (about 2.4 GB for 4 minutes)
+GB_PER_SONG_CHUNKED = 1.5  # harvest_chunk: all
 
 
 @dataclasses.dataclass(frozen=True)
@@ -349,6 +354,14 @@ class FitConfig:
     f0_range: tuple[float, float] = (70, 1200)  # Hz, songs without notes
     res_type: str = "scipy"
     frame_period: float = 5
+    # harvest of 30 s chunks (faster, less memory; F0 differs slightly from the
+    # whole-song harvest): none, scan (1st pass only) or all (both passes)
+    harvest_chunk: str = "none"
+
+    def chunked(self, scan: bool) -> bool:
+        if self.harvest_chunk not in ("none", "scan", "all"):
+            raise ValueError(f"unknown harvest_chunk: {self.harvest_chunk}")
+        return self.harvest_chunk == "all" or (scan and self.harvest_chunk == "scan")
 
 
 NOTE_RE = re.compile(r"/E:([^\]/]+)\]")
@@ -379,6 +392,38 @@ def _fit_len(x: np.ndarray, n: int) -> np.ndarray:
     return np.pad(x[:n], (0, max(0, n - len(x))))
 
 
+def harvest_chunked(
+    x: np.ndarray, fs: int, frame_period: float, lo: float, hi: float
+) -> np.ndarray:
+    """harvest of ``HARVEST_CHUNK_FRAMES`` chunks with ``HARVEST_PAD_FRAMES`` of context.
+
+    Same frames as the whole-signal harvest; a short last chunk (< 1/3) is merged
+    into the previous one.
+    """
+    import pyworld
+
+    hop = round(fs * frame_period / 1000)
+    n = int(1000 * len(x) / fs / frame_period) + 1
+    ch, pad = HARVEST_CHUNK_FRAMES, HARVEST_PAD_FRAMES
+    starts = list(range(0, n, ch))
+    if len(starts) > 1 and n - starts[-1] < ch // 3:
+        starts.pop()
+    f0 = np.zeros(n)
+    for i, s in enumerate(starts):
+        e = starts[i + 1] if i + 1 < len(starts) else n
+        a, b = max(0, s - pad), min(n, e + pad)
+        f, _ = pyworld.harvest(  # ty: ignore[missing-attribute]  # untyped C extension
+            np.ascontiguousarray(x[a * hop : (b + 1) * hop]),
+            fs,
+            frame_period=frame_period,
+            f0_floor=lo,
+            f0_ceil=hi,
+        )
+        m = min(e, a + len(f)) - s
+        f0[s : s + m] = np.maximum(f[s - a : s - a + m], 0)
+    return f0
+
+
 def _f0(
     x: np.ndarray,
     fs: int,
@@ -386,8 +431,12 @@ def _f0(
     margin: tuple[float, float],
     method: str,
     fit: FitConfig,
-) -> np.ndarray:
-    """F0 within the song's note range + ``margin`` (``fit.f0_range`` without notes)."""
+    chunked: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """F0 within the song's note range + ``margin`` (``fit.f0_range`` without notes).
+
+    Returns the extracted F0 and the F0 after ``fit.correct_vuv``.
+    """
     from nnsvs.data.data_source import (
         _correct_vuv_by_score,
         _extract_f0,
@@ -398,13 +447,17 @@ def _f0(
         lo, hi = _f0_search_range(notes[:, None], 0, None, None, margin)
     else:
         lo, hi = fit.f0_range
-    f0, _ = _extract_f0(x, fs, method, fit.frame_period, lo, hi, None, None)
+    if chunked and method == "harvest":
+        raw = harvest_chunked(x, fs, fit.frame_period, lo, hi)
+    else:
+        raw, _ = _extract_f0(x, fs, method, fit.frame_period, lo, hi, None, None)
+    f0 = raw
     if fit.correct_vuv and (notes > 0).any():
         score = _fit_len(
             np.where(notes > 0, 440 * 2 ** ((notes - 69) / 12), 0), len(f0)
         )
         f0 = _correct_vuv_by_score(f0, score, fit.frame_period)
-    return f0
+    return raw, f0
 
 
 def load_wav(path: str | Path, fit: FitConfig) -> tuple[np.ndarray, int]:
@@ -422,14 +475,43 @@ def load_wav(path: str | Path, fit: FitConfig) -> tuple[np.ndarray, int]:
 
 
 def scan_semitones(
-    wav_path: str | Path, notes: np.ndarray, fit: FitConfig
+    wav_path: str | Path,
+    notes: np.ndarray,
+    fit: FitConfig,
+    wav_cache: str | Path | None = None,
 ) -> np.ndarray:
-    """1st pass: voiced F0 - note (semitones) with the wide scan range."""
+    """1st pass: voiced F0 - note (semitones) with the wide scan range.
+
+    ``wav_cache``: save the loaded (resampled) waveform for ``analyze``.
+    """
     x, fs = load_wav(wav_path, fit)
-    f0 = _f0(x, fs, notes, fit.scan_margin, fit.f0_scan_method, fit)
+    if wav_cache is not None:
+        np.save(wav_cache, x)
+    _, f0 = _f0(
+        x, fs, notes, fit.scan_margin, fit.f0_scan_method, fit, fit.chunked(True)
+    )
     nt = _fit_len(notes, len(f0))
     both = (f0 > 0) & (nt > 0)
     return 12 * np.log2(f0[both] / (440 * 2 ** ((nt[both] - 69) / 12)))
+
+
+def frame_energy(x: np.ndarray, n: int, hop: int) -> np.ndarray:
+    """Hann-weighted power (dB) centred on each of ``n`` frames (same window as hnr_w4k).
+
+    Computed in chunks of ``HNR_CHUNK_FRAMES`` frames (bounded memory).
+    """
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    w2 = np.hanning(ENERGY_WIN) ** 2
+    xp = np.pad(x**2, (ENERGY_WIN // 2, ENERGY_WIN + n * hop))
+    power = np.zeros(n)
+    for s in range(0, n, HNR_CHUNK_FRAMES):
+        e = min(n, s + HNR_CHUNK_FRAMES)
+        seg = xp[s * hop : (e - 1) * hop + ENERGY_WIN]
+        frames = sliding_window_view(seg, ENERGY_WIN)[::hop]
+        # power[k] = sum_j x^2[k hop - W/2 + j] w2[W - 1 - j] (= the full convolution)
+        power[s:e] = frames[: e - s] @ w2[::-1]
+    return 10 * np.log10(np.maximum(power, 0) + 1e-20)
 
 
 def analyze(
@@ -437,14 +519,23 @@ def analyze(
     notes: np.ndarray,
     margin: tuple[float, float],
     fit: FitConfig,
+    wav_cache: str | Path | None = None,
+    feature_cache: str | Path | None = None,
 ) -> dict[str, np.ndarray]:
-    """2nd pass: V/UV, HNR (``llsm.hnr_w4k``) and frame energy (dB)."""
-    from scipy.signal import fftconvolve
+    """2nd pass: V/UV, HNR (``llsm.hnr_w4k``) and frame energy (dB).
 
+    ``wav_cache``: waveform saved by ``scan_semitones`` (deleted after loading).
+    ``feature_cache``: save the extracted F0 (before ``correct_vuv``) and the HNR
+    (npz) for the acoustic features (``LLSMAcousticSource(cache_dir=...)``).
+    """
     from nnsvs import llsm
 
-    x, fs = load_wav(wav_path, fit)
-    f0 = _f0(x, fs, notes, margin, fit.f0_extractor, fit)
+    if wav_cache is not None and Path(wav_cache).exists():
+        x, fs = np.load(wav_cache), fit.sample_rate
+        Path(wav_cache).unlink()
+    else:
+        x, fs = load_wav(wav_path, fit)
+    raw, f0 = _f0(x, fs, notes, margin, fit.f0_extractor, fit, fit.chunked(False))
     n, hop = len(f0), round(fs * fit.frame_period / 1000)
     ch = HNR_CHUNK_FRAMES
     hnr = np.concatenate(
@@ -455,15 +546,17 @@ def analyze(
             for s in range(0, n, ch)
         ]
     )
-    # Hann-weighted power centred on each frame (same window as hnr_w4k)
-    w2 = np.hanning(ENERGY_WIN) ** 2
-    xp = np.pad(x**2, (ENERGY_WIN // 2, ENERGY_WIN + n * hop))
-    power = fftconvolve(xp, w2)[np.arange(n) * hop + ENERGY_WIN - 1]
-    return {
-        "voiced": f0 > 0,
-        "hnr": hnr,
-        "energy": 10 * np.log10(np.maximum(power, 0) + 1e-20),
-    }
+    if feature_cache is not None:
+        np.savez(
+            feature_cache,
+            f0=raw,
+            hnr=hnr,
+            f0_range_margin=np.asarray(margin, float),
+            f0_extractor=fit.f0_extractor,
+            sample_rate=fs,
+            frame_period=fit.frame_period,
+        )
+    return {"voiced": f0 > 0, "hnr": hnr, "energy": frame_energy(x, n, hop)}
 
 
 def frame_phones(label: Label, n: int, cfg: RefineConfig) -> np.ndarray:
@@ -669,13 +762,17 @@ def refine_db(
     num_workers: int = 1,
     top_n: int = 20,
     fit_json: str | Path | None = None,
+    cache_dir: str | Path | None = None,
 ) -> dict:
     """Fit the F0 margin / HNR threshold, refine all labels of a DB and report.
 
     ``out_dir`` None: dry-run. ``pitch_lab_paths``: full-context labels with the
     notes (same phonemes as ``lab_paths``; default: ``lab_paths``). The fit (on the
     original labels) is written to ``fit_json`` in the ``llsm_fit_json`` format.
+    ``cache_dir``: per-song F0 / HNR for the acoustic features (see ``analyze``).
     """
+    import tempfile
+
     from nnsvs import llsm
 
     cfg, fit = cfg or RefineConfig(), fit or FitConfig()
@@ -686,18 +783,35 @@ def refine_db(
         if len(pl.texts) != len(lab.texts):
             raise ValueError(f"{p}: phonemes differ from its pitch label")
         notes.append(frame_notes(lab, note_pitches(pl.texts), cfg))
-    workers = limit_workers(num_workers)
-    semis = _map(
-        scan_semitones,
-        [(w, n, fit) for w, n in zip(wav_paths, notes, strict=True)],
-        workers,
-    )
-    margin = llsm.fit_f0_margin(np.concatenate(semis), *fit.margin_percentile)
-    feats = _map(
-        analyze,
-        [(w, n, margin, fit) for w, n in zip(wav_paths, notes, strict=True)],
-        workers,
-    )
+    gb = GB_PER_SONG_CHUNKED if fit.chunked(False) else GB_PER_SONG
+    workers = limit_workers(num_workers, gb)
+    names = [Path(p).stem for p in lab_paths]
+    if cache_dir is not None:
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+    feat_caches = [
+        None if cache_dir is None else Path(cache_dir) / f"{name}.npz" for name in names
+    ]
+    # the resampled waveforms of the 1st pass are reused by the 2nd pass (on disk:
+    # the default temp dir may be in memory)
+    work = cache_dir or (Path(fit_json).parent if fit_json else None) or out_dir
+    with tempfile.TemporaryDirectory(prefix=".label_refine_", dir=work or ".") as tmp:
+        wav_caches = [Path(tmp) / f"{i}.npy" for i in range(len(names))]
+        semis = _map(
+            scan_semitones,
+            list(zip(wav_paths, notes, [fit] * len(names), wav_caches, strict=True)),
+            workers,
+        )
+        margin = llsm.fit_f0_margin(np.concatenate(semis), *fit.margin_percentile)
+        feats = _map(
+            analyze,
+            [
+                (w, n, margin, fit, wc, fc)
+                for w, n, wc, fc in zip(
+                    wav_paths, notes, wav_caches, feat_caches, strict=True
+                )
+            ],
+            workers,
+        )
     stats = [
         fit_stats(lab, f, s, cfg)
         for lab, f, s in zip(labels, feats, semis, strict=True)
@@ -705,7 +819,11 @@ def refine_db(
     params = llsm.fit_vuv_params(
         stats, fit.vuv_percentile, fit.threshold_method, fit.margin_percentile
     )
-    params |= {"source": "nnsvs.label_refine", "f0_scan_method": fit.f0_scan_method}
+    params |= {
+        "source": "nnsvs.label_refine",
+        "f0_scan_method": fit.f0_scan_method,
+        "harvest_chunk": fit.harvest_chunk,
+    }
     if fit_json is not None:
         Path(fit_json).parent.mkdir(parents=True, exist_ok=True)
         Path(fit_json).write_text(json.dumps(params, indent=2))
@@ -725,7 +843,6 @@ def refine_db(
             apply_boundaries(lab, r["p0"], r["p1"], cfg).save(
                 Path(out_dir) / Path(p).name
             )
-    names = [Path(p).stem for p in lab_paths]
     rep = make_report(
         names, labels, [f["hnr"] for f in feats], results, threshold, method, cfg, top_n
     )

@@ -61,6 +61,13 @@ def get_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--fit-json", help="write the fit (llsm_fit_json format)")
     p.add_argument("--f0-scan-method", choices=("harvest", "dio"), default="harvest")
+    p.add_argument(
+        "--harvest-chunk",
+        choices=("none", "scan", "all"),
+        default="none",
+        help="harvest in 30 s chunks (faster, less memory): 1st pass / both passes",
+    )
+    p.add_argument("--cache-dir", help="per-song F0 / HNR for prepare_features")
     p.add_argument("--correct-vuv", action="store_true", help="zero F0 away from notes")
     p.add_argument("--sample-rate", type=int, default=48000)
     p.add_argument("--f0-floor", type=float, default=70, help="songs without notes")
@@ -125,6 +132,7 @@ def main(argv: list[str] | None = None) -> dict:
         correct_vuv=a.correct_vuv or bool(ac.get("correct_vuv", False)),
         f0_range=(a.f0_floor, a.f0_ceil),
         res_type=str(ac.get("res_type", "scipy")),
+        harvest_chunk=a.harvest_chunk,
     )
     pitch = None
     if a.pitch_lab_dir:
@@ -147,6 +155,7 @@ def main(argv: list[str] | None = None) -> dict:
         a.num_workers,
         a.top_n,
         a.fit_json,
+        a.cache_dir,
     )
     if out_dir is not None:
         for d in map(Path, a.sync_dir):

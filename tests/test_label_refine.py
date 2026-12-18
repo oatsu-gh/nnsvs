@@ -146,3 +146,41 @@ def test_sync_label() -> None:
     target = lr.Label([10 * UNIT, 0], [14 * UNIT, 5], ["k", "x"])
     out = lr.sync_label(orig, refined, target)
     assert out.starts == [12 * UNIT, 0] and out.ends == [14 * UNIT, 5]
+
+
+def test_fit_config_chunked() -> None:
+    assert not lr.FitConfig().chunked(True)
+    assert lr.FitConfig(harvest_chunk="scan").chunked(True)
+    assert not lr.FitConfig(harvest_chunk="scan").chunked(False)
+    assert lr.FitConfig(harvest_chunk="all").chunked(False)
+    with pytest.raises(ValueError):
+        lr.FitConfig(harvest_chunk="x").chunked(True)
+
+
+def test_harvest_chunked(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pyworld
+    from scipy.signal import sawtooth
+
+    monkeypatch.setattr(lr, "HARVEST_CHUNK_FRAMES", 300)
+    monkeypatch.setattr(lr, "HARVEST_PAD_FRAMES", 40)
+    fs = 16000
+    t = np.arange(int(4.3 * fs)) / fs  # 861 frames: 300 + 300 + 261
+    x = 0.3 * sawtooth(2 * np.pi * 220 * t)
+    f0 = lr.harvest_chunked(x, fs, 5.0, 100, 400)
+    ref, _ = pyworld.harvest(x, fs, frame_period=5.0, f0_floor=100, f0_ceil=400)  # ty: ignore[missing-attribute]  # untyped C extension
+    assert len(f0) == len(ref)
+    assert np.allclose(f0, ref, atol=0.01)
+
+
+def test_frame_energy() -> None:
+    from scipy.signal import fftconvolve
+
+    rng = np.random.default_rng(0)
+    hop, n = 240, 13000  # > HNR_CHUNK_FRAMES: 3 chunks
+    x = rng.standard_normal(n * hop) * 0.1
+    w2 = np.hanning(lr.ENERGY_WIN) ** 2
+    xp = np.pad(x**2, (lr.ENERGY_WIN // 2, lr.ENERGY_WIN + n * hop))
+    ref = fftconvolve(xp, w2)[np.arange(n) * hop + lr.ENERGY_WIN - 1]
+    assert np.allclose(
+        lr.frame_energy(x, n, hop), 10 * np.log10(ref + 1e-20), atol=1e-6
+    )
