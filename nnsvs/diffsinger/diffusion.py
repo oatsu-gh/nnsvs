@@ -85,7 +85,10 @@ class GaussianDiffusion(BaseModel):
         scheduler_params: dict[str, float] | None = None,
         norm_scale: float = 10,
         pndm_speedup: int | None = None,
+        clip_x0: float = 1.0,
     ) -> None:
+        # clip_x0: bound of the x0 estimate at sampling, in the normalized space
+        # (features / norm_scale): 1.0 = ±norm_scale std of standardized features
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -94,6 +97,7 @@ class GaussianDiffusion(BaseModel):
         self.pndm_speedup = pndm_speedup
         self.encoder = encoder
         self.norm_scale = norm_scale
+        self.clip_x0 = clip_x0
         if scheduler_params is None:
             if schedule_type == "linear":
                 scheduler_params = {"max_beta": 0.06}
@@ -216,7 +220,7 @@ class GaussianDiffusion(BaseModel):
         x_recon = self.predict_start_from_noise(x, t=t, noise=noise_pred)
 
         if clip_denoised:
-            x_recon.clamp_(-1.0, 1.0)
+            x_recon.clamp_(-self.clip_x0, self.clip_x0)
 
         model_mean, posterior_variance, posterior_log_variance = self.q_posterior(
             x_start=x_recon, x_t=x, t=t
