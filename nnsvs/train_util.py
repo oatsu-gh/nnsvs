@@ -858,7 +858,7 @@ def get_train_state(
         "grad_scaler_state": None if grad_scaler is None else grad_scaler.state_dict(),
         "rng_state": _get_rng_state(),
         "batches": (
-            [list(b) for b in sampler.batches]
+            [[int(i) for i in b] for b in sampler.batches]
             if isinstance(sampler, ShuffleBatchSampler)
             else None
         ),
