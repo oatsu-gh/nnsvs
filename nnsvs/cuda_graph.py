@@ -11,12 +11,22 @@ the AMP grad scaler stay eager.
 - Random numbers (dropout, diffusion noise and time steps) come from the default CUDA
   generator, which PyTorch advances on every replay, so they are the same as in eager mode.
 - Outputs are valid until the next call (graphs share the memory pool).
-- A key whose capture fails, or keys beyond ``max_graphs``, run eagerly.
+- A key whose capture fails, or new keys once ``max_graphs`` or the free memory limits
+  (``min_free_host_gb``, ``min_free_gpu_gb``) are reached, run eagerly. Captured graphs
+  are kept (no LRU eviction: every batch comes once per epoch, so evicting would mean a
+  capture, slower than an eager step, on most calls).
+
+Memory: a graph holds its kernel nodes, one or more per LSTM time step, so it grows with
+the batch length T. The production acoustic model (T ~ 2000) takes about 0.75 GB of host
+RAM and 0.13 GB of GPU memory (plus the shared pool) per graph, and the keys (lengths
+included, since packed LSTMs bake them into the kernels) differ in every mini-batch, so
+not all of them fit in memory: the limits decide how many are captured.
 """
 
 import logging
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -41,6 +51,47 @@ def select_by_lengths(
     return torch.cat([x[b, :n].reshape(-1) for b, n in enumerate(lengths)])
 
 
+def host_available_gb() -> float:
+    """MemAvailable of /proc/meminfo in GiB (inf where it is not available)."""
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 2**20
+    except OSError:
+        pass
+    return float("inf")
+
+
+def gpu_available_gb(device: torch.device | None = None) -> float:
+    """Free device memory plus the allocator's cached unused memory in GiB.
+
+    The allocator releases its cached blocks when a capture needs memory.
+    """
+    free, _ = torch.cuda.mem_get_info(device)
+    cached = torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
+    return (free + cached) / 2**30
+
+
+def capture_limit(
+    num_graphs: int,
+    max_graphs: int,
+    min_free_host_gb: float = 0.0,
+    min_free_gpu_gb: float = 0.0,
+) -> str | None:
+    """Why no more graph may be captured (None: it may). Limits <= 0 are off."""
+    if num_graphs >= max_graphs:
+        return f"max_graphs {max_graphs} reached"
+    if min_free_host_gb > 0:
+        host = host_available_gb()
+        if host < min_free_host_gb:
+            return f"host RAM {host:.1f} GiB < min_free_host_gb {min_free_host_gb}"
+    if min_free_gpu_gb > 0:
+        gpu = gpu_available_gb()
+        if gpu < min_free_gpu_gb:
+            return f"GPU memory {gpu:.1f} GiB < min_free_gpu_gb {min_free_gpu_gb}"
+    return None
+
+
 @dataclass
 class _Graph:
     graph: torch.cuda.CUDAGraph
@@ -56,6 +107,8 @@ class ShapeGraphs:
         params: parameters whose gradients ``fn`` computes (``backward=True`` calls).
         warmup_steps: eager calls (on a side stream) before the first capture.
         max_graphs: keys beyond this run eagerly.
+        min_free_host_gb, min_free_gpu_gb: once the available host RAM or GPU memory
+            (GiB, checked before each capture) is below this, new keys run eagerly.
     """
 
     def __init__(
@@ -64,10 +117,14 @@ class ShapeGraphs:
         warmup_steps: int = 3,
         max_graphs: int = 512,
         logger: logging.Logger | None = None,
+        min_free_host_gb: float = 0.0,
+        min_free_gpu_gb: float = 0.0,
     ) -> None:
         self.params = [p for p in params if p.requires_grad]
         self.warmup_steps = warmup_steps
         self.max_graphs = max_graphs
+        self.min_free_host_gb = min_free_host_gb
+        self.min_free_gpu_gb = min_free_gpu_gb
         self.logger = logger or logging.getLogger(__name__)
         self.graphs: dict[Hashable, _Graph] = {}
         self.failed: set[Hashable] = set()
@@ -77,7 +134,7 @@ class ShapeGraphs:
         self._buffers: dict[int, torch.Tensor] = {}
         self._grad_params: list[nn.Parameter] | None = None
         self._grads: list[torch.Tensor] = []
-        self._warned_max = False
+        self.full: str | None = None  # the limit reached: new keys run eagerly
 
     def __call__(
         self,
@@ -106,8 +163,9 @@ class ShapeGraphs:
         return tree_unflatten(entry.outputs, entry.spec)
 
     def summary(self) -> str:
+        full = f" ({self.full})" if self.full else ""
         return (
-            f"{len(self.graphs)} graphs, {len(self.failed)} failed, "
+            f"{len(self.graphs)} graphs{full}, {len(self.failed)} failed, "
             f"{self.num_eager} eager calls"
         )
 
@@ -118,12 +176,21 @@ class ShapeGraphs:
             return False  # not known yet which parameters get gradients
         if not self.graphs and len(self.failed) >= 3:
             return False  # capture does not work for this model: stay eager
-        if len(self.graphs) >= self.max_graphs:
-            if not self._warned_max:
-                self.logger.warning(
-                    "CUDA graphs: max_graphs reached, the rest is eager"
-                )
-                self._warned_max = True
+        if self.full is not None:
+            return False  # a limit was reached (once: no capture near a threshold)
+        full = capture_limit(
+            len(self.graphs),
+            self.max_graphs,
+            self.min_free_host_gb,
+            self.min_free_gpu_gb,
+        )
+        if full is not None:
+            self.logger.warning(
+                "CUDA graphs: %s after %d graphs, new shapes run eagerly",
+                full,
+                len(self.graphs),
+            )
+            self.full = full
             return False
         return True
 
@@ -210,7 +277,8 @@ def from_config(
 ) -> ShapeGraphs | None:
     """:class:`ShapeGraphs` for ``train.cuda_graph`` (None: disabled or not supported).
 
-    Keys: ``enabled`` (default false), ``warmup_steps`` (3), ``max_graphs`` (512);
+    Keys: ``enabled`` (default false), ``warmup_steps`` (3), ``max_graphs`` (512),
+    ``min_free_host_gb`` (4.0), ``min_free_gpu_gb`` (2.0) (see :class:`ShapeGraphs`);
     ``dev`` (true: the dev phase too, forward only) is read by train_acoustic.
     """
     if config is None or not config.get("enabled", False):
@@ -231,4 +299,6 @@ def from_config(
         warmup_steps=int(config.get("warmup_steps", 3)),
         max_graphs=int(config.get("max_graphs", 512)),
         logger=logger,
+        min_free_host_gb=float(config.get("min_free_host_gb", 4.0)),
+        min_free_gpu_gb=float(config.get("min_free_gpu_gb", 2.0)),
     )
