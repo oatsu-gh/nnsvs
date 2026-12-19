@@ -11,12 +11,19 @@ import torch
 from omegaconf import OmegaConf
 from torch import nn
 
+from nnsvs import cuda_graph
 from nnsvs.acoustic_models import (
     BiLSTMResF0NonAttentiveDecoder,
     NPSSMDNMultistreamParametricModel,
 )
 from nnsvs.bin.train_acoustic import compute_loss, train_step
-from nnsvs.cuda_graph import ShapeGraphs, from_config, select_by_lengths
+from nnsvs.cuda_graph import (
+    ShapeGraphs,
+    capture_limit,
+    from_config,
+    host_available_gb,
+    select_by_lengths,
+)
 from nnsvs.diffsinger.denoiser import DiffNet
 from nnsvs.diffsinger.diffusion import GaussianDiffusion
 from nnsvs.model import FFConvLSTM
@@ -192,6 +199,20 @@ def test_from_config_disabled() -> None:
     assert from_config({"enabled": True}, model, cpu, logger) is None  # no CUDA
 
 
+def test_capture_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert 0 < host_available_gb() < float("inf")
+    monkeypatch.setattr(cuda_graph, "host_available_gb", lambda: 5.0)
+    monkeypatch.setattr(cuda_graph, "gpu_available_gb", lambda: 3.0)
+    assert capture_limit(3, 4) is None
+    assert capture_limit(3, 4, 4.0, 2.0) is None
+    assert "max_graphs" in str(capture_limit(4, 4, 4.0, 2.0))
+    assert "host RAM" in str(capture_limit(0, 4, 6.0, 2.0))
+    assert "GPU memory" in str(capture_limit(0, 4, 4.0, 3.5))
+    # limits <= 0 are off (no CUDA query on CPU)
+    monkeypatch.setattr(cuda_graph, "gpu_available_gb", None)
+    assert capture_limit(0, 4, 0.0, 0.0) is None
+
+
 def test_train_step_default_path() -> None:
     """train_step without graphs: the original loss (masked L1 over all streams)."""
     torch.manual_seed(0)
@@ -264,13 +285,18 @@ def _run(
     amp: bool,
     vuv_dropout: float = 0.0,
     train: bool = True,
+    max_graphs: int = 512,
 ) -> tuple[list[float], NPSSMDNMultistreamParametricModel, ShapeGraphs | None]:
     device = torch.device("cuda")
     torch.manual_seed(0)
     model = _model(vuv_dropout).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     scaler = torch.amp.GradScaler("cuda") if amp else None
-    graphs = ShapeGraphs(model.parameters(), warmup_steps=1) if graphed else None
+    graphs = (
+        ShapeGraphs(model.parameters(), warmup_steps=1, max_graphs=max_graphs)
+        if graphed
+        else None
+    )
     torch.manual_seed(1)
     losses = []
     for i, lengths in enumerate(shapes):
@@ -298,6 +324,24 @@ def test_graphs_match_eager(amp: bool) -> None:
     torch.testing.assert_close(graph, eager, rtol=1e-4, atol=1e-5)
     for p, q in zip(graph_model.parameters(), eager_model.parameters(), strict=True):
         torch.testing.assert_close(p, q, rtol=1e-3, atol=1e-5)
+
+
+@cuda
+def test_graphs_limit_eager_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keys beyond a limit run eagerly (the same losses); captured graphs are kept."""
+    monkeypatch.setattr(cuda_graph, "host_available_gb", lambda: 1.0)
+    graphs = ShapeGraphs([], warmup_steps=0, min_free_host_gb=2.0)
+    assert not graphs._can_capture("k", backward=False)
+    assert "host RAM" in graphs.summary()
+    monkeypatch.undo()
+    torch.backends.cudnn.deterministic = True
+    try:
+        eager, _, _ = _run(False, SHAPES, amp=False)
+        graph, _, graphs = _run(True, SHAPES, amp=False, max_graphs=2)
+    finally:
+        torch.backends.cudnn.deterministic = False
+    assert graphs is not None and len(graphs.graphs) == 2 and graphs.full is not None
+    torch.testing.assert_close(graph, eager, rtol=1e-4, atol=1e-5)
 
 
 @cuda
