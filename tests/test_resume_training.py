@@ -24,7 +24,8 @@ def _setup() -> tuple[nn.Module, torch.optim.Optimizer, LRScheduler, DataLoader]
     model = nn.Linear(2, 2)
     optimizer = torch.optim.Adam(model.parameters())
     lr_scheduler = StepLR(optimizer, step_size=1, gamma=0.5)
-    batches = [[0, 1], [2, 3], [4], [5, 6]]
+    # batch_by_size gives numpy integers
+    batches = [list(np.array(b)) for b in ([0, 1], [2, 3], [4], [5, 6])]
     loader = DataLoader(
         TensorDataset(torch.arange(7)), batch_sampler=ShuffleBatchSampler(batches)
     )
