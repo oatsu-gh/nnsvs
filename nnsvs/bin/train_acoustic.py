@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -15,15 +15,12 @@ from torch.amp import GradScaler, autocast
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
-from torch.utils._pytree import tree_map_only
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.tensorboard import SummaryWriter
 from tqdm.contrib.logging import logging_redirect_tqdm
 
-from nnsvs import cuda_graph
 from nnsvs.base import PredictionType
-from nnsvs.cuda_graph import ShapeGraphs, select_by_lengths
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu, mdn_loss
 from nnsvs.multistream import split_streams
 from nnsvs.svs import load_vocoder
@@ -54,33 +51,28 @@ from nnsvs.util import (
 )
 
 
-def compute_loss(
+def train_step(
+    logger: logging.Logger,
     model: Model,
     model_config: DictConfig,
+    optim_config: DictConfig,
+    optimizer: Optimizer,
+    grad_scaler: GradScaler | None,
+    train: bool,
     in_feats: torch.Tensor,
     out_feats: torch.Tensor,
     lengths: torch.Tensor,
-    mask: torch.Tensor,
-    amp: bool = False,
+    out_scaler: PyTorchStandardScaler,
     feats_criterion: str = "mse",
     pitch_reg_dyn_ws: torch.Tensor | float = 1.0,
     pitch_reg_weight: float = 1.0,
     stream_wise_loss: bool = False,
     stream_weights: list[float] | None = None,
-    masked_select: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = (
-        torch.masked_select
-    ),
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, Any]:
-    """Forward and loss of :func:`train_step`.
+) -> tuple[torch.Tensor, dict[str, float | torch.Tensor]]:
+    model.train() if train else model.eval()
+    optimizer.zero_grad()
+    log_metrics: dict[str, float | torch.Tensor] = {}
 
-    Args:
-        mask: the non-pad mask (B, T, 1) of ``lengths``.
-        masked_select: replaces ``torch.masked_select`` (CUDA graphs:
-            :func:`nnsvs.cuda_graph.select_by_lengths`, the same values without host sync).
-
-    Returns:
-        loss, feature loss, pitch regularization loss and the model outputs.
-    """
     if feats_criterion in ["l2", "mse"]:
         criterion = nn.MSELoss(reduction="none")
     elif feats_criterion in ["l1", "mae"]:
@@ -88,16 +80,26 @@ def compute_loss(
     else:
         raise RuntimeError("not supported criterion")
 
-    base_model = model.module if isinstance(model, (nn.DataParallel, DDP)) else model
-    prediction_type = base_model.prediction_type()
+    prediction_type = (
+        model.module.prediction_type()
+        if isinstance(model, (nn.DataParallel, DDP))
+        else model.prediction_type()
+    )
 
     # Run forward
-    with autocast("cuda", enabled=amp):
+    with autocast("cuda", enabled=grad_scaler is not None):
         outs = model(in_feats, lengths, out_feats)
+        base_model = (
+            model.module if isinstance(model, (nn.DataParallel, DDP)) else model
+        )
         if base_model.has_residual_lf0_prediction():
             pred_out_feats, lf0_residual = outs
         else:
             pred_out_feats, lf0_residual = outs, None
+
+    # Mask (B, T, 1)
+    with torch.no_grad():
+        mask = make_non_pad_mask(lengths).unsqueeze(-1).to(in_feats.device)
 
     # Compute loss
     if prediction_type == PredictionType.MULTISTREAM_HYBRID:
@@ -119,7 +121,7 @@ def compute_loss(
             if isinstance(pred_stream, tuple) and len(pred_stream) == 2:
                 noise, x_recon = pred_stream
                 loss_feats_ = criterion(
-                    masked_select(noise, mask), masked_select(x_recon, mask)
+                    noise.masked_select(mask), x_recon.masked_select(mask)
                 )
                 if stream_wise_loss:
                     loss_feats += sw * loss_feats_.mean()
@@ -132,10 +134,10 @@ def compute_loss(
                 # (B, max(T)) or (B, max(T), D_out)
                 mask_ = mask if len(pi.shape) == 4 else mask.squeeze(-1)
                 # Compute loss and apply mask
-                with autocast("cuda", enabled=amp):
-                    loss_feats_ = masked_select(
-                        mdn_loss(pi, sigma, mu, stream, reduce=False), mask_
-                    )
+                with autocast("cuda", enabled=grad_scaler is not None):
+                    loss_feats_ = mdn_loss(
+                        pi, sigma, mu, stream, reduce=False
+                    ).masked_select(mask_)
                     if stream_wise_loss:
                         loss_feats += sw * loss_feats_.mean()  # ty: ignore[unsupported-operator]  # sw is a Tensor here
                     else:
@@ -143,9 +145,9 @@ def compute_loss(
                         N += len(loss_feats_.view(-1))
             else:
                 # non-MDN
-                with autocast("cuda", enabled=amp):
+                with autocast("cuda", enabled=grad_scaler is not None):
                     loss_feats_ = criterion(
-                        masked_select(pred_stream, mask), masked_select(stream, mask)
+                        pred_stream.masked_select(mask), stream.masked_select(mask)
                     )
                     if stream_wise_loss:
                         loss_feats += sw * loss_feats_.mean()
@@ -161,11 +163,11 @@ def compute_loss(
         # (B, max(T)) or (B, max(T), D_out)
         mask_ = mask if len(pi.shape) == 4 else mask.squeeze(-1)
         # Compute loss and apply mask
-        with autocast("cuda", enabled=amp):
+        with autocast("cuda", enabled=grad_scaler is not None):
             loss_feats = mdn_loss(pi, sigma, mu, out_feats, reduce=False)
-            loss_feats = masked_select(loss_feats, mask_).mean()
+            loss_feats = loss_feats.masked_select(mask_).mean()
     else:
-        with autocast("cuda", enabled=amp):
+        with autocast("cuda", enabled=grad_scaler is not None):
             if not isinstance(pred_out_feats, list):
                 # NOTE: treat as multiple predictions
                 pred_out_feats = [pred_out_feats]
@@ -186,12 +188,12 @@ def compute_loss(
                 for pred_stream, stream, sw in zip(
                     pred_streams, streams, weights, strict=False
                 ):
-                    with autocast("cuda", enabled=amp):
+                    with autocast("cuda", enabled=grad_scaler is not None):
                         loss_feats += (
                             sw
                             * criterion(
-                                masked_select(pred_stream, mask),
-                                masked_select(stream, mask),
+                                pred_stream.masked_select(mask),
+                                stream.masked_select(mask),
                             ).mean()
                         )
 
@@ -199,163 +201,68 @@ def compute_loss(
     # NOTE: l1 loss seems to be better than mse loss in my experiments
     # we could use l2 loss as suggested in the sinsy's paper
     if pitch_reg_weight > 0.0 and lf0_residual is not None:
-        with autocast("cuda", enabled=amp):
+        with autocast("cuda", enabled=grad_scaler is not None):
             if isinstance(lf0_residual, list):
                 loss_pitch: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
                 for lf0_residual_ in lf0_residual:
-                    loss_pitch += masked_select(
-                        pitch_reg_dyn_ws * lf0_residual_.abs(), mask
-                    ).mean()
+                    loss_pitch += (
+                        (pitch_reg_dyn_ws * lf0_residual_.abs())
+                        .masked_select(mask)
+                        .mean()
+                    )
             else:
-                loss_pitch = masked_select(
-                    pitch_reg_dyn_ws * lf0_residual.abs(), mask
-                ).mean()
+                loss_pitch = (
+                    (pitch_reg_dyn_ws * lf0_residual.abs()).masked_select(mask).mean()
+                )
     else:
-        loss_pitch = torch.zeros((), device=in_feats.device)  # no H2D copy
+        loss_pitch = torch.tensor(0.0).to(in_feats.device)
 
     loss = loss_feats + pitch_reg_weight * loss_pitch
-    return loss, loss_feats, loss_pitch, pred_out_feats
-
-
-def predicted_features(
-    prediction_type: PredictionType,
-    pred_out_feats: Any,  # noqa: ANN401  # model outputs
-) -> torch.Tensor:
-    """The predicted features (B, T, C) of the model outputs (for the dev metrics)."""
-    if prediction_type == PredictionType.MULTISTREAM_HYBRID:
-        if len(pred_out_feats) == 4:
-            pred_mgc, pred_lf0, pred_vuv, pred_bap = pred_out_feats
-            if isinstance(pred_lf0, tuple) and len(pred_lf0) == 3:
-                pred_lf0 = mdn_get_most_probable_sigma_and_mu(*pred_lf0)[1]
-            elif isinstance(pred_lf0, tuple) and len(pred_lf0) == 2:
-                # Diffusion case: noise
-                pred_lf0 = pred_lf0[1]
-            if isinstance(pred_mgc, tuple) and len(pred_mgc) == 3:
-                pred_mgc = mdn_get_most_probable_sigma_and_mu(*pred_mgc)[1]
-            elif isinstance(pred_mgc, tuple) and len(pred_mgc) == 2:
-                # Diffusion case: noise
-                pred_mgc = pred_mgc[1]
-            if isinstance(pred_bap, tuple) and len(pred_bap) == 3:
-                pred_bap = mdn_get_most_probable_sigma_and_mu(*pred_bap)[1]
-            elif isinstance(pred_bap, tuple) and len(pred_bap) == 2:
-                # Diffusion case: noise
-                pred_bap = pred_bap[1]
-            pred_out_feats_ = torch.cat(
-                [pred_mgc, pred_lf0, pred_vuv, pred_bap], dim=-1
-            )
-        elif len(pred_out_feats) == 3:
-            pred_mel, pred_lf0, pred_vuv = pred_out_feats
-            if isinstance(pred_lf0, tuple) and len(pred_lf0) == 3:
-                pred_lf0 = mdn_get_most_probable_sigma_and_mu(*pred_lf0)[1]
-            elif isinstance(pred_lf0, tuple) and len(pred_lf0) == 2:
-                # Diffusion case: noise
-                pred_lf0 = pred_lf0[1]
-            if isinstance(pred_mel, tuple) and len(pred_mel) == 3:
-                pred_mel = mdn_get_most_probable_sigma_and_mu(*pred_mel)[1]
-            elif isinstance(pred_mel, tuple) and len(pred_mel) == 2:
-                # Diffusion case: noise
-                pred_mel = pred_mel[1]
-            pred_out_feats_ = torch.cat([pred_mel, pred_lf0, pred_vuv], dim=-1)
-        else:
-            raise RuntimeError("not supported")
-    elif prediction_type == PredictionType.PROBABILISTIC:
-        pred_out_feats_ = mdn_get_most_probable_sigma_and_mu(*pred_out_feats)[1]
-    else:
-        if isinstance(pred_out_feats, list):
-            pred_out_feats_ = pred_out_feats[-1]
-        else:
-            pred_out_feats_ = pred_out_feats
-    return pred_out_feats_
-
-
-def train_step(
-    logger: logging.Logger,
-    model: Model,
-    model_config: DictConfig,
-    optim_config: DictConfig,
-    optimizer: Optimizer,
-    grad_scaler: GradScaler | None,
-    train: bool,
-    in_feats: torch.Tensor,
-    out_feats: torch.Tensor,
-    lengths: torch.Tensor,
-    out_scaler: PyTorchStandardScaler,
-    feats_criterion: str = "mse",
-    pitch_reg_dyn_ws: torch.Tensor | float = 1.0,
-    pitch_reg_weight: float = 1.0,
-    stream_wise_loss: bool = False,
-    stream_weights: list[float] | None = None,
-    cuda_graphs: ShapeGraphs | None = None,
-) -> tuple[torch.Tensor, dict[str, float | torch.Tensor]]:
-    """Forward, loss, backward and optimizer step (``train``) of a mini-batch.
-
-    ``cuda_graphs``: replay the forward, loss and backward of each batch shape
-    (``train.cuda_graph``, see :mod:`nnsvs.cuda_graph`).
-    """
-    model.train() if train else model.eval()
-    optimizer.zero_grad()
-    log_metrics: dict[str, float | torch.Tensor] = {}
-
-    # Mask (B, T, 1)
-    with torch.no_grad():
-        mask = make_non_pad_mask(lengths).unsqueeze(-1).to(in_feats.device)
-
-    def forward_backward(
-        xs: Sequence[torch.Tensor],
-        masked_select: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = (
-            torch.masked_select
-        ),
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, Any]:
-        loss, loss_feats, loss_pitch, pred_out_feats = compute_loss(
-            model,
-            model_config,
-            xs[0],
-            xs[1],
-            lengths,
-            xs[2],
-            amp=grad_scaler is not None,
-            feats_criterion=feats_criterion,
-            pitch_reg_dyn_ws=xs[3] if len(xs) > 3 else pitch_reg_dyn_ws,
-            pitch_reg_weight=pitch_reg_weight,
-            stream_wise_loss=stream_wise_loss,
-            stream_weights=stream_weights,
-            masked_select=masked_select,
-        )
-        if train:
-            if grad_scaler is not None:
-                grad_scaler.scale(loss).backward()
-            else:
-                loss.backward()
-        return loss, loss_feats, loss_pitch, None if train else pred_out_feats
-
-    inputs = [in_feats, out_feats, mask]
-    if cuda_graphs is None:
-        loss, loss_feats, loss_pitch, pred_out_feats = forward_backward(inputs)
-    else:
-        lens = lengths.tolist()
-        if isinstance(pitch_reg_dyn_ws, torch.Tensor):
-            inputs.append(pitch_reg_dyn_ws)
-        key = (tuple(in_feats.shape), tuple(out_feats.shape), tuple(lens))
-        if not isinstance(pitch_reg_dyn_ws, torch.Tensor):
-            key += (float(pitch_reg_dyn_ws),)
-
-        def graphed(xs: Sequence[torch.Tensor]) -> Any:  # noqa: ANN401
-            with torch.set_grad_enabled(train):
-                outs = forward_backward(xs, partial(select_by_lengths, lengths=lens))
-            return tree_map_only(torch.Tensor, torch.Tensor.detach, outs)
-
-        loss, loss_feats, loss_pitch, pred_out_feats = cuda_graphs(
-            key, inputs, graphed, backward=train
-        )
-
     if not train:
         with torch.no_grad():
-            base_model = (
-                model.module if isinstance(model, (nn.DataParallel, DDP)) else model
-            )
-            pred_out_feats_ = predicted_features(
-                base_model.prediction_type(), pred_out_feats
-            )
+            if prediction_type == PredictionType.MULTISTREAM_HYBRID:
+                if len(pred_out_feats) == 4:
+                    pred_mgc, pred_lf0, pred_vuv, pred_bap = pred_out_feats
+                    if isinstance(pred_lf0, tuple) and len(pred_lf0) == 3:
+                        pred_lf0 = mdn_get_most_probable_sigma_and_mu(*pred_lf0)[1]
+                    elif isinstance(pred_lf0, tuple) and len(pred_lf0) == 2:
+                        # Diffusion case: noise
+                        pred_lf0 = pred_lf0[1]
+                    if isinstance(pred_mgc, tuple) and len(pred_mgc) == 3:
+                        pred_mgc = mdn_get_most_probable_sigma_and_mu(*pred_mgc)[1]
+                    elif isinstance(pred_mgc, tuple) and len(pred_mgc) == 2:
+                        # Diffusion case: noise
+                        pred_mgc = pred_mgc[1]
+                    if isinstance(pred_bap, tuple) and len(pred_bap) == 3:
+                        pred_bap = mdn_get_most_probable_sigma_and_mu(*pred_bap)[1]
+                    elif isinstance(pred_bap, tuple) and len(pred_bap) == 2:
+                        # Diffusion case: noise
+                        pred_bap = pred_bap[1]
+                    pred_out_feats_ = torch.cat(
+                        [pred_mgc, pred_lf0, pred_vuv, pred_bap], dim=-1
+                    )
+                elif len(pred_out_feats) == 3:
+                    pred_mel, pred_lf0, pred_vuv = pred_out_feats
+                    if isinstance(pred_lf0, tuple) and len(pred_lf0) == 3:
+                        pred_lf0 = mdn_get_most_probable_sigma_and_mu(*pred_lf0)[1]
+                    elif isinstance(pred_lf0, tuple) and len(pred_lf0) == 2:
+                        # Diffusion case: noise
+                        pred_lf0 = pred_lf0[1]
+                    if isinstance(pred_mel, tuple) and len(pred_mel) == 3:
+                        pred_mel = mdn_get_most_probable_sigma_and_mu(*pred_mel)[1]
+                    elif isinstance(pred_mel, tuple) and len(pred_mel) == 2:
+                        # Diffusion case: noise
+                        pred_mel = pred_mel[1]
+                    pred_out_feats_ = torch.cat([pred_mel, pred_lf0, pred_vuv], dim=-1)
+                else:
+                    raise RuntimeError("not supported")
+            elif prediction_type == PredictionType.PROBABILISTIC:
+                pred_out_feats_ = mdn_get_most_probable_sigma_and_mu(pi, sigma, mu)[1]
+            else:
+                if isinstance(pred_out_feats, list):
+                    pred_out_feats_ = pred_out_feats[-1]
+                else:
+                    pred_out_feats_ = pred_out_feats
             distortions = compute_distortions(
                 pred_out_feats_, out_feats, lengths, out_scaler, model_config
             )
@@ -363,6 +270,7 @@ def train_step(
 
     if train:
         if grad_scaler is not None:
+            grad_scaler.scale(loss).backward()
             grad_scaler.unscale_(optimizer)
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), optim_config.clip_norm
@@ -374,6 +282,7 @@ def train_step(
                 grad_scaler.step(optimizer)
             grad_scaler.update()
         else:
+            loss.backward()
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), optim_config.clip_norm
             )
@@ -464,11 +373,6 @@ def train_loop(
         grad_scaler,
         data_loaders["train_no_dev"],
     )
-    # opt-in (train.cuda_graph.enabled): replay the forward/backward of each batch shape
-    graph_config = config.train.get("cuda_graph")
-    cuda_graphs = cuda_graph.from_config(graph_config, model, device, logger)
-    graph_dev = cuda_graphs is not None and bool(graph_config.get("dev", True))
-
     epoch = start_epoch
     for epoch in tqdm(
         range(start_epoch + 1, config.train.nepochs + 1),
@@ -556,7 +460,6 @@ def train_loop(
                     stream_weights=config.model.stream_weights,
                     pitch_reg_dyn_ws=pitch_reg_dyn_ws,
                     pitch_reg_weight=pitch_reg_weight,
-                    cuda_graphs=cuda_graphs if train or graph_dev else None,
                 )
 
                 if train:
@@ -605,8 +508,6 @@ def train_loop(
                     ),
                 )
 
-        if cuda_graphs is not None:
-            logger.info("CUDA graphs: %s", cuda_graphs.summary())
         lr_scheduler.step()
         if epoch % config.train.checkpoint_epoch_interval == 0:
             save_checkpoint(

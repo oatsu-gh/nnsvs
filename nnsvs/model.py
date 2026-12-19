@@ -5,7 +5,6 @@ import torch
 from torch import nn
 
 from nnsvs.base import BaseModel, Lengths, PredictionType
-from nnsvs.cuda_graph import is_capturing
 from nnsvs.dsp import TrTimeInvFIRFilter
 from nnsvs.layers.conv import ResnetBlock, WNConv1d
 from nnsvs.layers.layer_norm import LayerNorm
@@ -187,7 +186,7 @@ class Conv1dResnet(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         out = self.model(x.transpose(1, 2)).transpose(1, 2)
@@ -999,7 +998,7 @@ class FFConvLSTM(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         out = self.ff(x)
@@ -1153,7 +1152,7 @@ class VariancePredictor(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         out = self.conv(x.transpose(1, 2)).transpose(1, 2)
@@ -1266,7 +1265,7 @@ class LSTMEncoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         if isinstance(lengths, torch.Tensor):
@@ -1404,7 +1403,7 @@ class TransformerEncoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             assert self.emb is not None and self.fc_in is not None
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 

@@ -4,7 +4,6 @@ from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from nnsvs.acoustic_models.util import pad_inference
 from nnsvs.base import BaseModel, Lengths, PredictionType
-from nnsvs.cuda_graph import is_capturing
 from nnsvs.model import MDNOutput
 from nnsvs.tacotron.decoder import MDNNonAttentiveDecoder
 from nnsvs.tacotron.decoder import NonAttentiveDecoder as TacotronNonAttentiveDecoder
@@ -294,7 +293,7 @@ class BiLSTMNonAttentiveDecoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         out = self.ff(x)
@@ -488,7 +487,7 @@ class BiLSTMMDNNonAttentiveDecoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
+            assert (x_ph_onehot.sum(-1) <= 1).all()
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 
         out = self.ff(x)
