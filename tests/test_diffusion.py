@@ -207,3 +207,22 @@ def test_npss_with_diffusion_res_f0() -> None:
     assert lf0_residual is None
     out, _ = model.inference(x, lengths)
     assert out.shape == (B, T, 67)
+
+
+class _DivergingDenoiser(torch.nn.Module):
+    in_dim = 3
+
+    def forward(
+        self, x: torch.Tensor, t: torch.Tensor, cond: torch.Tensor
+    ) -> torch.Tensor:
+        return torch.full_like(x, -1e3)  # x0 estimate far above any bound
+
+
+@pytest.mark.parametrize("clip_x0", [1.0, 0.4])
+def test_diffusion_clip_x0(clip_x0: float) -> None:
+    model = GaussianDiffusion(
+        in_dim=4, out_dim=3, denoise_fn=_DivergingDenoiser(), K_step=5, clip_x0=clip_x0
+    )
+    y_hat = model.inference(torch.zeros(1, 7, 4))
+    # the last step returns the clipped x0 estimate (in units of norm_scale)
+    assert torch.allclose(y_hat, torch.full_like(y_hat, clip_x0 * model.norm_scale))
