@@ -43,8 +43,7 @@ for ust_path in tqdm(files):
             table_path,
             strict_sinsy_style=False,
             as_mono=as_mono,
-            # e9 = beat position (needs a hed with the e9 questions, e.g.
-            # jp_dev_latest_beat.hed)
+            # e9 = beat position (experimental; needs a hed with e9 questions)
             beat_position_field=config.get("beat_position_field", False),
         )
 
