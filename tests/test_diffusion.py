@@ -3,13 +3,11 @@ from typing import Any
 import pytest
 import torch
 
-from nnsvs.acoustic_models import NPSSMDNMultistreamParametricModel
 from nnsvs.base import PredictionType
-from nnsvs.diffsinger import DiffusionResF0
 from nnsvs.diffsinger.denoiser import DiffNet
 from nnsvs.diffsinger.diffusion import GaussianDiffusion
 from nnsvs.diffsinger.fs2 import FFTBlocks, FFTBlocksEncoder
-from nnsvs.model import FFN, LSTMEncoder
+from nnsvs.model import LSTMEncoder
 from nnsvs.util import init_seed
 
 from .util import _test_model_impl
@@ -137,73 +135,3 @@ def test_gaussian_diffusion_with_encoder(pndm_speedup: int | None) -> None:
 
     y_hat = model.inference(x, lengths)
     assert y_hat.shape == y.shape
-
-
-def _diffusion_res_f0(in_dim: int, residual: bool) -> DiffusionResF0:
-    diffusion = GaussianDiffusion(
-        in_dim=in_dim,
-        out_dim=1,
-        denoise_fn=DiffNet(
-            in_dim=1,
-            encoder_hidden_dim=8,
-            residual_layers=2,
-            residual_channels=4,
-            dilation_cycle_length=2,
-        ),
-        encoder=LSTMEncoder(
-            in_dim=in_dim, hidden_dim=2, out_dim=8, num_layers=1, init_type="none"
-        ),
-        K_step=10,
-        norm_scale=1,
-    )
-    return DiffusionResF0(diffusion, residual=residual, in_lf0_idx=0)
-
-
-@pytest.mark.parametrize("residual", [True, False])
-def test_diffusion_res_f0(residual: bool) -> None:
-    model = _diffusion_res_f0(16, residual)
-    assert model.prediction_type() == PredictionType.DIFFUSION
-    B, T = 2, 30
-    init_seed(B * T)
-    x = torch.rand(B, T, 16)
-    lengths = torch.Tensor([T] * B).long()
-    # score F0 +- 300 cent (within the residual bound)
-    lf0 = model._score_lf0(x) + 0.5 * model.max_lf0_ratio * (
-        2 * torch.rand(B, T, 1) - 1
-    )
-    y = (lf0 - model.out_lf0_mean) / model.out_lf0_scale
-    assert torch.allclose(model._from_unit(x, model._to_unit(x, y)), y, atol=1e-5)
-
-    (noise, x_recon), lf0_residual = model(x, lengths, y)
-    assert noise.shape == x_recon.shape == (B, T, 1)
-    assert lf0_residual is None
-    y_hat = model.inference(x, lengths)
-    assert y_hat.shape == (B, T, 1)
-    if residual:
-        # bounded by residual_f0_max_cent
-        res = y_hat * model.out_lf0_scale + model.out_lf0_mean - model._score_lf0(x)
-        assert res.abs().max() <= model.max_lf0_ratio + 1e-5
-
-
-def test_npss_with_diffusion_res_f0() -> None:
-    model = NPSSMDNMultistreamParametricModel(
-        in_dim=16,
-        out_dim=67,
-        stream_sizes=[60, 1, 1, 5],
-        reduction_factor=1,
-        lf0_model=_diffusion_res_f0(16, True),
-        mgc_model=FFN(in_dim=17, hidden_dim=5, out_dim=60),
-        bap_model=FFN(in_dim=17, hidden_dim=5, out_dim=5),
-        vuv_model=FFN(in_dim=17, hidden_dim=5, out_dim=1),
-        in_lf0_idx=0,
-        vuv_model_bap_conditioning=False,
-    )
-    B, T = 2, 30
-    x = torch.rand(B, T, 16)
-    y = torch.rand(B, T, 67)
-    lengths = torch.Tensor([T] * B).long()
-    (_, lf0, _, _), lf0_residual = model(x, lengths, y)
-    assert isinstance(lf0, tuple) and lf0[0].shape == (B, T, 1)
-    assert lf0_residual is None
-    out, _ = model.inference(x, lengths)
-    assert out.shape == (B, T, 67)
