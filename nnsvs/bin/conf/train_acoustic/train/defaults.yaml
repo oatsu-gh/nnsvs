@@ -63,6 +63,11 @@ early_stopping:
 resume:
   checkpoint:
   load_optimizer: false
+  # continue an interrupted training from the checkpoint (epoch, step, AMP scaler,
+  # RNG; needs load_optimizer). epoch/train_iter: for checkpoints without them
+  continue_training: false
+  epoch:
+  train_iter:
 
 cudnn:
   benchmark: false

@@ -623,6 +623,7 @@ def save_checkpoint(
     epoch: int,
     is_best: bool = False,
     postfix: str = "",
+    train_state: dict[str, Any] | None = None,
 ) -> None:
     """Save a checkpoint.
 
@@ -636,6 +637,8 @@ def save_checkpoint(
         is_best (bool, optional): Whether or not the current model is the best.
             Defaults to False.
         postfix (str, optional): Postfix. Defaults to "".
+        train_state (dict, optional): ``get_train_state`` (for
+            ``resume.continue_training``).
 
     """
     if dist.is_initialized() and dist.get_rank() != 0:
@@ -649,14 +652,14 @@ def save_checkpoint(
         path = out_dir / f"best_loss{postfix}.pth"
     else:
         path = out_dir / f"epoch{epoch:04d}{postfix}.pth"
-    torch.save(
-        {
-            "state_dict": model.state_dict(),
-            "optimizer_state": optimizer.state_dict(),
-            "lr_scheduler_state": lr_scheduler.state_dict(),
-        },
-        path,
-    )
+    checkpoint = {
+        "state_dict": model.state_dict(),
+        "optimizer_state": optimizer.state_dict(),
+        "lr_scheduler_state": lr_scheduler.state_dict(),
+    }
+    if train_state is not None:
+        checkpoint.update(train_state)
+    torch.save(checkpoint, path)
 
     logger.info(f"Saved checkpoint at {path}")
     if not is_best:
@@ -817,6 +820,100 @@ def _resume(
             logger.info("Load optimizer state")
             optimizer.load_state_dict(checkpoint["optimizer_state"])
             lr_scheduler.load_state_dict(checkpoint["lr_scheduler_state"])
+
+
+def _get_rng_state() -> dict[str, Any]:
+    # only tensors and plain types: checkpoints stay loadable with weights_only=True
+    name, keys, pos, has_gauss, cached_gaussian = np.random.get_state()
+    return {
+        "python": random.getstate(),
+        "numpy": (name, torch.from_numpy(keys.copy()), pos, has_gauss, cached_gaussian),
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+    }
+
+
+def _set_rng_state(state: dict[str, Any]) -> None:
+    random.setstate(state["python"])
+    name, keys, pos, has_gauss, cached_gaussian = state["numpy"]
+    np.random.set_state((name, keys.numpy(), pos, has_gauss, cached_gaussian))
+    torch.set_rng_state(state["torch"])
+    if state["cuda"] is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda"])
+
+
+def get_train_state(
+    epoch: int,
+    train_iter: int,
+    grad_scaler: GradScaler | None,
+    data_loader: data_utils.DataLoader,
+) -> dict[str, Any]:
+    """The training state to continue an interrupted training (see
+    ``resume_training_state``): epoch, next step, AMP grad scaler, RNG states and the
+    mini-batch order (``ShuffleBatchSampler`` shuffles it in place every epoch)."""
+    sampler = getattr(data_loader, "batch_sampler", None)
+    return {
+        "epoch": epoch,
+        "train_iter": train_iter,
+        "grad_scaler_state": None if grad_scaler is None else grad_scaler.state_dict(),
+        "rng_state": _get_rng_state(),
+        "batches": (
+            [list(b) for b in sampler.batches]
+            if isinstance(sampler, ShuffleBatchSampler)
+            else None
+        ),
+    }
+
+
+def resume_training_state(
+    logger: logging.Logger,
+    resume_config: DictConfig | None,
+    lr_scheduler: LRScheduler,
+    grad_scaler: GradScaler | None,
+    data_loader: data_utils.DataLoader,
+) -> tuple[int, int]:
+    """Continue an interrupted training (``resume.continue_training: true``).
+
+    The model and optimizer states are loaded by ``setup`` (``load_optimizer`` must
+    be true). This restores the epoch, the step, the AMP grad scaler, the RNG states and
+    the mini-batch order of ``data_loader`` (the training set).
+    ``resume.epoch`` / ``resume.train_iter`` give them for checkpoints without them
+    (the checkpoint of the end of that epoch).
+
+    Returns:
+        tuple: (the last finished epoch, the next training step). (0, 1) if disabled.
+    """
+    if resume_config is None or not resume_config.get("continue_training", False):
+        return 0, 1
+    if not resume_config.load_optimizer:
+        raise ValueError("resume.continue_training requires resume.load_optimizer")
+    checkpoint = torch.load(
+        to_absolute_path(resume_config.checkpoint), weights_only=False
+    )
+    epoch = resume_config.get("epoch") or checkpoint.get("epoch")
+    if epoch is None:
+        raise ValueError("the checkpoint has no epoch: set resume.epoch")
+    train_iter = resume_config.get("train_iter") or checkpoint.get("train_iter")
+    if train_iter is None:
+        raise ValueError("the checkpoint has no train_iter: set resume.train_iter")
+    # best_loss.pth is saved before the scheduler step of its epoch
+    while lr_scheduler.last_epoch < epoch:
+        lr_scheduler.step()
+    if grad_scaler is not None and checkpoint.get("grad_scaler_state") is not None:
+        grad_scaler.load_state_dict(checkpoint["grad_scaler_state"])
+    if checkpoint.get("rng_state") is not None:
+        _set_rng_state(checkpoint["rng_state"])
+    sampler = getattr(data_loader, "batch_sampler", None)
+    if checkpoint.get("batches") is not None and isinstance(
+        sampler, ShuffleBatchSampler
+    ):
+        if sorted(map(sorted, checkpoint["batches"])) != sorted(
+            map(sorted, sampler.batches)
+        ):
+            raise ValueError("the mini-batches differ from the checkpoint")
+        sampler.batches[:] = checkpoint["batches"]
+    logger.info("Continue training from epoch %s (step %s)", epoch + 1, train_iter)
+    return int(epoch), int(train_iter)
 
 
 def setup(

@@ -34,8 +34,10 @@ from nnsvs.train_util import (
     compute_distortions,
     eval_model,
     get_stream_weight,
+    get_train_state,
     log_params_from_omegaconf_dict,
     optimizer_step,
+    resume_training_state,
     save_checkpoint,
     save_configs,
     setup,
@@ -364,10 +366,18 @@ def train_loop(
     # every eval_epoch_interval epochs (and at the first and the last epoch)
     eval_epoch_interval = max(1, int(config.train.get("eval_epoch_interval", 1)))
 
-    train_iter = 1
-    epoch = 0
+    start_epoch, train_iter = resume_training_state(
+        logger,
+        config.train.get("resume"),
+        lr_scheduler,
+        grad_scaler,
+        data_loaders["train_no_dev"],
+    )
+    epoch = start_epoch
     for epoch in tqdm(
-        range(1, config.train.nepochs + 1), desc="Epochs", colour="green"
+        range(start_epoch + 1, config.train.nepochs + 1),
+        desc="Epochs",
+        colour="green",
     ):
         for phase in data_loaders:
             train = phase.startswith("train")
@@ -486,13 +496,31 @@ def train_loop(
                 best_dev_loss = ave_loss
                 best_epoch = epoch
                 save_checkpoint(
-                    logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=True
+                    logger,
+                    out_dir,
+                    model,
+                    optimizer,
+                    lr_scheduler,
+                    epoch,
+                    is_best=True,
+                    train_state=get_train_state(
+                        epoch, train_iter, grad_scaler, data_loaders["train_no_dev"]
+                    ),
                 )
 
         lr_scheduler.step()
         if epoch % config.train.checkpoint_epoch_interval == 0:
             save_checkpoint(
-                logger, out_dir, model, optimizer, lr_scheduler, epoch, is_best=False
+                logger,
+                out_dir,
+                model,
+                optimizer,
+                lr_scheduler,
+                epoch,
+                is_best=False,
+                train_state=get_train_state(
+                    epoch, train_iter, grad_scaler, data_loaders["train_no_dev"]
+                ),
             )
 
         should_stop = early_stopping.sync(should_stop, device)
@@ -504,7 +532,17 @@ def train_loop(
             )
             break
 
-    save_checkpoint(logger, out_dir, model, optimizer, lr_scheduler, epoch)
+    save_checkpoint(
+        logger,
+        out_dir,
+        model,
+        optimizer,
+        lr_scheduler,
+        epoch,
+        train_state=get_train_state(
+            epoch, train_iter, grad_scaler, data_loaders["train_no_dev"]
+        ),
+    )
     early_stopping.finish(logger, out_dir, epoch, best_epoch, writer)
     logger.info("The best loss was %s at epoch %s", best_dev_loss, best_epoch)
     if use_mlflow:
