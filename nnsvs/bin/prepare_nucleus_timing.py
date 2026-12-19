@@ -28,8 +28,6 @@ from nnsvs.nucleus_timing import (
     get_roles,
     nucleus_timing_features,
 )
-from nnsvs.score_features import resolve as resolve_score_features
-from nnsvs.score_features import save_sidecar as save_score_sidecar
 
 logger = logging.getLogger("prepare_nucleus_timing")
 
@@ -52,11 +50,6 @@ def get_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="C targets are durations [ms] instead of log durations (old behavior)",
     )
-    p.add_argument(
-        "--score_features",
-        default=None,
-        help="numeric score features (nnsvs.score_features, e.g. note_v1; default off)",
-    )
     return p
 
 
@@ -64,7 +57,6 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = get_parser().parse_args()
     shift = args.frame_period * MS
-    score_features = resolve_score_features(args.score_features)
     binary_dict, numeric_dict = hts.load_question_set(
         args.question_path, append_hat_for_LL=False
     )
@@ -145,12 +137,7 @@ def main() -> None:
             # no per-frame loss mask in train.py: excluded notes target the role mean
             out = np.where(valid, (y - mean) / std, 0.0)[:, None].astype(np.float32)
             x = nucleus_timing_features(
-                utts[name][0],
-                binary_dict,
-                numeric_dict,
-                True,
-                args.frame_period,
-                score_features,
+                utts[name][0], binary_dict, numeric_dict, True, args.frame_period
             )
             feats[split, name] = (x, out)
 
@@ -167,8 +154,6 @@ def main() -> None:
                 np.save(
                     d / f"{name}-feats.npy", v.astype(np.float32), allow_pickle=False
                 )
-    for split, kind in {(sp, k) for sp, _ in feats for k in ["org", "norm"]}:
-        save_score_sidecar(dump / kind / split / "in_nucleus_timing", score_features)
     for io, sc in scalers.items():
         for kind in ["org", "norm"]:
             joblib.dump(sc, dump / kind / f"{io}_nucleus_timing_scaler.joblib")

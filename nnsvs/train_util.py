@@ -54,8 +54,6 @@ from nnsvs.multistream import (
 )
 from nnsvs.phoneme_embedding import check_phoneme_one_hot, resolve_in_ph_indices
 from nnsvs.pitch import lowpass_filter, note_segments
-from nnsvs.score_features import load_sidecar as load_score_sidecar
-from nnsvs.score_features import sync_model_config as sync_score_features
 from nnsvs.util import (
     MinMaxScaler,
     PyTorchStandardScaler,
@@ -985,7 +983,6 @@ def setup(
     )
     if ph_range is not None:
         check_phoneme_one_hot(config.data, *ph_range, logger)
-    _sync_score_features(config, logger)
 
     # Model
     model = hydra.utils.instantiate(config.model.netG).to(device)
@@ -1135,7 +1132,6 @@ def setup_gan(
     )
     if ph_range is not None:
         check_phoneme_one_hot(config.data, *ph_range, logger)
-    _sync_score_features(config, logger)
 
     # Model G
     netG = hydra.utils.instantiate(config.model.netG).to(device)
@@ -1222,24 +1218,6 @@ def setup_gan(
         in_scaler,
         out_scaler,
     )
-
-
-def _sync_score_features(config: DictConfig, logger: logging.Logger) -> None:
-    """Check ``model.score_features`` against the data and record it (model.yaml)."""
-    dirs = [
-        config.data[s].get("in_dir")
-        for s in ["train_no_dev", "dev"]
-        if s in config.data and config.data[s] is not None
-    ]
-    dirs = [to_absolute_path(d) for d in dirs if d is not None]
-    if not dirs:
-        return
-    names = sync_score_features(config.model, dirs[0])
-    for d in dirs[1:]:
-        if load_score_sidecar(d) != names:
-            raise ValueError(f"score_features differ between {dirs[0]} and {d}")
-    if names:
-        logger.info(f"Score features: {names}")
 
 
 def save_configs(config: DictConfig) -> None:

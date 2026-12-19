@@ -1,5 +1,5 @@
 import warnings
-from os.path import basename, join
+from os.path import join
 from pathlib import Path
 
 import librosa
@@ -26,8 +26,6 @@ from nnsvs.pitch import (
     hz_to_cent_based_c4,
     lowpass_filter,
 )
-from nnsvs.score_features import append_score_features
-from nnsvs.score_features import resolve as resolve_score_features
 from nnsvs.util import init_seed
 
 WIDE_F0_MARGIN = (12, 12)  # semitones around the notes for fitting the margin
@@ -245,15 +243,9 @@ class MusicalLinguisticSource(FileDataSource):
         subphone_features: str | None = None,
         log_f0_conditioning: bool = True,
         frame_period: float = 5,
-        score_features: object = None,
-        score_label_root: str | Path | None = None,
     ) -> None:
         self.data_root = data_root
         self.utt_list = utt_list
-        # numeric score features (nnsvs.score_features); computed from the score
-        # labels in score_label_root (same names) or from the labels themselves
-        self.score_features = resolve_score_features(score_features)
-        self.score_label_root = score_label_root
         self.add_frame_features = add_frame_features
         self.subphone_features = subphone_features
         self.binary_dict, self.numeric_dict = hts.load_question_set(
@@ -282,17 +274,6 @@ class MusicalLinguisticSource(FileDataSource):
             for idx in self.pitch_indices:
                 lf0_score = _midi_to_hz(features, idx, True)
                 features[:, idx] = interp1d(lf0_score, kind="slinear")
-        if self.score_features:
-            score = labels
-            if self.score_label_root is not None:
-                score = hts.load(join(self.score_label_root, basename(path)))
-            features = append_score_features(
-                features,
-                self.score_features,
-                score,
-                labels,
-                hts_frame_shift if self.add_frame_features else None,
-            )
 
         return features.astype(np.float32)
 

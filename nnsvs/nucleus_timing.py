@@ -33,7 +33,6 @@ from nnsvs.gen import _MIN_MAX_SCALERS, InScaler, OutScaler, _midi_to_hz
 from nnsvs.io.hts import get_note_indices, get_pitch_indices
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
 from nnsvs.nucleus_refine import note_features, refine_offsets
-from nnsvs.score_features import append_score_features, check_input_dim, model_names
 
 ROLE_C, ROLE_N, ROLE_T = 0, 1, 2
 MS = 1e4  # 100 ns units per ms
@@ -178,13 +177,11 @@ def nucleus_timing_features(
     numeric_dict: dict,
     log_f0_conditioning: bool = True,
     frame_period: float = 5,
-    score_features: list[str] | None = None,
 ) -> np.ndarray:
     """Phoneme-level input features.
 
     Duration-model linguistic features + role one-hot (3) + previous / next note
-    score lengths [s] (the question set has no previous-note length) + optional
-    numeric score features (:mod:`nnsvs.score_features`).
+    score lengths [s] (the question set has no previous-note length).
     """
     x = fe.linguistic_features(
         labels,
@@ -207,8 +204,7 @@ def nucleus_timing_features(
         prev_len[a:b] = note_len[k - 1] if k > 0 else 0.0
         next_len[a:b] = note_len[k + 1] if k + 1 < len(note_len) else 0.0
     extra = np.column_stack([np.eye(3)[roles], prev_len, next_len])
-    x = np.hstack([x, extra])
-    return append_score_features(x, score_features or [], labels).astype(np.float32)
+    return np.hstack([x, extra]).astype(np.float32)
 
 
 def mdn_point(
@@ -258,7 +254,6 @@ def predict_nucleus_values(
     log_f0_conditioning: bool = True,
     force_clip_input_features: bool = True,
     frame_period: float = 5,
-    score_features: list[str] | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     """First-stage per-phoneme values (see :func:`extract_targets`).
 
@@ -269,14 +264,8 @@ def predict_nucleus_values(
     """
     _, roles = get_roles(labels)
     raw = nucleus_timing_features(
-        labels,
-        binary_dict,
-        numeric_dict,
-        log_f0_conditioning,
-        frame_period,
-        score_features,
+        labels, binary_dict, numeric_dict, log_f0_conditioning, frame_period
     )
-    check_input_dim(raw, in_scaler, score_features or [])
     pitch = get_pitch_indices(binary_dict, numeric_dict)
     semitone = raw[:, pitch]
     if log_f0_conditioning:
@@ -323,7 +312,6 @@ def predict_nucleus_timing(
     log_f0_conditioning: bool = True,
     force_clip_input_features: bool = True,
     frame_period: float = 5,
-    score_features: list[str] | None = None,
 ) -> hts.HTSLabelFile:
     """Predict phoneme timings from score labels (replaces ``predict_timing``).
 
@@ -359,7 +347,6 @@ def predict_nucleus_timing(
         log_f0_conditioning,
         force_clip_input_features,
         frame_period,
-        score_features,
     )
     starts = np.asarray(labels.start_times, dtype=np.float64)
     if refiner is not None:
@@ -412,5 +399,4 @@ def load_nucleus_timing(
         "role_stats": json.loads(
             (exp_dir / "out_nucleus_timing_role_stats.json").read_text()
         ),
-        "score_features": model_names(config),
     }

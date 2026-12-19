@@ -538,18 +538,13 @@ Acoustic model: {acoustic_str}
         return duration_modified_labels
 
     def predict_acoustic(
-        self,
-        duration_modified_labels: hts.HTSLabelFile,
-        f0_shift_in_cent: float = 0,
-        score_labels: hts.HTSLabelFile | None = None,
+        self, duration_modified_labels: hts.HTSLabelFile, f0_shift_in_cent: float = 0
     ) -> np.ndarray:
         """Predict acoustic features from HTS labels
 
         Args:
             duration_modified_labels (nnmnkwii.io.hts.HTSLabelFile): HTS labels.
             f0_shift_in_cent (float): F0 shift in cent.
-            score_labels (nnmnkwii.io.hts.HTSLabelFile): score labels of the same
-                phonemes; required if the acoustic model uses score features.
 
         Returns:
             ndarray: Predicted acoustic features.
@@ -575,7 +570,6 @@ Acoustic model: {acoustic_str}
             ),
             frame_period=self.config.frame_period,
             f0_shift_in_cent=f0_shift_in_cent,
-            score_labels=score_labels,
         )
         self.logger.info(
             f"Elapsed time for acoustic feature prediction: {time.time() - start_time:.3f} sec"
@@ -842,7 +836,6 @@ WORLD is only supported for waveform generation"""
         hts_frame_shift = int(self.config.frame_period * 1e4)
         wavs = []
         self.logger.info(f"Number of segments: {len(duration_modified_labels_segs)}")
-        seg_start = 0  # row of the segment in the score labels
         for duration_modified_labels_seg in tqdm(
             duration_modified_labels_segs,
             desc="[segment]",
@@ -853,14 +846,9 @@ WORLD is only supported for waveform generation"""
             # Predict acoustic features
             # NOTE: if non-zero pre_f0_shift_in_cent is specified, the input pitch
             # will be shifted before running the acoustic model
-            score_seg = labels[
-                seg_start : seg_start + len(duration_modified_labels_seg)
-            ]
-            seg_start += len(duration_modified_labels_seg)
             acoustic_features = self.predict_acoustic(
                 duration_modified_labels_seg,
                 f0_shift_in_cent=style_shift * 100,
-                score_labels=_same_phonemes(score_seg, duration_modified_labels_seg),
             )
 
             # Post-processing for acoustic features
@@ -901,13 +889,6 @@ WORLD is only supported for waveform generation"""
         RT = (time.time() - start_time) / (len(wav) / self.sample_rate)
         self.logger.info(f"Total real-time factor: {RT:.3f}")
         return wav, self.sample_rate
-
-
-def _same_phonemes(
-    score_labels: hts.HTSLabelFile, labels: hts.HTSLabelFile
-) -> hts.HTSLabelFile | None:
-    """Score labels if they have the same contexts as ``labels`` (else None)."""
-    return score_labels if score_labels.contexts == labels.contexts else None
 
 
 def _warn_if_model_is_old(logger: logging.Logger) -> None:
@@ -1048,13 +1029,9 @@ class NEUTRINO(SPSVS):
         # Predict acoustic features
         # NOTE: if non-zero pre_f0_shift_in_cent is specified, the input pitch
         # will be shifted before running the acoustic model
-        score_labels = full_labels
-        if phrase_num >= 0:
-            score_labels = label2phrases(full_labels)[phrase_num]
         acoustic_features = super().predict_acoustic(
             duration_modified_full_labels,
             f0_shift_in_cent=style_shift * 100,
-            score_labels=_same_phonemes(score_labels, duration_modified_full_labels),
         )
 
         # Post-processing for acoustic features

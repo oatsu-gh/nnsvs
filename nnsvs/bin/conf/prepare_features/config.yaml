@@ -33,10 +33,3 @@ question_path:
 
 # Musical/linguistic feature extraction common settings
 log_f0_conditioning: true
-
-# Numeric score features from the score label times (nnsvs.score_features), appended
-# to the timelag/duration/acoustic inputs. null: off (original nnsvs), note_v1: all.
-score_features: null
-# Score labels for the duration/acoustic inputs (aligned labels must not be used:
-# the note lengths would leak the targets). Same file names and phonemes.
-score_label_dir: data/acoustic/label_phone_score

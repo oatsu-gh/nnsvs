@@ -192,9 +192,6 @@ def my_app(config: DictConfig) -> None:
             log_f0_conditioning=config.synthesis.log_f0_conditioning,
             force_clip_input_features=config.acoustic.force_clip_input_features,
             f0_shift_in_cent=config.synthesis.pre_f0_shift_in_cent,
-            # score features (if used by the model) are computed from the input
-            # labels (score labels unless ground_truth_duration)
-            score_labels=labels,
         )
 
         # NOTE: the output of this function is tuple of features
