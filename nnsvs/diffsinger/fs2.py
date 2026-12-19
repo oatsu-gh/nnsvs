@@ -7,6 +7,7 @@ from torch.nn import Parameter
 from torch.nn import functional as F
 
 from nnsvs.base import BaseModel
+from nnsvs.cuda_graph import is_capturing
 from nnsvs.util import make_pad_mask
 
 
@@ -868,7 +869,7 @@ class FFTBlocksEncoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert (x_ph_onehot.sum(-1) <= 1).all()
+            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all()
             assert self.emb is not None and self.fc_in is not None
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
 

@@ -7,6 +7,7 @@ from torch.nn import functional as F
 
 from nnsvs.acoustic_models.util import pad_inference
 from nnsvs.base import BaseModel, Lengths, PredictionType
+from nnsvs.cuda_graph import is_capturing
 from nnsvs.mdn import MDNLayer, mdn_get_most_probable_sigma_and_mu, mdn_get_sample
 from nnsvs.model import MDNOutput
 from nnsvs.tacotron.decoder import Prenet, ZoneOutCell
@@ -821,7 +822,7 @@ class BiLSTMResF0NonAttentiveDecoder(BaseModel):
             )
             x_ph = torch.argmax(x_ph_onehot, dim=-1)
             # Make sure to have one-hot vector
-            assert (x_ph_onehot.sum(-1) <= 1).all(), (
+            assert is_capturing(x_ph_onehot) or (x_ph_onehot.sum(-1) <= 1).all(), (
                 "Input phoneme features must be one-hot encoded"
             )
             x = self.emb(x_ph) + self.fc_in(torch.cat([x_first, x_last], dim=-1))
