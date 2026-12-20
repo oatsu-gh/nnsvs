@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
 
-import dtw_compat  # ty: ignore[import-not-found]
+import dtw_compat
 
 
 def test_librosa_dtw_passes_check() -> None:

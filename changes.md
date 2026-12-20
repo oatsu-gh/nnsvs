@@ -109,6 +109,7 @@
 | 🔧  | `torch.cuda.amp` を `torch.amp` に置き換えた。`librosa.resample` は keyword 引数で呼ぶようにした                       | 527d712                            |
 | 🔧  | Python 3.14 以降の forkserver で、`Dataset` のキャッシュ (`allow_cache: true` 時) が pickle できなかった問題を修正した | 4180f03                            |
 | 🔧  | recipe の生成物 (`dump_wavehax/`、`train.log`) を .gitignore に追加し、履歴からも削除した                              | 65e28db                            |
+| 🔧  | GitHub Actions を ruff / ty / pytest の 1 本 (uv) に作り直した。pysen・typos・recipe test・旧 OS/Python matrix は廃止 | (this)                             |
 
 ## 6. タイミングモデル `nucleus_timing` (➕)
 

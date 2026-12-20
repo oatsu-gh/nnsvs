@@ -73,17 +73,6 @@ setup(
             "jupyter",
             "matplotlib>=1.5",
         ],
-        "lint": [
-            "pysen",
-            "types-setuptools",
-            "mypy<=0.910",
-            "black>=19.19b0,<=20.8",
-            "flake8>=3.7,<4",
-            "flake8-bugbear",
-            "isort>=4.3,<5.2.0",
-            "click<8.1.0",
-            "importlib-metadata<5.0",
-        ],
         "test": ["pytest"],
         # LLSM features (feature_type: llsm). NOTE: pyllsm2 is GPL-3
         "llsm": ["pyllsm2"],

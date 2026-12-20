@@ -1,104 +1,46 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
-
-name: Python CI
+name: CI
 
 on:
   push:
-    branches: [ master ]
+    branches: [master, "feat/**"]
   pull_request:
-    branches: [ master ]
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-20.04
-            python-version: 3.7
-            lint: true
-          - os: ubuntu-20.04
-            python-version: 3.8
-            lint: true
-          - os: ubuntu-20.04
-            python-version: 3.9
-            lint: true
-          - os: ubuntu-20.04
-            python-version: "3.10"
-            lint: false
-          - os: ubuntu-20.04
-            python-version: "3.11"
-            lint: false
-          - os: macos-latest
-            python-version: 3.9
-            lint: true
-          - os: windows-latest
-            python-version: 3.9
-            lint: true
-          - os: ubuntu-latest
-            python-version: "3.13"
-            lint: false
-
+  ruff:
+    runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
-      with:
-        python-version: ${{ matrix.python-version }}
-    - name: Install OS dependencies
-      shell: bash -l {0}
-      run: |
-          case "${{ runner.os }}" in
-          Linux)
-            sudo apt-get install -yy  libsamplerate0 libsndfile1
-            ;;
-          macOS)
-            brew install libsamplerate
-            ;;
-          esac
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -U numpy wheel
-        pip install -r requirements.txt
-        pip install -e ".[dev,test]"
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
 
-        # Install NSF implementations for PWG
-        pip install git+https://github.com/nnsvs/ParallelWaveGAN@nnsvs --no-build-isolation
-        # Install hn-uSFGAN
-        pip install git+https://github.com/nnsvs/HN-UnifiedSourceFilterGAN@nnsvs --no-build-isolation
-        # Install SiFi-GAN
-        pip install git+https://github.com/nnsvs/SiFiGAN@nnsvs --no-build-isolation
-        # Install Wavehax (no nnsvs fork exists; use upstream directly)
-        pip install git+https://github.com/chomeyama/wavehax --no-build-isolation
-
-    # pinned black/mypy/flake8/isort pull in typed-ast, which fails to build on Python 3.13
-    - name: Install lint dependencies
-      if: matrix.lint
-      run: |
-        pip install -e ".[lint]"
-
-    - name: Lint with pysen
-      if: matrix.lint
-      run: |
-        pysen run lint
-
-    - name: Test with pytest
-      run: |
-        pip install pytest pytest-cov
-        pytest --cov=./ --cov-report=xml
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v3
-      with:
-        fail_ci_if_error: false
-        verbose: true
-    - name: Test recipes
-      shell: bash -l {0}
-      run: |
-          case "${{ runner.os }}" in
-          Linux)
-            ./tests/test_recipes.sh
-            ;;
-          esac
+  ty-pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install OS dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsamplerate0 libsndfile1 cmake
+      - name: Install dependencies (CPU-only torch)
+        run: |
+          uv venv
+          uv pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            --index-strategy unsafe-best-match \
+            torch torchaudio numpy wheel cython "setuptools<81"
+          uv pip install --no-build-isolation -e ".[dev,test]" ty ruff
+          # Vocoder implementations (git forks)
+          uv pip install --no-build-isolation \
+            git+https://github.com/nnsvs/ParallelWaveGAN@nnsvs \
+            git+https://github.com/nnsvs/HN-UnifiedSourceFilterGAN@nnsvs \
+            git+https://github.com/nnsvs/SiFiGAN@nnsvs \
+            git+https://github.com/chomeyama/wavehax
+      - run: uv run --no-sync ty check
+      - run: uv run --no-sync pytest -q

@@ -10,7 +10,7 @@ For development purposes, it is recommended to install full requirements with ed
 
 .. code::
 
-   pip install -e ".[dev,lint,test,docs]"
+   pip install -e ".[dev,test,docs]"
 
 This allows your local changes available to your python environment without manually re-installing NNSVS.
 
@@ -36,21 +36,13 @@ If you write a docstrings for your new functinoality, please follow the same sty
 Formatting and linting
 ----------------------
 
-https://github.com/pfnet/pysen is used for formatting and linting. Please run the following commands when you make a PR.
-
-Formatting
-^^^^^^^^^^^
+ruff is used for formatting and linting, and ty for type checking. Please run the following commands when you make a PR.
 
 .. code::
 
-   pysen run format
-
-Linting
-^^^^^^^
-
-.. code::
-
-   pysen run lint
+   ruff format .
+   ruff check .
+   ty check
 
 Tests
 -----

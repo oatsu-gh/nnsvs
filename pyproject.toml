@@ -4,35 +4,33 @@ requires = [
 ]
 build-backend = "setuptools.build_meta"
 
-[tool.pysen]
-version = "0.10"
-
-[tool.pysen.lint]
-enable_black = true
-enable_flake8 = true
-enable_isort = true
-enable_mypy = false
-mypy_preset = "entry"
-line_length = 88
-py_version = "py38"
-
-[[tool.pysen.lint.mypy_targets]]
-paths = ["nnsvs", "tests"]
-
-[tool.pysen.lint.source]
-excludes = [
-    "nnsvs/usfgan/layers",
-    "nnsvs/usfgan/models",
-    "nnsvs/usfgan/utils"
-]
-
 [tool.ruff]
-extend = "~/.config/ruff/ruff.toml"
 line-length = 88
+indent-width = 4
 
 [tool.ruff.lint]
-# docstring rules are optional for nnsvs
-extend-ignore = ["D"]
+allowed-confusables = ["！", "？", "："]
+select = [
+    "E",    # pycodestyle
+    "F",    # Pyflakes
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "SIM",  # flake8-simplify
+    "I",    # isort
+    "ANN",  # flake8-annotations
+    "PERF", # Perflint
+    "RUF",  # Ruff
+]
+ignore = ["E501"]  # line length is handled by ruff format
+fixable = ["ALL"]
+unfixable = ["F401"]
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.ty.environment]
+root = ["."]
+extra-paths = ["recipes/_common/no2/utils"]
+
+[tool.ty.src]
+include = ["nnsvs", "tests"]
