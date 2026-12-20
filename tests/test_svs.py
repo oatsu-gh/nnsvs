@@ -1,4 +1,5 @@
 import json
+import logging
 import shutil
 from pathlib import Path
 
@@ -189,3 +190,45 @@ def test_svs_nucleus_timing(tmp_path: Path) -> None:
     # explicit nucleus without the model
     with pytest.raises(FileNotFoundError):
         SPSVS(model_dir, timing_model="nucleus")
+
+
+@pytest.mark.parametrize(
+    ("arg", "cfg", "expected"),
+    [(None, None, None), (None, 10, 10), (5, 10, 5), (0, 10, None), (-1, 10, None)],
+)
+def test_spsvs_src_smoothing_default(
+    monkeypatch: pytest.MonkeyPatch,
+    arg: float | None,
+    cfg: float | None,
+    expected: float | None,
+) -> None:
+    from nnsvs import svs as svs_mod
+
+    seen = {}
+
+    def fake(**kwargs: object) -> tuple:
+        seen.update(kwargs)
+        return ()
+
+    monkeypatch.setattr(svs_mod, "postprocess_acoustic", fake)
+    engine = SPSVS.__new__(SPSVS)
+    engine.logger = logging.getLogger("test")
+    conf = {"frame_period": 5, "acoustic": {"relative_f0": False}}
+    if cfg is not None:
+        conf["src_smoothing_cutoff"] = cfg
+    engine.config = OmegaConf.create(conf)
+    for name in [
+        "device",
+        "binary_dict",
+        "numeric_dict",
+        "acoustic_config",
+        "acoustic_out_static_scaler",
+        "postfilter_model",
+        "postfilter_config",
+        "postfilter_out_scaler",
+        "sample_rate",
+        "feature_type",
+    ]:
+        setattr(engine, name, None)
+    engine.postprocess_acoustic(None, None, src_smoothing_cutoff=arg)  # ty: ignore[invalid-argument-type]
+    assert seen["src_smoothing_cutoff"] == expected

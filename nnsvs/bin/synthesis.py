@@ -27,6 +27,12 @@ from nnsvs.util import extract_static_scaler, init_seed, load_utt_list, load_voc
 logger = None
 
 
+def _src_smoothing_cutoff(synthesis_config: DictConfig) -> float | None:
+    """Return llsm src low-pass cutoff (Hz). None, 0 or negative means disabled."""
+    cutoff = synthesis_config.get("src_smoothing_cutoff")
+    return cutoff if cutoff is not None and cutoff > 0 else None
+
+
 @hydra.main(config_path="conf/synthesis", config_name="config")
 def my_app(config: DictConfig) -> None:
     global logger
@@ -219,6 +225,7 @@ def my_app(config: DictConfig) -> None:
             f0_shift_in_cent=config.synthesis.post_f0_shift_in_cent,
             vibrato_scale=1.0,
             force_fix_vuv=config.synthesis.force_fix_vuv,
+            src_smoothing_cutoff=_src_smoothing_cutoff(config.synthesis),
         )
 
         # Generate waveform by vocoder

@@ -621,12 +621,18 @@ Acoustic model: {acoustic_str}
             fill_silence_to_rest (bool): Fill silence to rest frames.
             f0_shift_in_cent (float): F0 shift in cent.
             src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering
-                the llsm src stream. None disables it. Only for llsm.
+                the llsm src stream. None uses ``src_smoothing_cutoff`` of the
+                model's config.yaml (disabled if absent). 0 or a negative value
+                disables it explicitly. Only for llsm.
 
         Returns:
             tuple: Post-processed multi-stream acoustic features.
 
         """
+        if src_smoothing_cutoff is None:
+            src_smoothing_cutoff = self.config.get("src_smoothing_cutoff")
+        if src_smoothing_cutoff is not None and src_smoothing_cutoff <= 0:
+            src_smoothing_cutoff = None
         start_time = time.time()
         multistream_features = postprocess_acoustic(
             device=self.device,
@@ -799,7 +805,8 @@ WORLD is only supported for waveform generation"""
             style_shift (int): style shift parameter
             force_fix_vuv (bool): Whether to correct VUV.
             fill_silence_to_rest (bool): Fill silence to rest frames.
-            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None disables it.
+            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None uses the model
+                config's ``src_smoothing_cutoff`` (disabled if absent); 0 or negative disables it.
             dtype (np.dtype): Data type of the output waveform.
             peak_norm (bool): Whether to normalize the waveform by peak value.
             loudness_norm (bool): Whether to normalize the waveform by loudness.
@@ -1007,7 +1014,8 @@ class NEUTRINO(SPSVS):
             vuv_threshold (float): V/UV threshold
             force_fix_vuv (bool): whether to force fix V/UV
             fill_silence_to_rest (bool): Fill silence to rest frames.
-            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None disables it.
+            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None uses the model
+                config's ``src_smoothing_cutoff`` (disabled if absent); 0 or negative disables it.
 
         Returns:
             tuple: (f0, mgc, bap)
