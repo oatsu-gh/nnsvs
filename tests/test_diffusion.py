@@ -154,3 +154,49 @@ def test_diffusion_clip_x0(clip_x0: float) -> None:
     y_hat = model.inference(torch.zeros(1, 7, 4))
     # the last step returns the clipped x0 estimate (in units of norm_scale)
     assert torch.allclose(y_hat, torch.full_like(y_hat, clip_x0 * model.norm_scale))
+
+
+@pytest.mark.parametrize("regress_first", [False, True])
+def test_grouped_diffusion(regress_first: bool) -> None:
+    from nnsvs.diffsinger.grouped import GroupedDiffusion
+
+    def fn(n: int) -> DiffNet:
+        return DiffNet(
+            in_dim=n,
+            encoder_hidden_dim=16,
+            residual_layers=2,
+            residual_channels=4,
+            dilation_cycle_length=4,
+        )
+
+    # non-contiguous group: dims 0 and 5-9
+    groups = [[[0, 1], [5, 10]], [[1, 5]]]
+    model = GroupedDiffusion(
+        in_dim=20,
+        out_dim=10,
+        groups=groups,
+        denoise_fns=[None if regress_first else fn(6), fn(4)],
+        encoder=LSTMEncoder(
+            in_dim=20, hidden_dim=2, out_dim=16, num_layers=1, init_type="none"
+        ),
+        cond_dim=16,
+        regression_hidden_dim=8,
+        K_step=10,
+    )
+    assert model.prediction_type() == PredictionType.DIFFUSION
+    B, T = 2, 30
+    init_seed(0)
+    x = torch.rand(B, T, 20)
+    y = torch.rand(B, T, 10)
+    lengths = torch.Tensor([T] * B).long()
+    target, pred = model(x, lengths, y)
+    assert target.shape == pred.shape == y.shape
+    # regression target is the features themselves
+    idx = [0, 5, 6, 7, 8, 9]
+    assert torch.equal(target[:, :, idx], y[:, :, idx]) == regress_first
+    assert model.inference(x, lengths).shape == y.shape
+
+    with pytest.raises(AssertionError):
+        GroupedDiffusion(
+            20, 10, [[[0, 5]], [[4, 10]]], [fn(5), fn(6)], model.encoder, 16
+        )
