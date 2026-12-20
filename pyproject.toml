@@ -36,3 +36,19 @@ extra-paths = ["recipes/_common/no2/utils"]
 
 [tool.ty.src]
 include = ["nnsvs", "tests"]
+
+[tool.ty.analysis]
+# optional GPL dependency (extras "llsm"), not installed in CI
+allowed-unresolved-imports = ["pyllsm2", "pyllsm2.**"]
+
+# Stub differences between library versions (librosa / torch) make these spots
+# environment-dependent, so they are not checked.
+[[tool.ty.overrides]]
+include = ["nnsvs/data/data_source.py"]
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
+
+[[tool.ty.overrides]]
+include = ["nnsvs/diffsinger/denoiser.py"]
+[tool.ty.overrides.rules]
+missing-attribute = "ignore"
