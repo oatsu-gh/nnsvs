@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Install OS dependencies
         run: sudo apt-get update && sudo apt-get install -y libsamplerate0 libsndfile1 cmake
       - name: Install dependencies (CPU-only torch)
@@ -34,7 +34,7 @@ jobs:
           uv venv
           uv pip install --extra-index-url https://download.pytorch.org/whl/cpu \
             --index-strategy unsafe-best-match \
-            torch torchaudio numpy wheel cython "setuptools<81"
+            torch torchaudio numpy wheel cython "setuptools<81" scipy
           uv pip install --no-build-isolation -e ".[dev,test]" ty ruff
           # Vocoder implementations (git forks)
           uv pip install --no-build-isolation \
