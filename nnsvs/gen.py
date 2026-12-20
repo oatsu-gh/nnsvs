@@ -676,6 +676,25 @@ def predict_acoustic(
     return pred_acoustic
 
 
+def smooth_llsm_src(src: np.ndarray, frame_period: float, cutoff: float) -> np.ndarray:
+    """Low-pass filter all dims of the llsm src stream along time.
+
+    Args:
+        src (np.ndarray): src stream of shape (T, D).
+        frame_period (float): Frame period in milliseconds.
+        cutoff (float): Cutoff frequency in Hz.
+
+    Returns:
+        np.ndarray: Smoothed copy of src.
+
+    """
+    modfs = int(1 / (frame_period * 0.001))
+    out = src.copy()
+    for d in range(src.shape[1]):
+        out[:, d] = lowpass_filter(src[:, d], modfs, cutoff=cutoff)
+    return out
+
+
 @torch.no_grad()
 def postprocess_acoustic(
     device: torch.device | str,
@@ -701,6 +720,7 @@ def postprocess_acoustic(
     vibrato_scale: float = 1.0,
     force_fix_vuv: bool = False,
     fill_silence_to_rest: bool = False,
+    src_smoothing_cutoff: float | None = None,
 ) -> tuple[np.ndarray, ...]:
     """Post-process acoustic features
 
@@ -737,6 +757,11 @@ def postprocess_acoustic(
         vibrato_scale (float): Vibrato scale.
         force_fix_vuv (bool): If True, force to fix V/UV.
         fill_silence_to_rest (bool): Fill silence to rest frames.
+        src_smoothing_cutoff (float | None): Cutoff frequency (Hz) for low-pass
+            filtering all dims of the llsm src stream along time. ``None`` disables
+            it. Only used for ``feature_type="llsm"``. Independent of
+            ``trajectory_smoothing``. Useful to suppress frame-wise white jitter
+            of src predicted by diffusion models (e.g., 10 Hz).
 
     Returns:
         tuple: Post-processed acoustic features.
@@ -891,6 +916,8 @@ def postprocess_acoustic(
                 mgc[:, d] = lowpass_filter(
                     mgc[:, d], modfs, cutoff=trajectory_smoothing_cutoff
                 )
+    if feature_type == "llsm" and src_smoothing_cutoff is not None:
+        bap = smooth_llsm_src(bap, frame_period, src_smoothing_cutoff)
     if feature_type == "world":
         use_mcep_aperiodicity = bap.shape[-1] > 5
     if feature_type == "world" and not use_mcep_aperiodicity:

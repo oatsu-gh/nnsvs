@@ -593,6 +593,7 @@ Acoustic model: {acoustic_str}
         force_fix_vuv: bool = False,
         fill_silence_to_rest: bool = False,
         f0_shift_in_cent: float = 0,
+        src_smoothing_cutoff: float | None = None,
     ) -> tuple[np.ndarray, ...]:
         """Post-process acoustic features
 
@@ -619,6 +620,8 @@ Acoustic model: {acoustic_str}
             force_fix_vuv (bool): Force fix V/UV.
             fill_silence_to_rest (bool): Fill silence to rest frames.
             f0_shift_in_cent (float): F0 shift in cent.
+            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering
+                the llsm src stream. None disables it. Only for llsm.
 
         Returns:
             tuple: Post-processed multi-stream acoustic features.
@@ -649,6 +652,7 @@ Acoustic model: {acoustic_str}
             vibrato_scale=1.0,  # only valid for Sinsy-like models
             force_fix_vuv=force_fix_vuv,
             fill_silence_to_rest=fill_silence_to_rest,
+            src_smoothing_cutoff=src_smoothing_cutoff,
         )
         self.logger.info(
             f"Elapsed time for acoustic post-processing: {time.time() - start_time:.3f} sec"
@@ -776,6 +780,7 @@ WORLD is only supported for waveform generation"""
         loudness_norm: bool = False,
         target_loudness: float = -20,
         segmented_synthesis: bool = False,
+        src_smoothing_cutoff: float | None = None,
     ) -> tuple[np.ndarray, int]:
         """Synthesize waveform from HTS labels.
 
@@ -794,6 +799,7 @@ WORLD is only supported for waveform generation"""
             style_shift (int): style shift parameter
             force_fix_vuv (bool): Whether to correct VUV.
             fill_silence_to_rest (bool): Fill silence to rest frames.
+            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None disables it.
             dtype (np.dtype): Data type of the output waveform.
             peak_norm (bool): Whether to normalize the waveform by peak value.
             loudness_norm (bool): Whether to normalize the waveform by loudness.
@@ -862,6 +868,7 @@ WORLD is only supported for waveform generation"""
                 trajectory_smoothing_cutoff_f0=trajectory_smoothing_cutoff_f0,
                 force_fix_vuv=force_fix_vuv,
                 fill_silence_to_rest=fill_silence_to_rest,
+                src_smoothing_cutoff=src_smoothing_cutoff,
                 f0_shift_in_cent=-style_shift * 100,
             )
 
@@ -984,6 +991,7 @@ class NEUTRINO(SPSVS):
         vuv_threshold: float = 0.5,
         force_fix_vuv: bool = False,
         fill_silence_to_rest: bool = False,
+        src_smoothing_cutoff: float | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Main inference of timing and acoustic predictions
 
@@ -999,6 +1007,7 @@ class NEUTRINO(SPSVS):
             vuv_threshold (float): V/UV threshold
             force_fix_vuv (bool): whether to force fix V/UV
             fill_silence_to_rest (bool): Fill silence to rest frames.
+            src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None disables it.
 
         Returns:
             tuple: (f0, mgc, bap)
@@ -1046,6 +1055,7 @@ class NEUTRINO(SPSVS):
             vuv_threshold=vuv_threshold,
             force_fix_vuv=force_fix_vuv,
             fill_silence_to_rest=fill_silence_to_rest,
+            src_smoothing_cutoff=src_smoothing_cutoff,
             f0_shift_in_cent=-style_shift * 100,
         )
         assert len(multistream_features) == 4
