@@ -1,4 +1,5 @@
 import importlib
+import os
 import random
 from os.path import dirname, join
 from pathlib import Path
@@ -545,6 +546,76 @@ def load_vocoder(
     return vocoder, vocoder_in_scaler, vocoder_config
 
 
+# opt-in (env NNSVS_UNPACKED_RNN=1): run_packed_rnn runs nn.LSTM on CUDA unpacked
+UNPACKED_RNN = os.environ.get("NNSVS_UNPACKED_RNN", "0") == "1"
+
+
+def _length_index(
+    lens: list[int], T: int, device: torch.device
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """(B, T) index reversing the first ``lens[b]`` frames of each sequence, and the
+    non-pad mask."""
+    if device.type == "cuda" and torch.cuda.is_current_stream_capturing():
+        # no host-to-device copy during CUDA graph capture
+        n = torch.cat([torch.full((1, 1), m, device=device) for m in lens])
+    else:
+        n = torch.tensor(lens, dtype=torch.long).to(device, non_blocking=True)[:, None]
+    t = torch.arange(T, device=device)
+    mask = t < n
+    return torch.where(mask, n - 1 - t, t), mask
+
+
+def run_unpacked_lstm(
+    rnn: nn.LSTM,
+    x: torch.Tensor,
+    lengths: torch.Tensor | list,
+    total_length: int | None = None,
+) -> torch.Tensor:
+    """Same output as :func:`run_packed_rnn` with padded (unpacked) cuDNN calls.
+
+    cuDNN runs a packed LSTM with one kernel per time step, while a padded input with
+    a small hidden size takes the persistent algorithm (CUDNN_RNN_ALGO_PERSIST_STATIC_
+    SMALL_H in PyTorch's ``get_algo``: hidden <= 192 forward, <= 128 backward), one
+    kernel for all steps. Padded frames must not reach the reverse direction, so each
+    layer and direction is a separate call, the reverse one on sequences reversed
+    within their lengths. Uses the weights of ``rnn`` (batch_first, no projection).
+    """
+    lens = [int(n) for n in lengths]
+    B, T = x.size(0), max(lens)
+    x = x[:, :T]
+    if len(set(lens)) == 1:
+        out = rnn(x)[0]
+    else:
+        idx, mask = _length_index(lens, T, x.device)
+        idx = idx[:, :, None]
+        out = x
+        for layer in range(rnn.num_layers):
+            if layer > 0 and rnn.dropout > 0:
+                out = nn.functional.dropout(out, rnn.dropout, rnn.training)
+            outs = []
+            for d in range(2 if rnn.bidirectional else 1):
+                sfx = f"_l{layer}" + ("_reverse" if d else "")
+                params = [
+                    getattr(rnn, f"weight_ih{sfx}"),
+                    getattr(rnn, f"weight_hh{sfx}"),
+                ]
+                if rnn.bias:
+                    params += [
+                        getattr(rnn, f"bias_ih{sfx}"),
+                        getattr(rnn, f"bias_hh{sfx}"),
+                    ]
+                inp = out.gather(1, idx.expand(-1, -1, out.size(2))) if d else out
+                h0 = inp.new_zeros(1, B, rnn.hidden_size)
+                y = torch._VF.lstm(  # type: ignore[attr-defined]
+                    inp, (h0, h0), params, rnn.bias, 1, 0.0, rnn.training, False, True
+                )[0]
+                outs.append(y.gather(1, idx.expand(-1, -1, y.size(2))) if d else y)
+            out = torch.cat(outs, dim=2)
+        out = out * mask[:, :, None].to(out.dtype)
+    T_out = T if total_length is None else total_length
+    return nn.functional.pad(out, (0, 0, 0, T_out - T))
+
+
 def run_packed_rnn(
     rnn: nn.Module,
     x: torch.Tensor,
@@ -559,6 +630,8 @@ def run_packed_rnn(
     sequence is run separately there. The output is the same (padded frames are 0).
     """
     lens = [int(n) for n in lengths]
+    if UNPACKED_RNN and x.is_cuda and isinstance(rnn, nn.LSTM) and rnn.proj_size == 0:
+        return run_unpacked_lstm(rnn, x, lens, total_length)
     if x.device.type == "cpu" and len(set(lens)) > 1:
         out = pad_sequence(
             [rnn(x[i : i + 1, :n])[0][0] for i, n in enumerate(lens)], batch_first=True
