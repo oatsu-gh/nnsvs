@@ -34,7 +34,7 @@ def Conv1d(*args: Any, **kwargs: Any) -> nn.Conv1d:  # noqa: ANN401
     return layer
 
 
-@torch.jit.script
+# NOTE: not TorchScript-compiled; torch.jit.script is unavailable on some Python 3.14 builds
 def silu(x: torch.Tensor) -> torch.Tensor:
     return x * torch.sigmoid(x)
 

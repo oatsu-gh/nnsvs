@@ -35,7 +35,7 @@ jobs:
           uv pip install --extra-index-url https://download.pytorch.org/whl/cpu \
             --index-strategy unsafe-best-match \
             torch torchaudio numpy wheel cython "setuptools<81" scipy pip
-          uv pip install --no-build-isolation -e ".[dev,test]" ty ruff
+          uv pip install --no-build-isolation -e ".[dev,test]" ty ruff jaconv
           # Vocoder implementations (git forks)
           uv pip install --no-build-isolation \
             git+https://github.com/nnsvs/ParallelWaveGAN@nnsvs \
