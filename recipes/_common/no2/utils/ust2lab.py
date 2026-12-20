@@ -38,7 +38,13 @@ for ust_path in tqdm(files):
         lab_path = join(dst_dir, name + ".lab")
 
         ust2hts(
-            ust_path, lab_path, table_path, strict_sinsy_style=False, as_mono=as_mono
+            ust_path,
+            lab_path,
+            table_path,
+            strict_sinsy_style=False,
+            as_mono=as_mono,
+            # e9 = beat position (experimental; needs a hed with e9 questions)
+            beat_position_field=config.get("beat_position_field", False),
         )
 
         lab = hts.HTSLabelFile()
