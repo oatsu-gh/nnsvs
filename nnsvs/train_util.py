@@ -570,6 +570,8 @@ def get_data_loaders(
             collate_fn=collate_fn,
             pin_memory=data_config.pin_memory,
             num_workers=data_config.num_workers,
+            # Avoid re-spawning the workers every epoch (slow on Windows)
+            persistent_workers=data_config.num_workers > 0,
             **data_loader_extra_kwargs,
         )
         samplers[phase] = sampler
