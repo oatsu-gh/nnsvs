@@ -19,6 +19,8 @@ from nnsvs.data import (
     WORLDAcousticSource,
 )
 from nnsvs.logger import getLogger
+from nnsvs.score_features import resolve as resolve_score_features
+from nnsvs.score_features import save_sidecar as save_score_sidecar
 
 logger = None
 
@@ -142,6 +144,14 @@ def my_app(config: DictConfig) -> None:
     utt_list = to_absolute_path(config.utt_list)
     out_dir = to_absolute_path(config.out_dir)
     question_path_general = to_absolute_path(config.question_path)
+    score_features = resolve_score_features(config.get("score_features"))
+    score_label_dir = (
+        to_absolute_path(
+            config.get("score_label_dir", "data/acoustic/label_phone_score")
+        )
+        if score_features
+        else None
+    )
 
     # Time-lag model
     # in: musical/linguistic context
@@ -158,6 +168,7 @@ def my_app(config: DictConfig) -> None:
         subphone_features=None,
         question_path=question_path,
         log_f0_conditioning=config.log_f0_conditioning,
+        score_features=score_features,
     )
     out_timelag_source = TimeLagFeatureSource(
         utt_list,
@@ -183,6 +194,8 @@ def my_app(config: DictConfig) -> None:
         subphone_features=None,
         question_path=question_path,
         log_f0_conditioning=config.log_f0_conditioning,
+        score_features=score_features,
+        score_label_root=score_label_dir,
     )
     out_duration_source = DurationFeatureSource(
         utt_list, to_absolute_path(config.duration.label_dir)
@@ -206,6 +219,8 @@ def my_app(config: DictConfig) -> None:
         subphone_features=config.acoustic.subphone_features,
         log_f0_conditioning=config.log_f0_conditioning,
         frame_period=config.acoustic.frame_period,
+        score_features=score_features,
+        score_label_root=score_label_dir,
     )
     if config.acoustic.feature_type == "world":
         out_acoustic_source = WORLDAcousticSource(
@@ -291,6 +306,8 @@ def my_app(config: DictConfig) -> None:
         if not os.path.exists(d):
             logger.info("mkdirs: %s", format(d))
             os.makedirs(d)
+    for d in [in_timelag_root, in_duration_root, in_acoustic_root]:
+        save_score_sidecar(d, score_features)
 
     # All features in one process pool (one startup of the workers)
     max_workers = config.max_workers

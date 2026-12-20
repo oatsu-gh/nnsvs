@@ -32,6 +32,7 @@ from nnsvs.multistream import (
 )
 from nnsvs.pitch import gen_sine_vibrato, lowpass_filter
 from nnsvs.postfilters import variance_scaling
+from nnsvs.score_features import append_score_features, check_input_dim, model_names
 from nnsvs.util import MinMaxScaler
 
 # Input scalers that support feature-range clipping
@@ -146,6 +147,13 @@ def predict_timelag(
                 _midi_to_hz(timelag_linguistic_features, idx, log_f0_conditioning),
                 kind="slinear",
             )
+
+    # Numeric score features (nnsvs.score_features; off unless set in model.yaml)
+    names = model_names(timelag_config)
+    timelag_linguistic_features = append_score_features(
+        timelag_linguistic_features, names, note_labels
+    )
+    check_input_dim(timelag_linguistic_features, timelag_in_scaler, names)
 
     # Normalization
     timelag_linguistic_features = timelag_in_scaler.transform(
@@ -285,6 +293,12 @@ def predict_duration(
                 _midi_to_hz(duration_linguistic_features, idx, log_f0_conditioning),
                 kind="slinear",
             )
+
+    names = model_names(duration_config)
+    duration_linguistic_features = append_score_features(
+        duration_linguistic_features, names, labels
+    )
+    check_input_dim(duration_linguistic_features, duration_in_scaler, names)
 
     # Apply normalization
     duration_linguistic_features = duration_in_scaler.transform(
@@ -557,6 +571,7 @@ def predict_acoustic(
     force_clip_input_features: bool = False,
     frame_period: float = 5,
     f0_shift_in_cent: float = 0,
+    score_labels: hts.HTSLabelFile | None = None,
 ) -> np.ndarray:
     """Predict acoustic features from HTS labels
 
@@ -578,6 +593,8 @@ def predict_acoustic(
         force_clip_input_features (bool): whether to force clip input features
         frame_period (float): frame period in msec
         f0_shift_in_cent (float): F0 shift in cent-scale before the inference
+        score_labels (HTSLabelFile): score labels with the same phonemes as
+            ``labels``; required if the model uses score features (model.yaml)
 
     Returns:
         ndarray: predicted acoustic features
@@ -606,6 +623,15 @@ def predict_acoustic(
             if f0_shift_in_cent != 0:
                 lf0_offset = f0_shift_in_cent * np.log(2) / 1200
                 linguistic_features[:, idx] += lf0_offset
+
+    names = model_names(acoustic_config)
+    if names and score_labels is None:
+        raise ValueError(f"score_labels are required (score_features={names})")
+    if score_labels is not None:
+        linguistic_features = append_score_features(
+            linguistic_features, names, score_labels, labels, hts_frame_shift
+        )
+    check_input_dim(linguistic_features, acoustic_in_scaler, names)
 
     # Apply normalization
     linguistic_features = acoustic_in_scaler.transform(linguistic_features)

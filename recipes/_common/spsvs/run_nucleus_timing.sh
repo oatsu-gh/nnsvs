@@ -22,7 +22,8 @@ dump_norm_dir=dump/$spk/norm
 python "$NNSVS_ROOT/nnsvs/bin/prepare_nucleus_timing.py" \
     --question_path "$question_path" --dump_dir "dump/$spk" \
     --data_dir data/nucleus_timing \
-    $([ "${nucleus_timing_linear_consonant:-false}" = true ] && echo --linear_consonant)
+    $([ "${nucleus_timing_linear_consonant:-false}" = true ] && echo --linear_consonant) \
+    $([ -n "${score_features:-}" ] && [ "${score_features}" != null ] && echo --score_features "$score_features")
 
 python "$NNSVS_ROOT/nnsvs/bin/train.py" --config-dir conf/train/nucleus_timing \
     model=$model train=${nucleus_timing_train:-myconfig_earlystop} data=myconfig \
