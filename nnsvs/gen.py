@@ -679,6 +679,9 @@ def predict_acoustic(
 def smooth_llsm_src(src: np.ndarray, frame_period: float, cutoff: float) -> np.ndarray:
     """Low-pass filter all dims of the llsm src stream along time.
 
+    Diffusion-predicted src jitters frame by frame, which makes the synthesized
+    voice noisy ("underwater"). About 10 Hz removes it.
+
     Args:
         src (np.ndarray): src stream of shape (T, D).
         frame_period (float): Frame period in milliseconds.
