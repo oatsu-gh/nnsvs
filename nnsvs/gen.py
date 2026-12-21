@@ -47,7 +47,9 @@ class InScaler(Protocol):
 class OutScaler(Protocol):
     """Output scaler: sklearn's or nnsvs.util's StandardScaler"""
 
+    mean_: np.ndarray
     var_: np.ndarray
+    scale_: np.ndarray
 
     def transform(self, x: np.ndarray) -> np.ndarray: ...
 
@@ -541,48 +543,20 @@ def predict_timing(
     return duration_modified_labels
 
 
-@torch.no_grad()
-def predict_acoustic(
+def _acoustic_model_input(
     device: torch.device | str,
     labels: hts.HTSLabelFile,
-    acoustic_model: BaseModel,
-    acoustic_config: DictConfig,
     acoustic_in_scaler: InScaler,
-    acoustic_out_scaler: OutScaler,
     binary_dict: dict,
     numeric_dict: dict,
-    subphone_features: str | None = "coarse_coding",
-    pitch_indices: list[int] | None = None,
-    log_f0_conditioning: bool = True,
-    force_clip_input_features: bool = False,
-    frame_period: float = 5,
-    f0_shift_in_cent: float = 0,
-) -> np.ndarray:
-    """Predict acoustic features from HTS labels
-
-    MLPG is applied to the predicted features if the output features have
-    dynamic features.
-
-    Args:
-        device (torch.device): device to use
-        labels (HTSLabelFile): HTS labels
-        acoustic_model (nn.Module): acoustic model
-        acoustic_config (AcousticConfig): acoustic configuration
-        acoustic_in_scaler (sklearn.preprocessing.StandardScaler): input scaler
-        acoustic_out_scaler (sklearn.preprocessing.StandardScaler): output scaler
-        binary_dict (dict): binary feature dictionary
-        numeric_dict (dict): numeric feature dictionary
-        subphone_features (str): subphone feature type
-        pitch_indices (list): indices of pitch features
-        log_f0_conditioning (bool): whether to use log f0 conditioning
-        force_clip_input_features (bool): whether to force clip input features
-        frame_period (float): frame period in msec
-        f0_shift_in_cent (float): F0 shift in cent-scale before the inference
-
-    Returns:
-        ndarray: predicted acoustic features
-
-    """
+    subphone_features: str | None,
+    pitch_indices: list[int] | None,
+    log_f0_conditioning: bool,
+    force_clip_input_features: bool,
+    frame_period: float,
+    f0_shift_in_cent: float,
+) -> torch.Tensor:
+    """Normalized acoustic model input (1, T, D) from HTS labels."""
     hts_frame_shift = int(frame_period * 1e4)
     if pitch_indices is None:
         pitch_indices = get_pitch_indices(binary_dict, numeric_dict)
@@ -622,16 +596,152 @@ def predict_acoustic(
             acoustic_in_scaler.feature_range[1],
         )
 
-    # Predict acoustic features
     x = torch.from_numpy(linguistic_features).float().to(device)
-    x = x.view(1, -1, x.size(-1))
+    return x.view(1, -1, x.size(-1))
+
+
+def _lf0_mean_scale(
+    acoustic_config: DictConfig, acoustic_out_scaler: OutScaler
+) -> tuple[float, float]:
+    """Mean and scale of the 1-dim static lf0 stream (the 2nd stream)."""
+    sizes = list(acoustic_config.stream_sizes)
+    if np.any(acoustic_config.has_dynamic_features) or sizes[1] != 1:
+        raise ValueError("External lf0 needs static features with a 1-dim lf0 stream")
+    idx = int(sizes[0])
+    return (
+        float(np.reshape(acoustic_out_scaler.mean_, -1)[idx]),
+        float(np.reshape(acoustic_out_scaler.scale_, -1)[idx]),
+    )
+
+
+@torch.no_grad()
+def predict_lf0(
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    acoustic_model: BaseModel,
+    acoustic_config: DictConfig,
+    acoustic_in_scaler: InScaler,
+    acoustic_out_scaler: OutScaler,
+    binary_dict: dict,
+    numeric_dict: dict,
+    subphone_features: str | None = "coarse_coding",
+    pitch_indices: list[int] | None = None,
+    log_f0_conditioning: bool = True,
+    force_clip_input_features: bool = False,
+    frame_period: float = 5,
+    f0_shift_in_cent: float = 0,
+) -> np.ndarray:
+    """Predict only the continuous log-F0 by the lf0 model of an acoustic model.
+
+    Arguments are the same as :func:`predict_acoustic`. The model must have
+    ``inference_lf0`` (e.g. ``NPSSMDNMultistreamParametricModel``).
+
+    Returns:
+        ndarray: continuous log-F0 (T,), unnormalized (natural log of Hz). It can
+        be edited and passed back as ``lf0`` of :func:`predict_acoustic`.
+
+    """
+    inference_lf0 = getattr(acoustic_model, "inference_lf0", None)
+    if inference_lf0 is None:
+        raise ValueError(f"{type(acoustic_model).__name__} has no inference_lf0")
+    mean, scale = _lf0_mean_scale(acoustic_config, acoustic_out_scaler)
+    x = _acoustic_model_input(
+        device,
+        labels,
+        acoustic_in_scaler,
+        binary_dict,
+        numeric_dict,
+        subphone_features,
+        pitch_indices,
+        log_f0_conditioning,
+        force_clip_input_features,
+        frame_period,
+        f0_shift_in_cent,
+    )
+    z = inference_lf0(x, [x.shape[1]]).reshape(-1).cpu().numpy()
+    return z.astype(np.float64) * scale + mean
+
+
+@torch.no_grad()
+def predict_acoustic(
+    device: torch.device | str,
+    labels: hts.HTSLabelFile,
+    acoustic_model: BaseModel,
+    acoustic_config: DictConfig,
+    acoustic_in_scaler: InScaler,
+    acoustic_out_scaler: OutScaler,
+    binary_dict: dict,
+    numeric_dict: dict,
+    subphone_features: str | None = "coarse_coding",
+    pitch_indices: list[int] | None = None,
+    log_f0_conditioning: bool = True,
+    force_clip_input_features: bool = False,
+    frame_period: float = 5,
+    f0_shift_in_cent: float = 0,
+    lf0: np.ndarray | None = None,
+) -> np.ndarray:
+    """Predict acoustic features from HTS labels
+
+    MLPG is applied to the predicted features if the output features have
+    dynamic features.
+
+    Args:
+        device (torch.device): device to use
+        labels (HTSLabelFile): HTS labels
+        acoustic_model (nn.Module): acoustic model
+        acoustic_config (AcousticConfig): acoustic configuration
+        acoustic_in_scaler (sklearn.preprocessing.StandardScaler): input scaler
+        acoustic_out_scaler (sklearn.preprocessing.StandardScaler): output scaler
+        binary_dict (dict): binary feature dictionary
+        numeric_dict (dict): numeric feature dictionary
+        subphone_features (str): subphone feature type
+        pitch_indices (list): indices of pitch features
+        log_f0_conditioning (bool): whether to use log f0 conditioning
+        force_clip_input_features (bool): whether to force clip input features
+        frame_period (float): frame period in msec
+        f0_shift_in_cent (float): F0 shift in cent-scale before the inference
+        lf0 (ndarray | None): External continuous log-F0 (T,) or (T, 1),
+            **unnormalized** (natural log of Hz, the same unit as the lf0 stream
+            of the returned features and of :func:`predict_lf0`). Unvoiced
+            frames must hold interpolated values, not 0. If given, the lf0 model
+            is skipped, the other streams are predicted from it and it is
+            returned as the lf0 stream as-is (``f0_shift_in_cent`` is not
+            applied to it). Needs a model whose ``inference`` accepts ``lf0``
+            (e.g. ``NPSSMDNMultistreamParametricModel``) and a static 1-dim lf0
+            stream. None (default): predicted by the model.
+
+    Returns:
+        ndarray: predicted acoustic features
+
+    """
+    x = _acoustic_model_input(
+        device,
+        labels,
+        acoustic_in_scaler,
+        binary_dict,
+        numeric_dict,
+        subphone_features,
+        pitch_indices,
+        log_f0_conditioning,
+        force_clip_input_features,
+        frame_period,
+        f0_shift_in_cent,
+    )
+    kwargs = {}
+    if lf0 is not None:
+        mean, scale = _lf0_mean_scale(acoustic_config, acoustic_out_scaler)
+        lf0 = np.asarray(lf0, dtype=np.float64).reshape(-1)
+        if len(lf0) != x.shape[1]:
+            raise ValueError(f"lf0 has {len(lf0)} frames, expected {x.shape[1]}")
+        z = torch.from_numpy(((lf0 - mean) / scale).astype(np.float32))
+        kwargs["lf0"] = z.to(x.device).view(1, -1, 1)
 
     if acoustic_model.prediction_type() in [
         PredictionType.PROBABILISTIC,
         PredictionType.MULTISTREAM_HYBRID,
     ]:
         # (B, T, D_out)
-        max_mu, max_sigma = acoustic_model.inference(x, [x.shape[1]])
+        max_mu, max_sigma = acoustic_model.inference(x, [x.shape[1]], **kwargs)
         if np.any(acoustic_config.has_dynamic_features):
             # Apply denormalization
             # (B, T, D_out) -> (T, D_out)
@@ -659,7 +769,10 @@ def predict_acoustic(
     else:
         # (T, D_out)
         pred_acoustic = (
-            acoustic_model.inference(x, [x.shape[1]]).squeeze(0).cpu().data.numpy()
+            acoustic_model.inference(x, [x.shape[1]], **kwargs)
+            .squeeze(0)
+            .cpu()
+            .data.numpy()
         )
         # Apply denormalization
         pred_acoustic = acoustic_out_scaler.inverse_transform(pred_acoustic)
@@ -724,6 +837,8 @@ def postprocess_acoustic(
     force_fix_vuv: bool = False,
     fill_silence_to_rest: bool = False,
     src_smoothing_cutoff: float | None = None,
+    vuv_guard: bool = False,
+    vuv_override: np.ndarray | None = None,
 ) -> tuple[np.ndarray, ...]:
     """Post-process acoustic features
 
@@ -765,6 +880,11 @@ def postprocess_acoustic(
             it. Only used for ``feature_type="llsm"``. Independent of
             ``trajectory_smoothing``. Useful to suppress frame-wise white jitter
             of src predicted by diffusion models (e.g., 10 Hz).
+        vuv_guard (bool): If True, fix V/UV in the centre of phonemes by
+            :func:`guard_vuv_by_phone`. world / llsm only.
+        vuv_override (ndarray | None): V/UV given from outside (T,): 1 / 0 sets
+            V / UV, NaN keeps the prediction. Applied after ``force_fix_vuv`` and
+            ``vuv_guard`` (before ``fill_silence_to_rest``). world / llsm only.
 
     Returns:
         tuple: Post-processed acoustic features.
@@ -868,8 +988,12 @@ def postprocess_acoustic(
             vibrato_scale=vibrato_scale,
             vuv_threshold=vuv_threshold,
             force_fix_vuv=force_fix_vuv,
+            vuv_guard=vuv_guard,
+            vuv_override=vuv_override,
         )
     elif feature_type == "melf0":
+        if vuv_guard or vuv_override is not None:
+            raise ValueError("vuv_guard / vuv_override need world or llsm features")
         mel, lf0, vuv = split_streams(acoustic_features, [80, 1, 1])
     else:
         raise ValueError(f"Unknown feature type: {feature_type}")
@@ -1394,6 +1518,70 @@ def correct_vuv_by_phone(
     return vuv
 
 
+def guard_vuv_by_phone(
+    vuv: np.ndarray,
+    labels: hts.HTSLabelFile,
+    frame_period: float = 5,
+    edge_ms: float = 15,
+    edge_ratio: float = 0.25,
+) -> np.ndarray:
+    """Fix V/UV in the centre of phonemes by phoneme rules (Japanese phone set).
+
+    The centre of a phoneme is its frames without ``max(edge_ms, edge_ratio *
+    duration)`` at both ends; boundaries are left to the model.
+
+    - Unvoiced consonants (``nnsvs.llsm.UNVOICED_CONSONANTS``, palatalised forms
+      included): the centre is unvoiced.
+    - Vowels and ``N`` (``nnsvs.llsm.VOWELS``): the centre is voiced. If the next
+      phoneme is a rest (``pau`` / ``sil`` / ``br``), only the first half of the
+      vowel is fixed so that a breathy phrase ending is left to the model.
+    - Devoiced (upper-case) vowels and other phonemes are left to the model.
+
+    Phonemes are taken from the current phoneme of the full-context labels
+    (``a^b-c+d=e`` -> ``c``), so no hed flags are needed.
+
+    Args:
+        vuv (ndarray): V/UV (T,) or (T, 1).
+        labels (HTSLabelFile): HTS labels aligned with ``vuv``.
+        frame_period (float): Frame period in milliseconds.
+        edge_ms (float): Minimum margin (ms) at both ends of a phoneme.
+        edge_ratio (float): Margin as a ratio of the phoneme duration.
+
+    Returns:
+        ndarray: Corrected copy of ``vuv``.
+
+    """
+    from nnsvs import llsm
+
+    vuv = vuv.copy()
+    flat = vuv.reshape(len(vuv), -1)
+    unit = int(frame_period * 1e4)  # HTS time unit is 100 ns
+    phones = [llsm.phone_name(c) for c in labels.contexts]
+    rests = {"pau", "sil", "br"}
+    for i, (st, en) in enumerate(
+        zip(labels.start_times, labels.end_times, strict=True)
+    ):
+        s, e = int(st) // unit, min(len(vuv), int(en) // unit)
+        margin = max(round(edge_ms / frame_period), int(edge_ratio * (e - s)))
+        lo, hi = s + margin, e - margin
+        if phones[i] in llsm.UNVOICED_CONSONANTS:
+            flat[lo:hi] = 0.0
+        elif phones[i] in llsm.VOWELS:
+            if i + 1 < len(phones) and phones[i + 1] in rests:
+                hi = min(hi, (s + e) // 2)
+            flat[lo:hi] = 1.0
+    return vuv
+
+
+def override_vuv(vuv: np.ndarray, vuv_override: np.ndarray) -> np.ndarray:
+    """Overwrite V/UV by ``vuv_override`` (T,): 1 / 0 for V / UV, NaN keeps ``vuv``."""
+    ov = np.asarray(vuv_override, dtype=np.float64).reshape(-1)
+    if len(ov) != len(vuv):
+        raise ValueError(f"vuv_override has {len(ov)} frames, expected {len(vuv)}")
+    keep = np.isnan(ov).reshape((-1,) + (1,) * (vuv.ndim - 1))
+    return np.where(keep, vuv, ov.reshape(keep.shape)).astype(vuv.dtype)
+
+
 def gen_spsvs_static_features(
     labels: hts.HTSLabelFile,
     acoustic_features: np.ndarray,
@@ -1408,6 +1596,8 @@ def gen_spsvs_static_features(
     vibrato_scale: float = 1.0,
     vuv_threshold: float = 0.3,
     force_fix_vuv: bool = True,
+    vuv_guard: bool = False,
+    vuv_override: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Generate static features from predicted acoustic features
 
@@ -1425,6 +1615,10 @@ def gen_spsvs_static_features(
         vibrato_scale (float): vibrato scale
         vuv_threshold (float): vuv threshold
         force_fix_vuv (bool): whether to use post-processing to fix VUV.
+        vuv_guard (bool): whether to fix V/UV in the centre of phonemes by
+            :func:`guard_vuv_by_phone` (applied after ``force_fix_vuv``).
+        vuv_override (ndarray | None): V/UV given from outside (T,): 1 / 0 sets
+            V / UV, NaN keeps the prediction. Applied last.
 
     Returns:
         tuple: tuple of mgc, lf0, vuv and bap.
@@ -1471,6 +1665,10 @@ def gen_spsvs_static_features(
     # Correct V/UV based on special phone flags
     if force_fix_vuv:
         vuv = correct_vuv_by_phone(vuv, binary_dict, linguistic_features)
+    if vuv_guard:
+        vuv = guard_vuv_by_phone(vuv, labels, frame_period)
+    if vuv_override is not None:
+        vuv = override_vuv(vuv, vuv_override)
 
     # F0
     if relative_f0:

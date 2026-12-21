@@ -519,12 +519,15 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
         x: torch.Tensor,
         lengths: Lengths | None = None,
         y: torch.Tensor | None = None,
+        lf0: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | tuple[Any, ...], torch.Tensor | None]:
         self._set_lf0_params()
         assert x.shape[-1] == self.in_dim, (
             f"Input dim {x.shape[-1]} does not match expected {self.in_dim}"
         )
         is_inference = y is None
+        if lf0 is not None and not is_inference:
+            raise ValueError("External lf0 is only supported for inference")
 
         if is_inference:
             y_mgc, y_lf0, y_vuv, y_bap = (
@@ -539,7 +542,10 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             y_mgc, y_lf0, y_vuv, y_bap = outs
 
         # Predict continuous log-F0 first
-        if is_inference:
+        if is_inference and lf0 is not None:
+            # External (e.g. hand-edited) lf0: skip the lf0 model
+            lf0_cond, lf0_residual = lf0, None
+        elif is_inference:
             lf0, lf0_residual = self.lf0_model.inference(x, lengths), None
             if self.lf0_model.prediction_type() == PredictionType.PROBABILISTIC:
                 lf0_cond = lf0[0]
@@ -604,10 +610,7 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             vuv = self.vuv_model(vuv_inp, lengths, y_vuv)
 
         if is_inference:
-            if self.lf0_model.prediction_type() == PredictionType.PROBABILISTIC:
-                lf0_ = lf0[0]
-            else:
-                lf0_ = lf0
+            lf0_ = lf0_cond
             if self.bap_model.prediction_type() == PredictionType.PROBABILISTIC:
                 bap_ = bap[0]
             else:
@@ -626,15 +629,61 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             return (mgc, lf0, vuv, bap), lf0_residual
 
     def inference(
-        self, x: torch.Tensor, lengths: Lengths | None = None
+        self,
+        x: torch.Tensor,
+        lengths: Lengths | None = None,
+        lf0: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        """Inference.
+
+        Args:
+            x (torch.Tensor): Input features (B, T, in_dim).
+            lengths (Lengths): Lengths of the input features.
+            lf0 (torch.Tensor | None): External continuous log-F0 (B, T) or
+                (B, T, 1), **normalized** in the same way as the model output
+                (``(log_f0 - out_lf0_mean) / out_lf0_scale`` of the output
+                scaler). If given, the lf0 model is skipped and MGC / BAP / V/UV
+                are predicted from it; it is also returned as the lf0 stream.
+                Unvoiced frames must hold interpolated (non-zero) values.
+                ``None`` (default): predicted by the lf0 model.
+
+        Returns:
+            Same as ``forward`` in the inference mode.
+        """
+        model_kwargs = None
+        if lf0 is not None:
+            lf0 = lf0.unsqueeze(-1) if lf0.dim() == 2 else lf0
+            if lf0.shape[:2] != x.shape[:2] or lf0.shape[-1] != 1:
+                raise ValueError(
+                    f"lf0 shape {tuple(lf0.shape)} does not match input {tuple(x.shape)}"
+                )
+            model_kwargs = {"lf0": lf0.to(x)}
         return pad_inference(
             model=self,
             x=x,
             lengths=lengths,
             reduction_factor=self.reduction_factor,
             mdn=True,
+            model_kwargs=model_kwargs,
         )
+
+    @torch.no_grad()
+    def inference_lf0(
+        self, x: torch.Tensor, lengths: Lengths | None = None
+    ) -> torch.Tensor:
+        """Predict only the continuous log-F0 (B, T, 1), normalized like the output.
+
+        The lf0 model sees the same (padded) input as in ``inference``.
+        """
+        self._set_lf0_params()
+        assert lengths is not None
+        pad = (-int(max(lengths))) % self.reduction_factor
+        x_pad = torch.nn.functional.pad(x, (0, 0, 0, pad), mode="replicate")
+        lengths_pad = [int(n) + pad for n in lengths] if pad else lengths
+        lf0 = self.lf0_model.inference(x_pad, lengths_pad)
+        if self.lf0_model.prediction_type() == PredictionType.PROBABILISTIC:
+            lf0 = lf0[0]
+        return lf0[:, : x.shape[1]]
 
 
 class MultistreamSeparateF0MelModel(BaseModel):

@@ -121,6 +121,7 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
         trajectory_smoothing_cutoff=acoustic.trajectory_smoothing_cutoff,
         trajectory_smoothing_f0=acoustic.trajectory_smoothing_f0,
         trajectory_smoothing_cutoff_f0=acoustic.trajectory_smoothing_cutoff_f0,
+        rest_lf0_transition_ms=float(acoustic.get("rest_lf0_transition_ms", 0)),
         correct_vuv=acoustic.correct_vuv,
         correct_f0=acoustic.correct_f0,
         res_type=acoustic.res_type,
@@ -229,6 +230,9 @@ def my_app(config: DictConfig) -> None:
             trajectory_smoothing_cutoff=config.acoustic.trajectory_smoothing_cutoff,
             trajectory_smoothing_f0=config.acoustic.trajectory_smoothing_f0,
             trajectory_smoothing_cutoff_f0=config.acoustic.trajectory_smoothing_cutoff_f0,
+            rest_lf0_transition_ms=float(
+                config.acoustic.get("rest_lf0_transition_ms", 0)
+            ),
             correct_vuv=config.acoustic.correct_vuv,
             correct_f0=config.acoustic.correct_f0,
             dynamic_features_flags=config.acoustic.dynamic_features_flags,
@@ -251,6 +255,9 @@ def my_app(config: DictConfig) -> None:
             d4c_threshold=config.acoustic.d4c_threshold,
             trajectory_smoothing_f0=config.acoustic.trajectory_smoothing_f0,
             trajectory_smoothing_cutoff_f0=config.acoustic.trajectory_smoothing_cutoff_f0,
+            rest_lf0_transition_ms=float(
+                config.acoustic.get("rest_lf0_transition_ms", 0)
+            ),
             correct_vuv=config.acoustic.correct_vuv,
             correct_f0=config.acoustic.correct_f0,
             res_type=config.acoustic.res_type,

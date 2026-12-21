@@ -51,6 +51,10 @@ trajectory_smoothing_cutoff: 50
 # Special handling for F0 smoothing
 trajectory_smoothing_f0: true
 trajectory_smoothing_cutoff_f0: 20
+# Rest frames without F0 are filled with the score F0 after the smoothing above,
+# which leaves steps at their edges. > 0 (ms, e.g. 50): the filled F0 starts / ends
+# at the neighbouring F0 and moves to the score F0 within this time. 0: off.
+rest_lf0_transition_ms: 0
 
 # Correct V/UV based on the musical score (applied before LLSM analysis).
 correct_vuv: true

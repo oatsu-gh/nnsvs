@@ -173,6 +173,43 @@ def _correct_vuv_by_score(
     return f0 * np.sign(mask)
 
 
+def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Runs ``[s, e)`` of True."""
+    d = np.diff(np.r_[0, mask.astype(np.int8), 0])
+    return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True))
+
+
+def _smooth_rest_lf0_edges(
+    lf0: np.ndarray, filled: np.ndarray, num_frames: int
+) -> np.ndarray:
+    """Remove the steps at the edges of score-filled rest runs of continuous log-F0.
+
+    In each run of ``filled`` frames, the offset between the neighbouring frame
+    (outside the run) and the score F0 decays to 0 over ``num_frames`` with a
+    raised-cosine window, so that the run starts / ends at the neighbouring
+    value and reaches the score F0 ``num_frames`` frames inside. Runs shorter than ``2 * num_frames``
+    with neighbours on both sides are linearly interpolated between them.
+    Frames outside ``filled`` are not changed.
+    """
+    out = lf0.copy()
+    n = len(lf0)
+    for s, e in _runs(filled):
+        left = lf0[s - 1] if s > 0 else None
+        right = lf0[e] if e < n else None
+        length = e - s
+        if left is not None and right is not None and length < 2 * num_frames:
+            w = np.arange(1, length + 1) / (length + 1)
+            out[s:e] = (1 - w) * left + w * right
+            continue
+        k = np.arange(length)
+        decay = 0.5 * (1 + np.cos(np.pi * np.minimum(k, num_frames) / num_frames))
+        if left is not None:
+            out[s:e] += (left - lf0[s]) * decay
+        if right is not None:
+            out[s:e] += (right - lf0[e - 1]) * decay[::-1]
+    return out
+
+
 def _continuous_lf0(
     lf0: np.ndarray,
     f0: np.ndarray,
@@ -181,7 +218,15 @@ def _continuous_lf0(
     sr_f0: int,
     trajectory_smoothing_f0: bool,
     trajectory_smoothing_cutoff_f0: float,
+    rest_lf0_transition_ms: float = 0,
 ) -> np.ndarray:
+    """Continuous log-F0 (T, 1) of the target features.
+
+    Unvoiced frames are interpolated and low-pass filtered; frames of rests where
+    no F0 is detected are then filled with the score F0. ``rest_lf0_transition_ms``
+    > 0 removes the steps at the edges of the filled runs by
+    :func:`_smooth_rest_lf0_edges` (0: off, as before).
+    """
     # F0 -> continuous F0
     lf0 = interp1d(lf0, kind="slinear")
 
@@ -203,6 +248,9 @@ def _continuous_lf0(
         clf0_score = clf0_score[: len(f0)]
     ind = (mask + f0.reshape(-1)) <= 0
     lf0[ind, 0] = clf0_score[ind]
+    if rest_lf0_transition_ms > 0:
+        num_frames = max(1, round(rest_lf0_transition_ms * sr_f0 / 1000))
+        lf0[:, 0] = _smooth_rest_lf0_edges(lf0[:, 0], ind, num_frames)
     return lf0
 
 
@@ -344,6 +392,7 @@ class WORLDAcousticSource(FileDataSource):
         trajectory_smoothing_cutoff: float = 50,
         trajectory_smoothing_f0: bool = True,
         trajectory_smoothing_cutoff_f0: float = 20,
+        rest_lf0_transition_ms: float = 0,
         correct_vuv: bool = False,
         correct_f0: bool = False,
         dynamic_features_flags: list[bool] | None = None,
@@ -374,6 +423,8 @@ class WORLDAcousticSource(FileDataSource):
         self.trajectory_smoothing_cutoff = trajectory_smoothing_cutoff
         self.trajectory_smoothing_f0 = trajectory_smoothing_f0
         self.trajectory_smoothing_cutoff_f0 = trajectory_smoothing_cutoff_f0
+        # > 0: remove the steps at the edges of score-filled rest F0 (see _continuous_lf0)
+        self.rest_lf0_transition_ms = rest_lf0_transition_ms
         self.correct_vuv = correct_vuv
         self.correct_f0 = correct_f0
         self.use_world_codec = use_world_codec
@@ -472,6 +523,7 @@ class WORLDAcousticSource(FileDataSource):
             sr_f0,
             self.trajectory_smoothing_f0,
             self.trajectory_smoothing_cutoff_f0,
+            self.rest_lf0_transition_ms,
         )
 
         # Vibrato parameter extraction
@@ -651,6 +703,7 @@ class MelF0AcousticSource(FileDataSource):
         d4c_threshold: float = 0.85,
         trajectory_smoothing_f0: bool = True,
         trajectory_smoothing_cutoff_f0: float = 20,
+        rest_lf0_transition_ms: float = 0,
         correct_vuv: bool = False,
         correct_f0: bool = False,
         res_type: str = "scipy",
@@ -679,6 +732,8 @@ class MelF0AcousticSource(FileDataSource):
         self.d4c_threshold = d4c_threshold
         self.trajectory_smoothing_f0 = trajectory_smoothing_f0
         self.trajectory_smoothing_cutoff_f0 = trajectory_smoothing_cutoff_f0
+        # > 0: remove the steps at the edges of score-filled rest F0 (see _continuous_lf0)
+        self.rest_lf0_transition_ms = rest_lf0_transition_ms
         self.correct_vuv = correct_vuv
         self.correct_f0 = correct_f0
         self.res_type = res_type
@@ -782,6 +837,7 @@ class MelF0AcousticSource(FileDataSource):
             sr_f0,
             self.trajectory_smoothing_f0,
             self.trajectory_smoothing_cutoff_f0,
+            self.rest_lf0_transition_ms,
         )
 
         # Mel-spectrogram
@@ -841,6 +897,7 @@ class LLSMAcousticSource(FileDataSource):
         trajectory_smoothing_cutoff: float = 50,
         trajectory_smoothing_f0: bool = True,
         trajectory_smoothing_cutoff_f0: float = 20,
+        rest_lf0_transition_ms: float = 0,
         correct_vuv: bool = False,
         correct_f0: bool = False,
         res_type: str = "scipy",
@@ -874,6 +931,8 @@ class LLSMAcousticSource(FileDataSource):
         self.trajectory_smoothing_cutoff = trajectory_smoothing_cutoff
         self.trajectory_smoothing_f0 = trajectory_smoothing_f0
         self.trajectory_smoothing_cutoff_f0 = trajectory_smoothing_cutoff_f0
+        # > 0: remove the steps at the edges of score-filled rest F0 (see _continuous_lf0)
+        self.rest_lf0_transition_ms = rest_lf0_transition_ms
         self.correct_vuv = correct_vuv
         self.correct_f0 = correct_f0
         self.res_type = res_type
@@ -1065,6 +1124,7 @@ class LLSMAcousticSource(FileDataSource):
             sr_f0,
             self.trajectory_smoothing_f0,
             self.trajectory_smoothing_cutoff_f0,
+            self.rest_lf0_transition_ms,
         )
 
         # NOTE: analyze with the target (smoothed) F0 so that hmc / phase / nhar

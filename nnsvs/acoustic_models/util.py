@@ -67,7 +67,14 @@ def pad_inference(
     mode: str = "replicate",
     y: torch.Tensor | None = None,
     mdn: bool = False,
+    model_kwargs: dict[str, torch.Tensor] | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    """Run ``model(x, lengths, y)`` with the time axis padded to a multiple of
+    ``reduction_factor`` and trim the outputs.
+
+    ``model_kwargs`` are extra (B, T, D) tensors passed to the model as keyword
+    arguments, padded in the same way as ``x``.
+    """
     assert lengths is not None
     mod = int(max(lengths)) % reduction_factor
     pad = (reduction_factor - mod) % reduction_factor
@@ -77,6 +84,10 @@ def pad_inference(
     if pad != 0:
         x_pad = F.pad(x, (0, 0, 0, pad), mode=mode)
         y_pad = F.pad(y, (0, 0, 0, pad), mode=mode) if y is not None else None
+        model_kwargs = {
+            k: F.pad(v, (0, 0, 0, pad), mode=mode)
+            for k, v in (model_kwargs or {}).items()
+        }
         if isinstance(lengths, torch.Tensor):
             lengths = lengths.clone()
         else:
@@ -85,7 +96,7 @@ def pad_inference(
     else:
         x_pad = x
         y_pad = y if y is not None else None
-    out = model(x_pad, lengths, y_pad)
+    out = model(x_pad, lengths, y_pad, **(model_kwargs or {}))
     # Residual F0 prediction: (out, lf0)
     if mdn:
         assert isinstance(out, tuple) and len(out) == 2

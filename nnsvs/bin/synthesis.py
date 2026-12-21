@@ -226,6 +226,7 @@ def my_app(config: DictConfig) -> None:
             vibrato_scale=1.0,
             force_fix_vuv=config.synthesis.force_fix_vuv,
             src_smoothing_cutoff=_src_smoothing_cutoff(config.synthesis),
+            vuv_guard=bool(config.synthesis.get("vuv_guard", False)),
         )
 
         # Generate waveform by vocoder

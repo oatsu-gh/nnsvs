@@ -19,6 +19,7 @@ from nnsvs.gen import (
     postprocess_waveform,
     predict_acoustic,
     predict_duration,
+    predict_lf0,
     predict_timelag,
     predict_waveform,
 )
@@ -537,14 +538,64 @@ Acoustic model: {acoustic_str}
         )
         return duration_modified_labels
 
-    def predict_acoustic(
+    def _acoustic_kwargs(self) -> dict:
+        """Common keyword arguments of ``predict_acoustic`` / ``predict_lf0``."""
+        return {
+            "device": self.device,
+            "acoustic_model": self.acoustic_model,
+            "acoustic_config": self.acoustic_config,
+            "acoustic_in_scaler": self.acoustic_in_scaler,
+            "acoustic_out_scaler": self.acoustic_out_scaler,
+            "binary_dict": self.binary_dict,
+            "numeric_dict": self.numeric_dict,
+            "subphone_features": self.acoustic_config.get(
+                "subphone_features", "coarse_coding"
+            ),
+            "pitch_indices": self.pitch_indices,
+            "log_f0_conditioning": self.config.log_f0_conditioning,
+            "force_clip_input_features": self.acoustic_config.get(
+                "force_clip_input_features", True
+            ),
+            "frame_period": self.config.frame_period,
+        }
+
+    def predict_f0(
         self, duration_modified_labels: hts.HTSLabelFile, f0_shift_in_cent: float = 0
+    ) -> np.ndarray:
+        """Predict only the continuous log-F0 by the lf0 model of the acoustic model.
+
+        Args:
+            duration_modified_labels (nnmnkwii.io.hts.HTSLabelFile): HTS labels.
+            f0_shift_in_cent (float): F0 shift in cent (of the input score).
+
+        Returns:
+            ndarray: Continuous log-F0 (T,), natural log of Hz (not normalized).
+            Unvoiced frames hold interpolated values. Edit it and pass it to
+            ``predict_acoustic(lf0=...)`` to re-render the voice with that F0.
+
+        """
+        return predict_lf0(
+            labels=duration_modified_labels,
+            f0_shift_in_cent=f0_shift_in_cent,
+            **self._acoustic_kwargs(),
+        )
+
+    def predict_acoustic(
+        self,
+        duration_modified_labels: hts.HTSLabelFile,
+        f0_shift_in_cent: float = 0,
+        lf0: np.ndarray | None = None,
     ) -> np.ndarray:
         """Predict acoustic features from HTS labels
 
         Args:
             duration_modified_labels (nnmnkwii.io.hts.HTSLabelFile): HTS labels.
             f0_shift_in_cent (float): F0 shift in cent.
+            lf0 (ndarray | None): External continuous log-F0 (T,), natural log of
+                Hz (not normalized, the same unit as ``predict_f0``). If given,
+                the lf0 model is skipped and the other streams are predicted
+                from it. ``f0_shift_in_cent`` is not applied to it. None
+                (default): predicted by the model.
 
         Returns:
             ndarray: Predicted acoustic features.
@@ -552,24 +603,10 @@ Acoustic model: {acoustic_str}
         """
         start_time = time.time()
         acoustic_features = predict_acoustic(
-            device=self.device,
             labels=duration_modified_labels,
-            acoustic_model=self.acoustic_model,
-            acoustic_config=self.acoustic_config,
-            acoustic_in_scaler=self.acoustic_in_scaler,
-            acoustic_out_scaler=self.acoustic_out_scaler,
-            binary_dict=self.binary_dict,
-            numeric_dict=self.numeric_dict,
-            subphone_features=self.acoustic_config.get(
-                "subphone_features", "coarse_coding"
-            ),
-            pitch_indices=self.pitch_indices,
-            log_f0_conditioning=self.config.log_f0_conditioning,
-            force_clip_input_features=self.acoustic_config.get(
-                "force_clip_input_features", True
-            ),
-            frame_period=self.config.frame_period,
             f0_shift_in_cent=f0_shift_in_cent,
+            lf0=lf0,
+            **self._acoustic_kwargs(),
         )
         self.logger.info(
             f"Elapsed time for acoustic feature prediction: {time.time() - start_time:.3f} sec"
@@ -594,6 +631,8 @@ Acoustic model: {acoustic_str}
         fill_silence_to_rest: bool = False,
         f0_shift_in_cent: float = 0,
         src_smoothing_cutoff: float | None = None,
+        vuv_guard: bool | None = None,
+        vuv_override: np.ndarray | None = None,
     ) -> tuple[np.ndarray, ...]:
         """Post-process acoustic features
 
@@ -624,11 +663,19 @@ Acoustic model: {acoustic_str}
                 the llsm src stream. None uses ``src_smoothing_cutoff`` of the
                 model's config.yaml (disabled if absent). 0 or a negative value
                 disables it explicitly. Only for llsm.
+            vuv_guard (bool | None): Fix V/UV in the centre of phonemes by
+                phoneme rules (``nnsvs.gen.guard_vuv_by_phone``). None uses
+                ``vuv_guard`` of the model's config.yaml (False if absent).
+            vuv_override (ndarray | None): V/UV given from outside (T,): 1 / 0
+                sets V / UV, NaN keeps the prediction. Applied after
+                ``force_fix_vuv`` and ``vuv_guard``.
 
         Returns:
             tuple: Post-processed multi-stream acoustic features.
 
         """
+        if vuv_guard is None:
+            vuv_guard = bool(self.config.get("vuv_guard", False))
         if src_smoothing_cutoff is None:
             src_smoothing_cutoff = self.config.get("src_smoothing_cutoff")
         if src_smoothing_cutoff is not None and src_smoothing_cutoff <= 0:
@@ -659,6 +706,8 @@ Acoustic model: {acoustic_str}
             force_fix_vuv=force_fix_vuv,
             fill_silence_to_rest=fill_silence_to_rest,
             src_smoothing_cutoff=src_smoothing_cutoff,
+            vuv_guard=vuv_guard,
+            vuv_override=vuv_override,
         )
         self.logger.info(
             f"Elapsed time for acoustic post-processing: {time.time() - start_time:.3f} sec"
@@ -787,6 +836,7 @@ WORLD is only supported for waveform generation"""
         target_loudness: float = -20,
         segmented_synthesis: bool = False,
         src_smoothing_cutoff: float | None = None,
+        vuv_guard: bool | None = None,
     ) -> tuple[np.ndarray, int]:
         """Synthesize waveform from HTS labels.
 
@@ -807,6 +857,8 @@ WORLD is only supported for waveform generation"""
             fill_silence_to_rest (bool): Fill silence to rest frames.
             src_smoothing_cutoff (float | None): Cutoff (Hz) for low-pass filtering the llsm src stream. None uses the model
                 config's ``src_smoothing_cutoff`` (disabled if absent); 0 or negative disables it.
+            vuv_guard (bool | None): Fix V/UV in the centre of phonemes by phoneme
+                rules. None uses the model config's ``vuv_guard`` (False if absent).
             dtype (np.dtype): Data type of the output waveform.
             peak_norm (bool): Whether to normalize the waveform by peak value.
             loudness_norm (bool): Whether to normalize the waveform by loudness.
@@ -876,6 +928,7 @@ WORLD is only supported for waveform generation"""
                 force_fix_vuv=force_fix_vuv,
                 fill_silence_to_rest=fill_silence_to_rest,
                 src_smoothing_cutoff=src_smoothing_cutoff,
+                vuv_guard=vuv_guard,
                 f0_shift_in_cent=-style_shift * 100,
             )
 
