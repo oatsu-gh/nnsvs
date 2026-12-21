@@ -1001,6 +1001,65 @@ def apply_vuv(
     return np.where(voiced, f0, 0.0)
 
 
+def _vowel_holes(
+    voiced: np.ndarray, phones: np.ndarray, max_frames: int
+) -> list[tuple[int, int]]:
+    """Unvoiced runs of <= ``max_frames`` between voiced frames, inside voiced
+    phonemes (vowels and voiced consonants) and touching a vowel."""
+    g = phone_group(phones)
+    vowel, allowed = g["vowel"], g["vowel"] | g["voiced_consonant"]
+    edges = np.flatnonzero(np.diff(np.r_[0, ~voiced, 0])).reshape(-1, 2)
+    return [
+        (int(s), int(e))
+        for s, e in edges
+        if s > 0
+        and e < len(voiced)
+        and e - s <= max_frames
+        and allowed[s:e].all()
+        and vowel[s:e].any()
+    ]
+
+
+def _log_interp(f0: np.ndarray, s: int, e: int) -> np.ndarray:
+    """F0 of frames ``s:e`` log-linearly interpolated from ``f0[s - 1]`` and ``f0[e]``."""
+    a, b = np.log(f0[s - 1]), np.log(f0[e])
+    return np.exp(a + (b - a) * np.arange(1, e - s + 1) / (e - s + 1))
+
+
+def fill_vowel_f0_gaps(
+    f0: np.ndarray, phones: np.ndarray, max_frames: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Interpolate the F0 extractor's dropouts (F0 = 0) inside vowels.
+
+    harvest sometimes drops a loud, steady vowel (e.g. a high /i/) for 100 ms or
+    more; the HNR of those frames, measured with F0 = 0, is then meaningless. Gaps
+    found by ``_vowel_holes`` are log-linearly interpolated; the caller re-measures
+    the HNR there with the filled F0. Returns ``(f0, gap mask)``.
+    """
+    f0 = np.asarray(f0, np.float64).copy()
+    mask = np.zeros(len(f0), bool)
+    for s, e in _vowel_holes(f0 > 0, phones, max_frames):
+        f0[s:e] = _log_interp(f0, s, e)
+        mask[s:e] = True
+    return f0, mask
+
+
+def fill_vowel_vuv_holes(
+    f0: np.ndarray, f0_cand: np.ndarray, phones: np.ndarray, max_frames: int
+) -> tuple[np.ndarray, int]:
+    """Voice short unvoiced holes inside vowels (HNR dips at fast transitions).
+
+    Holes found by ``_vowel_holes`` take ``f0_cand`` (F0 before the V/UV decision)
+    or, where it is 0, the log-linear interpolation. Returns ``(f0, frames)``.
+    """
+    f0 = np.asarray(f0, np.float64).copy()
+    count = 0
+    for s, e in _vowel_holes(f0 > 0, phones, max_frames):
+        f0[s:e] = np.where(f0_cand[s:e] > 0, f0_cand[s:e], _log_interp(f0, s, e))
+        count += e - s
+    return f0, count
+
+
 def fit_vuv_threshold(
     hnr: np.ndarray,
     voiced: np.ndarray,

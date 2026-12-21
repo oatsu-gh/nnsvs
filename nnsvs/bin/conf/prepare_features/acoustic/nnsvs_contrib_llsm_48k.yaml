@@ -81,3 +81,9 @@ llsm_fit_json: dump/llsm_fit.json
 # deviation (cent). Other frames are not changed.
 f0_outlier_win: 7
 f0_outlier_cent: 100
+
+# Vowel V/UV repair (frames, 0: off). gap: F0 dropouts (F0 = 0) of the F0 extractor
+# inside vowels are log-linearly interpolated and judged by the HNR re-measured with
+# that F0. hole: unvoiced holes inside vowels (HNR dips at fast transitions) are voiced.
+vuv_vowel_gap_frames: 0
+vuv_vowel_hole_frames: 0

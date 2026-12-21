@@ -161,3 +161,29 @@ def test_fit_vuv_params_method_alias() -> None:
     assert new["vuv_hnr_threshold"] == old["vuv_hnr_threshold"]
     th = new["vuv_hnr_threshold"]
     assert isinstance(th, float) and 5 <= th <= 10
+
+
+def test_vowel_holes_filled_only_inside_voiced_phones() -> None:
+    ph = np.array(["s"] * 3 + ["a"] * 10 + ["m"] * 3 + ["i"] * 6 + ["pau"] * 3)
+    f0 = np.full(len(ph), 200.0)
+    f0[:3] = 0  # unvoiced consonant: no voiced neighbour on the left, kept
+    f0[6:8] = 0  # 2-frame hole in /a/: filled
+    f0[13:15] = 0  # hole in /m/ only (no vowel): kept
+    f0[-3:] = 0  # pau: kept
+    cand = f0.copy()
+    cand[6] = 210.0
+    out, n = llsm.fill_vowel_vuv_holes(f0, cand, ph, 3)
+    assert n == 2 and out[6] == 210.0 and np.isclose(out[7], 200.0)
+    assert (out[:3] == 0).all() and (out[13:15] == 0).all() and (out[-3:] == 0).all()
+    # longer than max_frames: kept
+    out, n = llsm.fill_vowel_vuv_holes(f0, cand, ph, 1)
+    assert n == 0 and np.array_equal(out, f0)
+
+
+def test_vowel_f0_gaps_log_interpolated() -> None:
+    ph = np.array(["a"] * 10)
+    f0 = np.r_[100.0, np.zeros(8), 400.0]
+    out, gap = llsm.fill_vowel_f0_gaps(f0, ph, 8)
+    assert gap.sum() == 8 and np.allclose(np.diff(np.log2(out)), 2 / 9)
+    out, gap = llsm.fill_vowel_f0_gaps(f0, ph, 7)
+    assert not gap.any() and np.array_equal(out, f0)

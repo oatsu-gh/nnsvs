@@ -850,6 +850,8 @@ class LLSMAcousticSource(FileDataSource):
         f0_outlier_win: int = 0,
         f0_outlier_cent: float = 100.0,
         cache_dir: str | Path | None = None,
+        vuv_vowel_gap_frames: int = 0,
+        vuv_vowel_hole_frames: int = 0,
     ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
@@ -881,6 +883,11 @@ class LLSMAcousticSource(FileDataSource):
         self.f0_range_margin = f0_range_margin
         self.f0_outlier_win = f0_outlier_win
         self.f0_outlier_cent = f0_outlier_cent
+        # vowel V/UV repair (0: off): F0 extractor dropouts in vowels of <= gap frames
+        # are interpolated and judged by the HNR re-measured with that F0; unvoiced
+        # holes of <= hole frames in vowels are voiced (see nnsvs.llsm)
+        self.vuv_vowel_gap_frames = vuv_vowel_gap_frames
+        self.vuv_vowel_hole_frames = vuv_vowel_hole_frames
 
     def collect_files(self) -> tuple[list[str], list[str]]:
         wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
@@ -1009,15 +1016,26 @@ class LLSMAcousticSource(FileDataSource):
             f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=20)
             f0 = f0 * compute_f0_correction_ratio(f0_smooth, f0_score)
 
+        phones = llsm.phones_per_frame(labels, len(f0), self.frame_period)
+        gap = None
+        if self.vuv_vowel_gap_frames > 0:
+            f0, gap = llsm.fill_vowel_f0_gaps(f0, phones, self.vuv_vowel_gap_frames)
         f0_harvest = f0
         f0 = llsm.refine_f0(x, f0, fs, self.frame_period)
+        f0_cand = f0
         if self.vuv_hnr_threshold is not None:
-            phones = llsm.phones_per_frame(labels, len(f0), self.frame_period)
             if cache is None:
                 hnr = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
             else:
                 hnr = _fit_length(cache["hnr"], len(f0), -np.inf)
+                if gap is not None and gap.any():
+                    h = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
+                    hnr[gap] = _fit_length(h, len(f0), -np.inf)[gap]
             f0 = llsm.apply_vuv(f0, hnr, self.vuv_hnr_threshold, phones)
+        if self.vuv_vowel_hole_frames > 0:
+            f0, _ = llsm.fill_vowel_vuv_holes(
+                f0, f0_cand, phones, self.vuv_vowel_hole_frames
+            )
         n_outlier = 0
         if self.f0_outlier_win > 0:
             f0, n_outlier = llsm.suppress_f0_outliers(

@@ -130,6 +130,8 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
         f0_outlier_win=int(acoustic.get("f0_outlier_win") or 0),
         f0_outlier_cent=float(acoustic.get("f0_outlier_cent", 100.0)),
         cache_dir=None if fitting or not cache_dir else to_absolute_path(cache_dir),
+        vuv_vowel_gap_frames=int(acoustic.get("vuv_vowel_gap_frames") or 0),
+        vuv_vowel_hole_frames=int(acoustic.get("vuv_vowel_hole_frames") or 0),
     )
 
 
