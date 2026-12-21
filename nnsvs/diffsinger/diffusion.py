@@ -8,6 +8,7 @@ from torch import nn
 from tqdm.auto import tqdm
 
 from nnsvs.base import BaseModel, Lengths, PredictionType
+from nnsvs.util import make_non_pad_mask
 
 
 def extract(a: torch.Tensor, t: torch.Tensor, x_shape: tuple[int, ...]) -> torch.Tensor:
@@ -86,9 +87,13 @@ class GaussianDiffusion(BaseModel):
         norm_scale: float = 10,
         pndm_speedup: int | None = None,
         clip_x0: float = 1.0,
+        delta_loss_dims: list[int] | None = None,
+        delta_loss_weight: float = 0.0,
     ) -> None:
         # clip_x0: bound of the x0 estimate at sampling, in the normalized space
         # (features / norm_scale): 1.0 = ±norm_scale std of standardized features
+        # delta_loss_dims / delta_loss_weight: opt-in auxiliary L1 loss on the time
+        # difference of the x0 estimate (see ``_delta_loss``); disabled by default
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -98,6 +103,11 @@ class GaussianDiffusion(BaseModel):
         self.encoder = encoder
         self.norm_scale = norm_scale
         self.clip_x0 = clip_x0
+        self.delta_loss_dims = list(delta_loss_dims) if delta_loss_dims else []
+        self.delta_loss_weight = delta_loss_weight
+        # weighted auxiliary loss of the last training forward (None if disabled);
+        # the trainer adds it to the total loss and resets it
+        self.aux_loss: torch.Tensor | None = None
         if scheduler_params is None:
             if schedule_type == "linear":
                 scheduler_params = {"max_beta": 0.06}
@@ -349,10 +359,49 @@ class GaussianDiffusion(BaseModel):
         x_noisy = self.q_sample(x_start=x, t=t, noise=noise)
         x_recon = self.denoise_fn(x_noisy, t, cond)
 
+        if self.delta_loss_weight > 0 and self.delta_loss_dims:
+            self.aux_loss = self.delta_loss_weight * self._delta_loss(
+                noise, x_recon, t, lengths
+            )
+
         noise = noise.squeeze(1).transpose(1, 2)
         x_recon = x_recon.squeeze(1).transpose(1, 2)
 
         return noise, x_recon
+
+    def _delta_loss(
+        self,
+        noise: torch.Tensor,
+        noise_pred: torch.Tensor,
+        t: torch.Tensor,
+        lengths: Lengths | None,
+    ) -> torch.Tensor:
+        """L1 loss on the frame difference of the x0 estimate (``delta_loss_dims``).
+
+        The x0 estimated from the predicted noise differs from x0 by
+        ``-sqrt(1 / abar - 1) * (noise_pred - noise)``, so the loss is computed from
+        the noise error. The per-sample weight ``sqrt(1 / abar - 1)`` is capped at 1
+        (min-SNR style), i.e. x0-space at high SNR and noise-space at low SNR. The
+        value is in the units of the standardized features (x norm_scale).
+
+        Args:
+            noise, noise_pred: (B, 1, M, T)
+            t: (B,) diffusion steps
+            lengths: valid lengths (B,) or None
+        """
+        dims = self.delta_loss_dims
+        err = (noise_pred - noise)[:, 0, dims, :].float()  # (B, D, T)
+        d = (err[:, :, 1:] - err[:, :, :-1]).abs()
+        w = extract(self.sqrt_recipm1_alphas_cumprod, t, d.shape).clamp(max=1.0)
+        d = d * w * self.norm_scale
+        if lengths is None:
+            return d.mean()
+        # both frames of a difference must be valid
+        if isinstance(lengths, list):
+            lengths = [int(n) for n in lengths]
+        mask = make_non_pad_mask(lengths, maxlen=err.shape[-1])[:, 1:]
+        mask = mask.to(d.device).unsqueeze(1).expand_as(d)
+        return d.masked_select(mask).mean()
 
     def inference(
         self, cond: torch.Tensor, lengths: Lengths | None = None

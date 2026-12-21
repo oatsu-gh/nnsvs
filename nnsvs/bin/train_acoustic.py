@@ -51,6 +51,17 @@ from nnsvs.util import (
 )
 
 
+def pop_aux_losses(model: nn.Module) -> torch.Tensor | None:
+    """Sum and reset the auxiliary losses (``aux_loss``) set by submodules in forward."""
+    total = None
+    for m in model.modules():
+        aux = getattr(m, "aux_loss", None)
+        if aux is not None:
+            total = aux if total is None else total + aux
+            setattr(m, "aux_loss", None)  # noqa: B010  # Module has no declared attribute
+    return total
+
+
 def train_step(
     logger: logging.Logger,
     model: Model,
@@ -218,6 +229,10 @@ def train_step(
         loss_pitch = torch.tensor(0.0).to(in_feats.device)
 
     loss = loss_feats + pitch_reg_weight * loss_pitch
+    loss_aux = pop_aux_losses(model)
+    if loss_aux is not None:
+        loss = loss + loss_aux
+        log_metrics["Loss_Aux"] = loss_aux.item()
     if not train:
         with torch.no_grad():
             if prediction_type == PredictionType.MULTISTREAM_HYBRID:

@@ -2,9 +2,10 @@ from typing import Any
 
 import pytest
 import torch
+from torch import nn
 
 from nnsvs.acoustic_models import NPSSMDNMultistreamParametricModel
-from nnsvs.base import PredictionType
+from nnsvs.base import Lengths, PredictionType
 from nnsvs.diffsinger import DiffusionResF0
 from nnsvs.diffsinger.denoiser import DiffNet
 from nnsvs.diffsinger.diffusion import GaussianDiffusion
@@ -272,3 +273,107 @@ def test_grouped_diffusion(regress_first: bool) -> None:
         GroupedDiffusion(
             20, 10, [[[0, 5]], [[4, 10]]], [fn(5), fn(6)], model.encoder, 16
         )
+
+
+def _small_diffusion(
+    delta_loss_dims: list[int] | None = None, delta_loss_weight: float = 0.0
+) -> GaussianDiffusion:
+    denoiser = DiffNet(
+        in_dim=6,
+        encoder_hidden_dim=8,
+        residual_layers=2,
+        residual_channels=4,
+        dilation_cycle_length=2,
+    )
+    return GaussianDiffusion(
+        in_dim=8,
+        out_dim=6,
+        denoise_fn=denoiser,
+        K_step=10,
+        delta_loss_dims=delta_loss_dims,
+        delta_loss_weight=delta_loss_weight,
+    )
+
+
+def test_diffusion_delta_loss_disabled_by_default() -> None:
+    model = _small_diffusion()
+    init_seed(0)
+    model(torch.rand(2, 20, 8), torch.tensor([20, 15]), torch.rand(2, 20, 6))
+    assert model.aux_loss is None
+
+
+def test_diffusion_delta_loss() -> None:
+    model = _small_diffusion(delta_loss_dims=[0, 1], delta_loss_weight=0.5)
+    B, T = 2, 20
+    lengths = torch.tensor([T, 12])
+    noise = torch.randn(B, 1, 6, T)
+    t = torch.tensor([0, 9])
+    # error only in the padded part of the second item and in a dim outside
+    pred = noise.clone()
+    pred[1, 0, 0, 13:] += 1.0
+    pred[:, 0, 3] += 1.0
+    assert model._delta_loss(noise, pred, t, lengths) == 0
+    # a step of size 1 at frame 5 of dim 0 of the first item (t = 0)
+    pred = noise.clone()
+    pred[0, 0, 0, 5:] += 1.0
+    w = model.sqrt_recipm1_alphas_cumprod[0].clamp(max=1.0)
+    n_valid = 2 * ((T - 1) + (12 - 1))
+    expected = w * model.norm_scale / n_valid
+    assert torch.allclose(model._delta_loss(noise, pred, t, lengths), expected)
+
+    # training forward sets the weighted loss; it reaches the gradients
+    x, y = torch.rand(B, T, 8), torch.rand(B, T, 6)
+    init_seed(0)
+    model(x, lengths, y)
+    assert model.aux_loss is not None and model.aux_loss.requires_grad
+
+
+def test_train_step_adds_aux_loss() -> None:
+    from nnsvs.bin.train_acoustic import pop_aux_losses
+
+    model = nn.ModuleList(
+        [_small_diffusion(delta_loss_dims=[0], delta_loss_weight=1.0) for _ in range(2)]
+    )
+    assert pop_aux_losses(model) is None
+    model[0].aux_loss = torch.tensor(1.5)
+    model[1].aux_loss = torch.tensor(2.0)
+    assert pop_aux_losses(model) == 3.5
+    assert all(m.aux_loss is None for m in model)
+
+
+def test_train_step_total_loss_includes_aux() -> None:
+    import logging
+
+    from omegaconf import OmegaConf
+
+    from nnsvs.bin import train_acoustic
+    from nnsvs.util import PyTorchStandardScaler
+
+    class _WithAux(FFN):
+        def forward(
+            self,
+            x: torch.Tensor,
+            lengths: Lengths | None = None,
+            y: torch.Tensor | None = None,
+        ) -> torch.Tensor:
+            self.aux_loss = torch.tensor(10.0)
+            return super().forward(x, lengths, y)
+
+    model = _WithAux(2, 4, 5)
+    args = (
+        logging.getLogger("test_aux"),
+        model,
+        OmegaConf.create({"stream_sizes": [5]}),
+        OmegaConf.create({"clip_norm": 1.0}),
+        torch.optim.SGD(model.parameters(), lr=0.0),
+        None,
+        True,
+        torch.randn(1, 5, 2),
+        torch.randn(1, 5, 5),
+        torch.tensor([5]),
+        PyTorchStandardScaler(torch.zeros(5), torch.ones(5)),
+    )
+    loss, metrics = train_acoustic.train_step(*args)
+    assert metrics["Loss_Aux"] == 10.0
+    assert torch.isclose(loss, torch.tensor(metrics["Loss_Feats"]) + 10.0)
+    assert model.aux_loss is None
