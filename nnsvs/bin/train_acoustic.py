@@ -346,6 +346,12 @@ def train_loop(
     # NOTE: patience should be larger than the step_size of StepLR
     early_stopping = EarlyStopping.from_config(config.train)
     should_stop = False
+    # Opt-in: release the cached GPU memory after the synthesis for tensorboard and at
+    # the end of each phase. On WSL a GPU memory full of cached blocks (left by the
+    # synthesis or the dev phase) slows the following training steps by several times.
+    empty_cuda_cache = bool(config.train.get("empty_cuda_cache", False)) and (
+        torch.cuda.is_available()
+    )
 
     in_lf0_idx = config.data.in_lf0_idx
     in_rest_idx = config.data.in_rest_idx
@@ -457,6 +463,8 @@ def train_loop(
                         feature_type=config.data.get("feature_type", "world"),
                     )
                     evaluated = True
+                    if empty_cuda_cache:
+                        torch.cuda.empty_cache()
 
                 loss, log_metrics = train_step(
                     logger=logger,
@@ -490,6 +498,8 @@ def train_loop(
                     except KeyError:
                         running_metrics[k] = float(v)
 
+            if empty_cuda_cache:
+                torch.cuda.empty_cache()
             ave_loss = running_loss / len(data_loaders[phase])
             logger.info("[%s] [Epoch %s]: loss %s", phase, epoch, ave_loss)
             if writer is not None:
