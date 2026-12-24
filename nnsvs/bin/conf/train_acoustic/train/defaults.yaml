@@ -15,6 +15,16 @@ pretrained_vocoder_checkpoint: null
 max_train_steps: -1
 nepochs: 50
 checkpoint_epoch_interval: 20
+# overrides checkpoint_epoch_interval: save every N steps (rounded to epochs)
+checkpoint_step_interval: null
+
+# Schedule-free optimizers train with other weights than the saved (averaged) ones, so
+# the batch norm statistics do not match them. If > 0, recompute the statistics with the
+# averaged weights before each dev phase on this many mini-batches (recommended: 10).
+bn_recalibration_batches: 0
+# Fix the random draws (diffusion step and noise) of the dev phase, so that the dev
+# losses are comparable between epochs. null: different draws in every epoch.
+dev_seed: null
 
 # mse (mean squared error; l2 loss) or mae (mean absolute error; l1 loss)
 # NOTE: no effect for MDN models
