@@ -585,7 +585,7 @@ Acoustic model: {acoustic_str}
         self,
         duration_modified_labels: hts.HTSLabelFile,
         acoustic_features: np.ndarray,
-        post_filter_type: str = "gv",
+        post_filter_type: str | None = None,
         trajectory_smoothing: bool = True,
         trajectory_smoothing_cutoff: float = 50,
         trajectory_smoothing_cutoff_f0: float = 20,
@@ -608,9 +608,9 @@ Acoustic model: {acoustic_str}
         Args:
             duration_modified_labels (nnmnkwii.io.hts.HTSLabelFile): HTS labels.
             acoustic_features (ndarray): Predicted acoustic features.
-            post_filter_type (str): Post-filter type.
-                One of ``gv``, ``merlin`` or ``nnsvs``. Recommended to use ``gv``
-                for general purpose.
+            post_filter_type (str | None): Post-filter type.
+                One of ``gv``, ``merlin``, ``nnsvs`` or ``none``. None uses
+                ``post_filter_type`` of the model's config.yaml (``gv`` if absent).
             trajectory_smoothing (bool): Whether to apply trajectory smoothing.
             trajectory_smoothing_cutoff (float): Cutoff frequency for trajectory smoothing
                 of spectral features.
@@ -629,6 +629,8 @@ Acoustic model: {acoustic_str}
             tuple: Post-processed multi-stream acoustic features.
 
         """
+        if post_filter_type is None:
+            post_filter_type = self.config.get("post_filter_type", "gv")
         if src_smoothing_cutoff is None:
             src_smoothing_cutoff = self.config.get("src_smoothing_cutoff")
         if src_smoothing_cutoff is not None and src_smoothing_cutoff <= 0:
@@ -773,7 +775,7 @@ WORLD is only supported for waveform generation"""
         self,
         labels: hts.HTSLabelFile,
         vocoder_type: str = "world",
-        post_filter_type: str = "gv",
+        post_filter_type: str | None = None,
         trajectory_smoothing: bool = True,
         trajectory_smoothing_cutoff: float = 50,
         trajectory_smoothing_cutoff_f0: float = 20,
@@ -795,8 +797,9 @@ WORLD is only supported for waveform generation"""
             vocoder_type (str): Vocoder type. One of ``world``, ``pwg``, ``usfgan``
                 or ``wavehax``. If ``auto`` is specified, the vocoder is
                 automatically selected.
-            post_filter_type (str): Post-filter type. ``merlin``, ``gv`` or ``nnsvs``
-                is supported.
+            post_filter_type (str | None): Post-filter type. ``merlin``, ``gv``, ``nnsvs`` or
+                ``none`` is supported. None uses the model config's ``post_filter_type``
+                (``gv`` if absent).
             trajectory_smoothing (bool): Whether to smooth acoustic feature trajectory.
             trajectory_smoothing_cutoff (int): Cutoff frequency for trajectory smoothing.
             trajectory_smoothing_cutoff_f0 (int): Cutoff frequency for trajectory
@@ -818,6 +821,8 @@ WORLD is only supported for waveform generation"""
         vocoder_type = vocoder_type.lower()
         if vocoder_type not in ["world", "pwg", "usfgan", "wavehax", "llsm", "auto"]:
             raise ValueError(f"Unknown vocoder type: {vocoder_type}")
+        if post_filter_type is None:
+            post_filter_type = self.config.get("post_filter_type", "gv")
         if post_filter_type not in ["merlin", "nnsvs", "gv", "none"]:
             raise ValueError(f"Unknown post-filter type: {post_filter_type}")
 

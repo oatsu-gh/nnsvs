@@ -4,7 +4,8 @@ import random
 import shutil
 import sys
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from glob import glob
 from multiprocessing import Manager
 from os.path import join
@@ -30,7 +31,7 @@ from nnmnkwii import metrics
 from omegaconf import DictConfig, ListConfig, OmegaConf
 from sklearn.preprocessing import MinMaxScaler as SKMinMaxScaler
 from torch import nn
-from torch.amp import GradScaler
+from torch.amp import GradScaler, autocast
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
@@ -610,6 +611,17 @@ def set_epochs_based_on_max_steps_(
         train_config.nepochs = epochs
         logger.info(f"Number of epochs is set based on max_train_steps: {epochs}")
 
+    # Opt-in: checkpoint interval independent of the size of the training data
+    checkpoint_step_interval = train_config.get("checkpoint_step_interval")
+    if checkpoint_step_interval:
+        train_config.checkpoint_epoch_interval = max(
+            1, round(checkpoint_step_interval / steps_per_epoch)
+        )
+        logger.info(
+            "checkpoint_epoch_interval is set based on checkpoint_step_interval: "
+            f"{train_config.checkpoint_epoch_interval}"
+        )
+
     logger.info(f"Number of epochs: {train_config.nepochs}")
     logger.info(f"Number of iterations: {train_config.max_train_steps}")
 
@@ -738,6 +750,66 @@ class EarlyStopping:
         if writer is not None:
             writer.add_scalar("EarlyStopping/stop_epoch", stop_epoch, stop_epoch)
             writer.add_scalar("EarlyStopping/best_epoch", best_epoch, stop_epoch)
+
+
+@contextmanager
+def fixed_rng(seed: int | None, device: torch.device) -> Generator[None]:
+    """Run the block with ``seed`` and restore the RNG states (no-op if None)."""
+    if seed is None:
+        yield
+        return
+    with torch.random.fork_rng([device] if device.type == "cuda" else []):
+        torch.manual_seed(seed)
+        yield
+
+
+@torch.no_grad()
+def recalibrate_batch_norm(
+    model: nn.Module,
+    batches: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+    device: torch.device,
+    use_amp: bool = False,
+) -> int:
+    """Recompute the running statistics of batch norm layers with the current weights.
+
+    Schedule-free optimizers train with the weights y but evaluate and save the averaged
+    weights x, while the running statistics are collected with y. The mismatch grows
+    during the training. Call this with the optimizer in eval mode. The training is not
+    affected: batch norm does not use the running statistics in the train mode, and the
+    RNG states are restored.
+
+    Args:
+        batches: (in_feats, out_feats, lengths) of the training set (teacher forcing)
+
+    Returns:
+        int: number of recomputed layers (0: the model has no batch norm)
+    """
+    layers = [
+        m
+        for m in model.modules()
+        if isinstance(m, nn.modules.batchnorm._BatchNorm) and m.track_running_stats
+    ]
+    if not layers or not batches:
+        return 0
+    old = [(m.momentum, {k: v.clone() for k, v in m.named_buffers()}) for m in layers]
+    model.eval()
+    for m in layers:
+        m.reset_running_stats()
+        m.momentum = None  # cumulative average
+        m.train()
+    with fixed_rng(0, device), autocast("cuda", enabled=use_amp):
+        for in_feats, out_feats, lengths in batches:
+            lengths, indices = torch.sort(lengths, dim=0, descending=True)
+            model(in_feats[indices].to(device), lengths, out_feats[indices].to(device))
+    num_updated = 0
+    for m, (momentum, buffers) in zip(layers, old, strict=True):
+        m.momentum = momentum
+        if m.num_batches_tracked == 0:
+            m.load_state_dict(buffers, strict=False)  # not used in the forward pass
+        else:
+            num_updated += 1
+    model.eval()
+    return num_updated
 
 
 def optimizer_step(optimizer: Optimizer, loss: torch.Tensor) -> None:

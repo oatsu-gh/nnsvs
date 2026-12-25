@@ -33,10 +33,12 @@ from nnsvs.train_util import (
     compute_batch_pitch_regularization_weight,
     compute_distortions,
     eval_model,
+    fixed_rng,
     get_stream_weight,
     get_train_state,
     log_params_from_omegaconf_dict,
     optimizer_step,
+    recalibrate_batch_norm,
     resume_training_state,
     save_checkpoint,
     save_configs,
@@ -345,6 +347,14 @@ def train_loop(
     # streams + pitch_reg_weight * pitch reg. loss), the same value as best_loss.pth.
     # NOTE: patience should be larger than the step_size of StepLR
     early_stopping = EarlyStopping.from_config(config.train)
+    # Opt-in: same random draws (diffusion step t, noise) in every dev phase, so that
+    # the dev losses are comparable between epochs
+    dev_seed = config.train.get("dev_seed")
+    # Opt-in (schedule-free optimizers): recompute the batch norm statistics with the
+    # averaged weights before each dev phase (so also before saving the checkpoints),
+    # on this many mini-batches of the epoch
+    num_bn_batches = int(config.train.get("bn_recalibration_batches", 0) or 0)
+    bn_batches: list = []
     should_stop = False
     # Opt-in: release the cached GPU memory after the synthesis for tensorboard and at
     # the end of each phase. On WSL a GPU memory full of cached blocks (left by the
@@ -409,14 +419,22 @@ def train_loop(
             sampler = samplers[phase]
             if dist.is_initialized() and train and sampler is not None:
                 sampler.set_epoch(epoch)
+            if train:
+                bn_batches = []
+            elif num_bn_batches > 0:
+                recalibrate_batch_norm(
+                    model, bn_batches, device, use_amp=grad_scaler is not None
+                )
             running_loss = 0
             running_metrics = {}
             evaluated = not (
                 epoch % eval_epoch_interval == 0 or epoch in (1, config.train.nepochs)
             )
-            for in_feats, out_feats, lengths in tqdm(
-                data_loaders[phase], desc=f"{phase} iter", leave=False
+            for batch_idx, (in_feats, out_feats, lengths) in enumerate(
+                tqdm(data_loaders[phase], desc=f"{phase} iter", leave=False)
             ):
+                if train and len(bn_batches) < num_bn_batches:
+                    bn_batches.append((in_feats, out_feats, lengths))
                 # NOTE: This is needed for pytorch's PackedSequence
                 lengths, indices = torch.sort(lengths, dim=0, descending=True)
                 in_feats, out_feats = (
@@ -466,24 +484,26 @@ def train_loop(
                     if empty_cuda_cache:
                         torch.cuda.empty_cache()
 
-                loss, log_metrics = train_step(
-                    logger=logger,
-                    model=model,
-                    model_config=config.model,
-                    optim_config=config.train.optim,
-                    optimizer=optimizer,
-                    grad_scaler=grad_scaler,
-                    train=train,
-                    in_feats=in_feats,
-                    out_feats=out_feats,
-                    lengths=lengths,
-                    out_scaler=out_scaler,
-                    feats_criterion=feats_criterion,
-                    stream_wise_loss=config.train.stream_wise_loss,
-                    stream_weights=config.model.stream_weights,
-                    pitch_reg_dyn_ws=pitch_reg_dyn_ws,
-                    pitch_reg_weight=pitch_reg_weight,
-                )
+                seed = None if train or dev_seed is None else dev_seed + batch_idx
+                with fixed_rng(seed, device):
+                    loss, log_metrics = train_step(
+                        logger=logger,
+                        model=model,
+                        model_config=config.model,
+                        optim_config=config.train.optim,
+                        optimizer=optimizer,
+                        grad_scaler=grad_scaler,
+                        train=train,
+                        in_feats=in_feats,
+                        out_feats=out_feats,
+                        lengths=lengths,
+                        out_scaler=out_scaler,
+                        feats_criterion=feats_criterion,
+                        stream_wise_loss=config.train.stream_wise_loss,
+                        stream_weights=config.model.stream_weights,
+                        pitch_reg_dyn_ws=pitch_reg_dyn_ws,
+                        pitch_reg_weight=pitch_reg_weight,
+                    )
 
                 if train:
                     if writer is not None:

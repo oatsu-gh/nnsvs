@@ -193,14 +193,24 @@ def test_svs_nucleus_timing(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("arg", "cfg", "expected"),
-    [(None, None, None), (None, 10, 10), (5, 10, 5), (0, 10, None), (-1, 10, None)],
+    ("key", "arg", "cfg", "expected"),
+    [
+        ("src_smoothing_cutoff", None, None, None),
+        ("src_smoothing_cutoff", None, 10, 10),
+        ("src_smoothing_cutoff", 5, 10, 5),
+        ("src_smoothing_cutoff", 0, 10, None),
+        ("src_smoothing_cutoff", -1, 10, None),
+        ("post_filter_type", None, None, "gv"),
+        ("post_filter_type", None, "none", "none"),
+        ("post_filter_type", "gv", "none", "gv"),
+    ],
 )
-def test_spsvs_src_smoothing_default(
+def test_spsvs_postprocess_default(
     monkeypatch: pytest.MonkeyPatch,
-    arg: float | None,
-    cfg: float | None,
-    expected: float | None,
+    key: str,
+    arg: float | str | None,
+    cfg: float | str | None,
+    expected: float | str | None,
 ) -> None:
     from nnsvs import svs as svs_mod
 
@@ -213,9 +223,12 @@ def test_spsvs_src_smoothing_default(
     monkeypatch.setattr(svs_mod, "postprocess_acoustic", fake)
     engine = SPSVS.__new__(SPSVS)
     engine.logger = logging.getLogger("test")
-    conf = {"frame_period": 5, "acoustic": {"relative_f0": False}}
+    conf: dict[str, object] = {
+        "frame_period": 5,
+        "acoustic": {"relative_f0": False},
+    }
     if cfg is not None:
-        conf["src_smoothing_cutoff"] = cfg
+        conf[key] = cfg
     engine.config = OmegaConf.create(conf)
     for name in [
         "device",
@@ -230,5 +243,5 @@ def test_spsvs_src_smoothing_default(
         "feature_type",
     ]:
         setattr(engine, name, None)
-    engine.postprocess_acoustic(None, None, src_smoothing_cutoff=arg)  # ty: ignore[invalid-argument-type]
-    assert seen["src_smoothing_cutoff"] == expected
+    engine.postprocess_acoustic(None, None, **{key: arg})  # ty: ignore[invalid-argument-type]
+    assert seen[key] == expected
