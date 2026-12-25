@@ -74,7 +74,6 @@ if __name__ == "__main__":
     wav, sr = engine.svs(
         labels,
         vocoder_type=vocoder_type,
-        post_filter_type="gv",
         force_fix_vuv=True,
         segmented_synthesis=False,
     )
