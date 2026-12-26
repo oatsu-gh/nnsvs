@@ -39,6 +39,18 @@ def test_upper_vowel_forced_unvoiced() -> None:
     assert out.tolist() == [200, 0, 0, 0, 200]
 
 
+def test_voiced_phone_threshold() -> None:
+    phones = np.array(["a", "n", "g", "s", "pau", "A", "a"], dtype=object)
+    f0 = np.array([200, 200, 200, 200, 200, 200, 0], float)
+    hnr = np.full(7, 3.0)
+    assert not llsm.apply_vuv(f0, hnr, 10.0, phones).any()  # off by default
+    out = llsm.apply_vuv(f0, hnr, 10.0, phones, 0.0)
+    assert out.tolist() == [200, 200, 200, 0, 0, 0, 0]
+    # never stricter than the common threshold
+    out = llsm.apply_vuv(f0, hnr, 2.0, phones, 20.0)
+    assert out.tolist() == [200, 200, 200, 200, 200, 0, 0]
+
+
 def test_core_mask() -> None:
     phones = np.array(["a"] * 10 + ["i"] * 6 + ["u"] * 7, dtype=object)
     core = llsm.core_mask(phones)

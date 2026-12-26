@@ -852,6 +852,7 @@ class LLSMAcousticSource(FileDataSource):
         cache_dir: str | Path | None = None,
         vuv_vowel_gap_frames: int = 0,
         vuv_vowel_hole_frames: int = 0,
+        vuv_voiced_phone_hnr_threshold: float | None = None,
     ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
@@ -888,6 +889,8 @@ class LLSMAcousticSource(FileDataSource):
         # holes of <= hole frames in vowels are voiced (see nnsvs.llsm)
         self.vuv_vowel_gap_frames = vuv_vowel_gap_frames
         self.vuv_vowel_hole_frames = vuv_vowel_hole_frames
+        # HNR threshold inside vowels and voiced consonants (None: vuv_hnr_threshold)
+        self.vuv_voiced_phone_hnr_threshold = vuv_voiced_phone_hnr_threshold
 
     def collect_files(self) -> tuple[list[str], list[str]]:
         wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
@@ -1031,7 +1034,13 @@ class LLSMAcousticSource(FileDataSource):
                 if gap is not None and gap.any():
                     h = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
                     hnr[gap] = _fit_length(h, len(f0), -np.inf)[gap]
-            f0 = llsm.apply_vuv(f0, hnr, self.vuv_hnr_threshold, phones)
+            f0 = llsm.apply_vuv(
+                f0,
+                hnr,
+                self.vuv_hnr_threshold,
+                phones,
+                self.vuv_voiced_phone_hnr_threshold,
+            )
         if self.vuv_vowel_hole_frames > 0:
             f0, _ = llsm.fill_vowel_vuv_holes(
                 f0, f0_cand, phones, self.vuv_vowel_hole_frames
