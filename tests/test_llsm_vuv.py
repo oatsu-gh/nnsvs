@@ -51,6 +51,22 @@ def test_voiced_phone_threshold() -> None:
     assert out.tolist() == [200, 200, 200, 200, 200, 0, 0]
 
 
+def test_limit_f0_deviation() -> None:
+    f0 = np.array([200, 100, 210, 200, 0], float)
+    sure = np.array([True, False, False, True, True])
+    out = llsm.limit_f0_deviation(f0, sure, 300)
+    assert np.allclose(out, [200, 200, 210, 200, 0])  # only the octave error
+    assert np.array_equal(llsm.limit_f0_deviation(f0, np.zeros(5, bool), 300), f0)
+
+
+def test_fill_f0_dropouts() -> None:
+    phones = np.array(["a", "a", "n", "s", "pau", "A"], dtype=object)
+    f0 = np.array([200, 0, 0, 0, 0, 0], float)
+    out, mask = llsm.fill_f0_dropouts(f0, np.full(6, 210.0), phones)
+    assert out.tolist() == [200, 210, 210, 0, 0, 0]
+    assert mask.tolist() == [False, True, True, False, False, False]
+
+
 def test_core_mask() -> None:
     phones = np.array(["a"] * 10 + ["i"] * 6 + ["u"] * 7, dtype=object)
     core = llsm.core_mask(phones)
