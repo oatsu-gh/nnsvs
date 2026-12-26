@@ -394,10 +394,12 @@ def encode(
     vuv = p.f0 > 0
     nspec = p.vt.shape[1] or NFFT // 2 + 1  # vt is (T, 0) when all-unvoiced
     hmc = np.zeros((len(p.f0), HMC_ORDER + 1))
-    if vuv.any():
-        h = p.vt[vuv] + source_lip_db(p.f0[vuv], p.rd[vuv], fs)
-        hmc[vuv] = db2mc(h, HMC_ORDER, fs)
-    hmc = interp_unvoiced(hmc, vuv)
+    # a voiced frame in digital silence has vt = -inf: interpolated like the unvoiced ones
+    ok = vuv & np.isfinite(p.vt).all(1)
+    if ok.any():
+        h = p.vt[ok] + source_lip_db(p.f0[ok], p.rd[ok], fs)
+        hmc[ok] = db2mc(h, HMC_ORDER, fs)
+    hmc = interp_unvoiced(hmc, ok)
 
     phase = encode_phase(p.psi, p.nhar, vuv)
     psd = db2mc(_resize(p.psd, nspec), PSD_ORDER, fs)
