@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from nnsvs import llsm
 
@@ -215,3 +216,16 @@ def test_vowel_f0_gaps_log_interpolated() -> None:
     assert gap.sum() == 8 and np.allclose(np.diff(np.log2(out)), 2 / 9)
     out, gap = llsm.fill_vowel_f0_gaps(f0, ph, 7)
     assert not gap.any() and np.array_equal(out, f0)
+
+
+def test_encode_voiced_digital_silence() -> None:
+    pytest.importorskip("pyllsm2")
+    fs, n = 48000, 100
+    t = np.arange(n * 240) / fs
+    x = sum(np.sin(2 * np.pi * 300 * k * t) / k for k in range(1, 20)) * 0.1
+    x[40 * 240 : 60 * 240] = 0
+    p = llsm.analyze(x, np.full(n, 300.0), fs, refine=False)
+    assert not np.isfinite(p.vt).all()  # the case under test
+    hmc, src = llsm.encode(p, fs, True)
+    assert np.isfinite(hmc).all()
+    assert np.isfinite(src).all()
