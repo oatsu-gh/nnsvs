@@ -853,6 +853,8 @@ class LLSMAcousticSource(FileDataSource):
         vuv_vowel_gap_frames: int = 0,
         vuv_vowel_hole_frames: int = 0,
         vuv_voiced_phone_hnr_threshold: float | None = None,
+        f0_dropout_extractor: str | None = None,
+        vuv_voiced_phone_f0_cent: float = 0,
     ) -> None:
         self.utt_list = utt_list
         self.wav_root = wav_root
@@ -891,6 +893,11 @@ class LLSMAcousticSource(FileDataSource):
         self.vuv_vowel_hole_frames = vuv_vowel_hole_frames
         # HNR threshold inside vowels and voiced consonants (None: vuv_hnr_threshold)
         self.vuv_voiced_phone_hnr_threshold = vuv_voiced_phone_hnr_threshold
+        # F0 of the frames voiced only by that threshold: maximum deviation from the
+        # surrounding frames (cent, 0: off)
+        self.vuv_voiced_phone_f0_cent = vuv_voiced_phone_f0_cent
+        # second F0 extractor for the frames of voiced phonemes without F0 (None: off)
+        self.f0_dropout_extractor = f0_dropout_extractor
 
     def collect_files(self) -> tuple[list[str], list[str]]:
         wav_paths = _collect_files(self.wav_root, self.utt_list, ".wav")
@@ -927,6 +934,7 @@ class LLSMAcousticSource(FileDataSource):
         fs: int,
         l_features: np.ndarray,
         margin: tuple[float, float],
+        extractor: str | None = None,
     ) -> np.ndarray:
         min_f0, max_f0 = _f0_search_range(
             l_features, self.pitch_idx, self.f0_floor, self.f0_ceil, margin
@@ -934,7 +942,7 @@ class LLSMAcousticSource(FileDataSource):
         f0, _ = _extract_f0(
             x,
             fs,
-            self.f0_extractor,
+            extractor or self.f0_extractor,
             self.frame_period,
             min_f0,
             max_f0,
@@ -1011,6 +1019,15 @@ class LLSMAcousticSource(FileDataSource):
         else:
             n = int(1000 * len(x) / fs / self.frame_period) + 1
             f0 = _fit_length(cache["f0"], n, 0.0)
+        phones = llsm.phones_per_frame(labels, len(f0), self.frame_period)
+        filled = np.zeros(len(f0), bool)  # frames whose HNR is not in the cache
+        if self.f0_dropout_extractor is not None:
+            other = self._harvest(
+                x, fs, l_features, self.f0_range_margin, self.f0_dropout_extractor
+            )
+            f0, filled = llsm.fill_f0_dropouts(
+                f0, _fit_length(other, len(f0), 0.0), phones
+            )
         # NOTE: score-based corrections must precede LLSM analysis (F0 is refined)
         if self.correct_vuv:
             f0 = _correct_vuv_by_score(f0, f0_score, self.frame_period)
@@ -1019,10 +1036,9 @@ class LLSMAcousticSource(FileDataSource):
             f0_smooth = extract_smoothed_f0(f0, sr_f0, cutoff=20)
             f0 = f0 * compute_f0_correction_ratio(f0_smooth, f0_score)
 
-        phones = llsm.phones_per_frame(labels, len(f0), self.frame_period)
-        gap = None
         if self.vuv_vowel_gap_frames > 0:
             f0, gap = llsm.fill_vowel_f0_gaps(f0, phones, self.vuv_vowel_gap_frames)
+            filled = filled | gap
         f0_harvest = f0
         f0 = llsm.refine_f0(x, f0, fs, self.frame_period)
         f0_cand = f0
@@ -1031,9 +1047,9 @@ class LLSMAcousticSource(FileDataSource):
                 hnr = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
             else:
                 hnr = _fit_length(cache["hnr"], len(f0), -np.inf)
-                if gap is not None and gap.any():
+                if filled.any():
                     h = llsm.hnr_w4k(x, f0_harvest, fs, self.frame_period)
-                    hnr[gap] = _fit_length(h, len(f0), -np.inf)[gap]
+                    hnr[filled] = _fit_length(h, len(f0), -np.inf)[filled]
             f0 = llsm.apply_vuv(
                 f0,
                 hnr,
@@ -1041,6 +1057,10 @@ class LLSMAcousticSource(FileDataSource):
                 phones,
                 self.vuv_voiced_phone_hnr_threshold,
             )
+            if self.vuv_voiced_phone_f0_cent > 0:
+                f0 = llsm.limit_f0_deviation(
+                    f0, hnr >= self.vuv_hnr_threshold, self.vuv_voiced_phone_f0_cent
+                )
         if self.vuv_vowel_hole_frames > 0:
             f0, _ = llsm.fill_vowel_vuv_holes(
                 f0, f0_cand, phones, self.vuv_vowel_hole_frames

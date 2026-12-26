@@ -1056,6 +1056,34 @@ def fill_vowel_f0_gaps(
     return f0, mask
 
 
+def limit_f0_deviation(f0: np.ndarray, sure: np.ndarray, cent: float) -> np.ndarray:
+    """Replace unreliable F0 far from its reliable surroundings.
+
+    Voiced frames outside ``sure`` that deviate by more than ``cent`` from the
+    log-linear interpolation of the ``sure`` frames take the interpolated value.
+    """
+    sure = sure & (f0 > 0)
+    if not sure.any():
+        return f0
+    base = np.exp(continuous_lf0(np.where(sure, f0, 0.0))[:, 0])
+    ratio = np.where(f0 > 0, f0, base) / base
+    return np.where(~sure & (np.abs(1200 * np.log2(ratio)) > cent), base, f0)
+
+
+def fill_f0_dropouts(
+    f0: np.ndarray, other: np.ndarray, phones: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Use ``other`` (F0 of a second extractor) where ``f0`` is 0 in voiced phonemes.
+
+    harvest sometimes loses a loud, steady vowel for 300 ms or more, where
+    interpolation gives a wrong F0. The caller re-measures the HNR of the filled
+    frames. Returns ``(f0, filled mask)``.
+    """
+    g = phone_group(phones)
+    mask = (f0 <= 0) & (other > 0) & (g["vowel"] | g["voiced_consonant"])
+    return np.where(mask, other, f0), mask
+
+
 def fill_vowel_vuv_holes(
     f0: np.ndarray, f0_cand: np.ndarray, phones: np.ndarray, max_frames: int
 ) -> tuple[np.ndarray, int]:

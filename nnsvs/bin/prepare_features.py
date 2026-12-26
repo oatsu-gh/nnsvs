@@ -136,6 +136,8 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
         vuv_voiced_phone_hnr_threshold=(
             None if voiced_threshold is None else float(voiced_threshold)
         ),
+        vuv_voiced_phone_f0_cent=float(acoustic.get("vuv_voiced_phone_f0_cent") or 0),
+        f0_dropout_extractor=acoustic.get("f0_dropout_extractor"),
     )
 
 
