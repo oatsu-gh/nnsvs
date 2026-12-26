@@ -994,10 +994,22 @@ def hnr_w4k(
 
 
 def apply_vuv(
-    f0: np.ndarray, hnr: np.ndarray, threshold: float, phones: np.ndarray
+    f0: np.ndarray,
+    hnr: np.ndarray,
+    threshold: float,
+    phones: np.ndarray,
+    voiced_phone_threshold: float | None = None,
 ) -> np.ndarray:
-    """F0 with unvoiced frames zeroed: HNR below ``threshold`` or devoiced vowels."""
-    voiced = (f0 > 0) & (hnr >= threshold) & ~phone_group(phones)["upper_vowel"]
+    """F0 with unvoiced frames zeroed: HNR below ``threshold`` or devoiced vowels.
+
+    ``voiced_phone_threshold`` replaces ``threshold`` (if lower) in the frames of
+    vowels and voiced consonants.
+    """
+    g = phone_group(phones)
+    th = np.full(len(f0), threshold, np.float64)
+    if voiced_phone_threshold is not None:
+        th[g["vowel"] | g["voiced_consonant"]] = min(threshold, voiced_phone_threshold)
+    voiced = (f0 > 0) & (hnr >= th) & ~g["upper_vowel"]
     return np.where(voiced, f0, 0.0)
 
 

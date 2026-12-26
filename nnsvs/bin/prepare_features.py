@@ -92,6 +92,7 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
     utt_list = to_absolute_path(config.utt_list)
     question_path = acoustic.question_path or to_absolute_path(config.question_path)
     threshold = acoustic.get("vuv_hnr_threshold")
+    voiced_threshold = acoustic.get("vuv_voiced_phone_hnr_threshold")
     margin = acoustic.get("f0_range_margin", (6, 2))
     # F0 / HNR computed in advance (e.g. by the label refinement in stage 0)
     cache_dir = acoustic.get("llsm_cache_dir")
@@ -132,6 +133,9 @@ def make_llsm_source(config: DictConfig, fitting: bool = False) -> LLSMAcousticS
         cache_dir=None if fitting or not cache_dir else to_absolute_path(cache_dir),
         vuv_vowel_gap_frames=int(acoustic.get("vuv_vowel_gap_frames") or 0),
         vuv_vowel_hole_frames=int(acoustic.get("vuv_vowel_hole_frames") or 0),
+        vuv_voiced_phone_hnr_threshold=(
+            None if voiced_threshold is None else float(voiced_threshold)
+        ),
     )
 
 
