@@ -76,6 +76,7 @@
 | ➕  | `src_smoothing_cutoff` を config から既定で効かせる | (本 commit) | `SPSVS` は引数 None のとき model の `config.yaml` の `src_smoothing_cutoff` を使い、`nnsvs-synthesis` は `synthesis.src_smoothing_cutoff` を使う。キーが無ければ従来どおり無効。0 以下で明示的に無効化 |
 | ➕  | `post_filter_type` を model の config から既定で効かせる | (本 commit) | `SPSVS.svs` / `postprocess_acoustic` の `post_filter_type` の既定を `None` にし、model の `config.yaml` の `post_filter_type` を使う。キーが無ければ従来どおり `gv`。diffusion の acoustic model は分散が縮まないため、GV を掛けると不自然になる (試聴で `none` が明確に良い) |
 | 🔧  | acoustic 学習の検証で逆伝播用の途中結果を保存しない | (本 commit) | 検証の step が前のバッチの分も抱えたまま次を計算し、GPU メモリを学習時の約 2 倍使っていた。誤差の値は変わらない |
+| 🔧  | `import nnsvs` だけでは PyTorch を読み込まない | (本 commit) | `nnsvs.util` を最初に使うときに読み込む。`nnsvs.llsm` だけを使う kuresampler2 の起動とメモリを軽くするため |
 
 ## 3. 削除
 
