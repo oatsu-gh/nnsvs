@@ -1,5 +1,5 @@
-from pathlib import importlib
-import Path
+import importlib
+from pathlib import Path
 
 import numpy as np
 import pytest
