@@ -78,6 +78,7 @@
 | ➕  | `nnsvs/soft_vuv.py`: 二値の V/UV の代わりに 0〜1 の有声度を使う llsm 特徴量 | (本 commit) | harvest と FCPE の F0 を波形の周期性で選び、連続 F0 と有声度 v (vuv の列) を出す。既存の処理からは呼ばれない (FCPE は `torchfcpe` が必要) |
 | ➕  | wavehax の `SoftVoicingWavehaxGenerator` に有声度と連続 F0 を渡す | (本 commit) | このボコーダーのときだけ、vuv を 0/1 にせず最後の条件に加え、無声の frame の F0 も補間せず予測のまま使う。ほかのボコーダーでは従来と同じ |
 | 🔧  | acoustic 学習の検証で逆伝播用の途中結果を保存しない | (本 commit) | 検証の step が前のバッチの分も抱えたまま次を計算し、GPU メモリを学習時の約 2 倍使っていた。誤差の値は変わらない |
+| 🔧  | `import nnsvs` だけでは PyTorch を読み込まない | (本 commit) | `nnsvs.util` を最初に使うときに読み込む。`nnsvs.llsm` だけを使う kuresampler2 の起動とメモリを軽くするため |
 
 ## 3. 削除
 
