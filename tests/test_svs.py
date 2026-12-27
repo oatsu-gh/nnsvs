@@ -241,7 +241,9 @@ def test_spsvs_postprocess_default(
         "postfilter_out_scaler",
         "sample_rate",
         "feature_type",
+        "vocoder",
     ]:
         setattr(engine, name, None)
     engine.postprocess_acoustic(None, None, **{key: arg})  # ty: ignore[invalid-argument-type]
     assert seen[key] == expected
+    assert seen["vuv_threshold"] == 0.5
