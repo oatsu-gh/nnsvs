@@ -76,6 +76,7 @@
 | ➕  | `src_smoothing_cutoff` を config から既定で効かせる | (本 commit) | `SPSVS` は引数 None のとき model の `config.yaml` の `src_smoothing_cutoff` を使い、`nnsvs-synthesis` は `synthesis.src_smoothing_cutoff` を使う。キーが無ければ従来どおり無効。0 以下で明示的に無効化 |
 | ➕  | diffusion の log-F0 model `nnsvs.diffsinger.DiffusionResF0` | (this commit) | 追加のみ (既存 model は変わらない)。`NPSSMDNMultistreamParametricModel` の `lf0_model` に使える非自己回帰の F0 model。`GaussianDiffusion` (out_dim 1、norm_scale 1) を包み、`residual: true` なら楽譜 F0 との差 (`residual_f0_max_cent`、既定 600 cent = scaled tanh と同じ範囲) を [-1, 1] にして学習し、推論で楽譜 F0 に足す。`false` なら正規化 lf0 / `norm_scale`。範囲外の目標は clip。学習時は (noise, 予測 noise) を返し、pitch 正則化用の residual は返さない (None) |
 | ➕  | `post_filter_type` を model の config から既定で効かせる | (本 commit) | `SPSVS.svs` / `postprocess_acoustic` の `post_filter_type` の既定を `None` にし、model の `config.yaml` の `post_filter_type` を使う。キーが無ければ従来どおり `gv`。diffusion の acoustic model は分散が縮まないため、GV を掛けると不自然になる (試聴で `none` が明確に良い) |
+| 🔧  | acoustic 学習の検証で逆伝播用の途中結果を保存しない | (本 commit) | 検証の step が前のバッチの分も抱えたまま次を計算し、GPU メモリを学習時の約 2 倍使っていた。誤差の値は変わらない |
 
 ## 3. 削除
 

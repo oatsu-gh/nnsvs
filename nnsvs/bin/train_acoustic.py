@@ -485,7 +485,8 @@ def train_loop(
                         torch.cuda.empty_cache()
 
                 seed = None if train or dev_seed is None else dev_seed + batch_idx
-                with fixed_rng(seed, device):
+                # NOTE: with grad, a dev step would keep the graph of the previous one
+                with fixed_rng(seed, device), torch.set_grad_enabled(train):
                     loss, log_metrics = train_step(
                         logger=logger,
                         model=model,
