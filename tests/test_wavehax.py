@@ -1,4 +1,5 @@
-from pathlib import Path
+from pathlib import importlib
+import Path
 
 import numpy as np
 import pytest
@@ -154,6 +155,8 @@ def test_soft_voicing(
     """The soft V/UV and the F0 of all frames reach the vocoder only if it is soft."""
     stream_sizes = [4, 1, 1, 3]  # hmc, lf0, vuv, src
     name = "SoftVoicingWavehaxGenerator" if soft else "WavehaxGenerator"
+    if not hasattr(importlib.import_module("wavehax.generators"), name):
+        pytest.skip("needs oatsu-gh/wavehax feat/soft_vuv")
     vocoder_config = _make_vocoder_config(7 + soft, ["hmc", "src"])
     vocoder_config.generator["_target_"] = f"wavehax.generators.{name}"
     OmegaConf.save(vocoder_config, tmp_path / "vocoder_model.yaml")
