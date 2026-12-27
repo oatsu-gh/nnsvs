@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from time import sleep
+
 import numpy as np
 import pytest
 from scipy.signal import resample_poly
@@ -76,3 +79,33 @@ def test_fcpe_f0_upsamples_and_keeps_dropouts() -> None:
 
     f0 = soft_vuv.fcpe_f0(Model(1, 1), np.zeros(6 * soft_vuv.HOP_F0))
     np.testing.assert_allclose(f0, [100, 200, 400, 0, 0, 0])
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_fcpe_f0_disables_tf32_in_threads(
+    before: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    cudnn = torch.backends.cudnn
+    monkeypatch.setattr(cudnn, "allow_tf32", before)
+    running = []  # calls inside infer
+    seen = []  # (number of running calls, flag) during infer
+
+    class Model(torch.nn.Linear):
+        def infer(self, wav: object, **_: object) -> object:
+            running.append(self)
+            sleep(0.01)
+            seen.append((len(running), cudnn.allow_tf32))
+            running.remove(self)
+            if len(seen) == 4:
+                raise RuntimeError
+            return torch.full((1, 3, 1), 100.0)
+
+    def run(model: Model) -> None:
+        soft_vuv.fcpe_f0(model, np.zeros(6 * soft_vuv.HOP_F0))
+
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(run, Model(1, 1)) for _ in range(8)]
+    assert sum(job.exception() is not None for job in jobs) == 1
+    assert seen == [(1, False)] * 8
+    assert cudnn.allow_tf32 is before  # restored after an error too

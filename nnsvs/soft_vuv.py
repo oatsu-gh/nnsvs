@@ -11,12 +11,14 @@ voiced frame into noise. ``v >= 0.5`` gives the binary V/UV of the usual feature
 3. Features: the noise parts of the voiced and unvoiced analyses mixed by v
    (``encode_soft``).
 
-These are inputs for the acoustic model and wavehax. FCPE needs ``torchfcpe``; run it on
-one kind of device only (the F0 of CPU and CUDA can differ in unclear frames).
+These are inputs for the acoustic model and wavehax. FCPE needs ``torchfcpe``.
 """
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -39,6 +41,8 @@ JUMP = 1.0  # penalty per octave between frames (up to one octave)
 # Bands (Hz) of the noise envelope in pyllsm2, the last one cut at 20 kHz
 EENV_BANDS = ((60, 2000), (2000, 4000), (4000, 8000), (8000, 20000))
 EENV_F0 = 100  # fundamental (Hz) of the noise envelope in unvoiced frames
+
+_TF32_LOCK = threading.Lock()
 
 
 # -------------------------------------------------------------------------- F0
@@ -125,13 +129,32 @@ def load_fcpe(device: str = "cpu") -> Any:  # noqa: ANN401  # optional module
     return spawn_bundled_infer_model(device)
 
 
+@contextmanager
+def _no_conv_tf32() -> Generator[None]:
+    """Full float32 convolutions on CUDA, one thread at a time.
+
+    With TF32 (default of PyTorch), F0 can jump to another peak in unclear frames and
+    differ from CPU. The flag is shared by all threads of the process: without the lock,
+    a thread would restore it while another one is running.
+    """
+    from torch.backends import cudnn
+
+    with _TF32_LOCK:
+        old = cudnn.allow_tf32
+        cudnn.allow_tf32 = False
+        try:
+            yield
+        finally:
+            cudnn.allow_tf32 = old
+
+
 def fcpe_f0(model: Any, y: np.ndarray) -> np.ndarray:  # noqa: ANN401  # torchfcpe model
     """F0 of a 16 kHz waveform by FCPE without its V/UV threshold (10 ms -> 5 ms)."""
     import torch
 
     device = next(model.parameters()).device
     wav = torch.from_numpy(y.astype(np.float32)).to(device)[None, :, None]
-    with torch.no_grad():
+    with torch.no_grad(), _no_conv_tf32():
         f0 = model.infer(
             wav, sr=FS_F0, threshold=0.0, f0_min=F0_RANGE[0], f0_max=F0_RANGE[1]
         )
