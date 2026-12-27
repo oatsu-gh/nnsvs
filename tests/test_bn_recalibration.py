@@ -110,7 +110,9 @@ def _train(
         optimizer: Any = RAdamScheduleFree(model.parameters(), lr=0.1)
     else:
         optimizer = torch.optim.Adam(model.parameters(), lr=0.1)
-    rec = SimpleNamespace(model=model, dev_bn=[], dev_noise=[], dev_expected=[])
+    rec = SimpleNamespace(
+        model=model, dev_bn=[], dev_noise=[], dev_expected=[], dev_grad=[]
+    )
     train_batches, dev_batches = _batches(3), _batches(2)
 
     def train_step(
@@ -120,6 +122,7 @@ def _train(
         noise = torch.randn(1)
         if not train:
             rec.dev_noise.append(noise.item())
+            rec.dev_grad.append(torch.is_grad_enabled())
             rec.dev_bn.append(_var(model.bn).clone())
             rec.dev_expected.append(_bn_input_stats(model, train_batches[:2])[1])
         loss = ((model(in_feats, torch.tensor([50] * 4), in_feats) - 1) ** 2).mean()
@@ -212,6 +215,13 @@ def test_dev_seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert noise == noise[:2] * 3
     assert len(set(noise)) == 2
     assert len(set(_train(tmp_path, monkeypatch).dev_noise)) == 6
+
+
+def test_dev_phase_without_grad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No graph in the dev phase, and the training after it still works."""
+    assert _train(tmp_path, monkeypatch).dev_grad == [False] * 6
 
 
 def test_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
