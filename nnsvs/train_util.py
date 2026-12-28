@@ -678,6 +678,66 @@ def save_checkpoint(
         shutil.copyfile(path, out_dir / f"latest{postfix}.pth")
 
 
+# Streams of the multistream (hybrid) acoustic models, by the number of streams
+STREAM_NAMES = {3: ("mel", "lf0", "vuv"), 4: ("mgc", "lf0", "vuv", "bap")}
+
+
+class BestStreams:
+    """Save the sub-model of each stream at its lowest dev loss (``best_<name>.pth``).
+
+    ``step`` reads the losses from the metrics ``Loss_Stream_<name>``. The file has only
+    the weights of ``<name>_model`` (with the names of the whole model), the epoch and the
+    loss. The sub-models are trained independently (teacher forcing), so they can replace
+    those of another epoch.
+
+    Args:
+        out_dir (Path): Output directory.
+        resume (bool): Continue from the losses of the existing files.
+    """
+
+    PREFIX = "Loss_Stream_"
+
+    def __init__(self, out_dir: Path, resume: bool = False) -> None:
+        self.out_dir = out_dir
+        self.resume = resume
+        self.best_loss: dict[str, float] = {}
+
+    def step(
+        self,
+        logger: logging.Logger,
+        model: nn.Module,
+        metrics: dict[str, float],
+        epoch: int,
+    ) -> None:
+        """Save the streams whose loss is the lowest so far."""
+        if dist.is_initialized() and dist.get_rank() != 0:
+            return
+        if isinstance(model, (nn.DataParallel, DDP)):
+            model = model.module
+        for key, loss in metrics.items():
+            if not key.startswith(self.PREFIX):
+                continue
+            name = key.removeprefix(self.PREFIX)
+            path = self.out_dir / f"best_{name}.pth"
+            if name not in self.best_loss:
+                self.best_loss[name] = (
+                    torch.load(path, map_location="cpu")["loss"]
+                    if self.resume and path.exists()
+                    else float("inf")
+                )
+            state_dict = {
+                k: v
+                for k, v in model.state_dict().items()
+                if k.startswith(f"{name}_model.")
+            }
+            if not state_dict or not loss < self.best_loss[name]:
+                continue
+            self.best_loss[name] = loss
+            self.out_dir.mkdir(parents=True, exist_ok=True)
+            torch.save({"state_dict": state_dict, "epoch": epoch, "loss": loss}, path)
+            logger.info(f"Best {name} (dev loss {loss:.4f}): saved {path}")
+
+
 class EarlyStopping:
     """Stop training when the dev loss has not improved for ``patience`` epochs.
 

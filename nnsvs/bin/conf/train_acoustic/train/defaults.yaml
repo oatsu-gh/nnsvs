@@ -25,6 +25,11 @@ bn_recalibration_batches: 0
 # Fix the random draws (diffusion step and noise) of the dev phase, so that the dev
 # losses are comparable between epochs. null: different draws in every epoch.
 dev_seed: null
+# Multistream (hybrid) models only: log the loss of each stream (Loss_Stream_<name>) and
+# save the sub-model of each stream at its lowest dev loss (best_<name>.pth, e.g.
+# best_vuv.pth with the weights of vuv_model). The total loss hides the overfitting of
+# lf0 and vuv, because they are 2 of its many dimensions. Use with dev_seed.
+stream_metrics: false
 
 # mse (mean squared error; l2 loss) or mae (mean absolute error; l1 loss)
 # NOTE: no effect for MDN models

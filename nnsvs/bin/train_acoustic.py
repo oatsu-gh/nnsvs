@@ -25,6 +25,8 @@ from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu, mdn_loss
 from nnsvs.multistream import split_streams
 from nnsvs.svs import load_vocoder
 from nnsvs.train_util import (
+    STREAM_NAMES,
+    BestStreams,
     EarlyStopping,
     Model,
     check_resf0_config,
@@ -70,6 +72,7 @@ def train_step(
     pitch_reg_weight: float = 1.0,
     stream_wise_loss: bool = False,
     stream_weights: list[float] | None = None,
+    stream_metrics: bool = False,
 ) -> tuple[torch.Tensor, dict[str, float | torch.Tensor]]:
     model.train() if train else model.eval()
     optimizer.zero_grad()
@@ -108,6 +111,7 @@ def train_step(
         loss_feats: torch.Tensor = 0  # ty: ignore[invalid-assignment]  # accumulates Tensors
         streams = split_streams(out_feats, model_config.stream_sizes)
         assert len(streams) == len(pred_out_feats)
+        stream_losses: list[torch.Tensor] = []
         if stream_wise_loss:
             weights = get_stream_weight(stream_weights, model_config.stream_sizes).to(
                 in_feats.device
@@ -156,6 +160,12 @@ def train_step(
                     else:
                         loss_feats += loss_feats_.sum()
                         N += len(loss_feats_.view(-1))
+            stream_losses.append(loss_feats_.detach().mean())
+        if stream_metrics:
+            for name, value in zip(
+                STREAM_NAMES[len(streams)], stream_losses, strict=True
+            ):
+                log_metrics[f"Loss_Stream_{name}"] = value
         # NOTE: Mean over batch, time and feature axis
         if not stream_wise_loss:
             loss_feats /= N
@@ -340,6 +350,8 @@ def train_loop(
     # on this many mini-batches of the epoch
     num_bn_batches = int(config.train.get("bn_recalibration_batches", 0) or 0)
     bn_batches: list = []
+    # Opt-in: the loss of each stream and its best sub-model
+    stream_metrics = bool(config.train.get("stream_metrics", False))
     should_stop = False
 
     in_lf0_idx = config.data.in_lf0_idx
@@ -383,6 +395,7 @@ def train_loop(
         grad_scaler,
         data_loaders["train_no_dev"],
     )
+    best_streams = BestStreams(out_dir, resume=start_epoch > 0)
     epoch = start_epoch
     for epoch in tqdm(
         range(start_epoch + 1, config.train.nepochs + 1),
@@ -481,6 +494,7 @@ def train_loop(
                         stream_weights=config.model.stream_weights,
                         pitch_reg_dyn_ws=pitch_reg_dyn_ws,
                         pitch_reg_weight=pitch_reg_weight,
+                        stream_metrics=stream_metrics,
                     )
 
                 if train:
@@ -511,6 +525,14 @@ def train_loop(
                     mlflow.log_metric(f"{phase}_{k}", ave_v, step=epoch)
 
             if not train:
+                if stream_metrics:
+                    n = len(data_loaders[phase])
+                    best_streams.step(
+                        logger,
+                        model,
+                        {k: v / n for k, v in running_metrics.items()},
+                        epoch,
+                    )
                 last_dev_loss = ave_loss
                 should_stop = early_stopping.step(ave_loss, epoch)
             if not train and ave_loss < best_dev_loss:
