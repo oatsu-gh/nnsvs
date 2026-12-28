@@ -115,6 +115,8 @@ class LLSMParams:
 def srand(seed: int) -> None:
     """Seed libc ``rand`` used by libllsm2's noise generator."""
     for name in (ctypes.util.find_library("c"), "ucrtbase", "msvcrt"):
+        if name is None:  # find_library("c") on Windows
+            continue
         try:
             ctypes.CDLL(name).srand(ctypes.c_uint(seed))
             return
