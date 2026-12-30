@@ -10,6 +10,15 @@ class WavehaxWrapper(nn.Module):
         self.generator = generator
         self.config = config
 
+    @property
+    def soft_voicing(self) -> bool:
+        """Whether the vocoder takes a continuous F0 and a soft V/UV (0..1).
+
+        True for ``wavehax.generators.SoftVoicingWavehaxGenerator``, trained on the
+        features of ``nnsvs.soft_vuv``.
+        """
+        return type(self.generator).__name__ == "SoftVoicingWavehaxGenerator"
+
     def inference(self, f0: np.ndarray, aux_feats: torch.Tensor) -> torch.Tensor:
         """Inference for Wavehax
 

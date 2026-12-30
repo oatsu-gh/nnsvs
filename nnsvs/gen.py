@@ -1158,18 +1158,16 @@ def predict_waveform(
         elif feature_type == "world_org":
             raise NotImplementedError()
 
-        aux_feats = (
-            torch.from_numpy(
-                vocoder_in_scaler.transform(np.concatenate(aux_feats, axis=-1))
-            )
-            .float()
-            .to(device)
-        )
-
-        # NOTE: zero F0 for unvoiced frames as in training (the "f0" HDF5 key
-        # written by utils/nnsvs2wavehax.py, use_continuous_f0: false)
+        aux_feats = vocoder_in_scaler.transform(np.concatenate(aux_feats, axis=-1))
         f0_inp = np.exp(lf0)
-        f0_inp[vuv < vuv_threshold] = 0
+        if vocoder.soft_voicing:
+            # continuous F0, and the unnormalized V/UV as the last feature
+            aux_feats = np.concatenate([aux_feats, np.clip(vuv, 0, 1)], axis=-1)
+        else:
+            # NOTE: zero F0 for unvoiced frames as in training (the "f0" HDF5 key
+            # written by utils/nnsvs2wavehax.py, use_continuous_f0: false)
+            f0_inp[vuv < vuv_threshold] = 0
+        aux_feats = torch.from_numpy(aux_feats).float().to(device)
         wav = vocoder.inference(f0_inp, aux_feats).view(-1).to("cpu").numpy()
 
     return wav

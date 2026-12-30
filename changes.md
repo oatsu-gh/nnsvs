@@ -75,6 +75,8 @@
 | ➕  | llsm の src を推論時に時間方向 low-pass する後処理 (`src_smoothing_cutoff`) | (本 commit) | opt-in (既定 `None` で従来と同じ)。`postprocess_acoustic` / `SPSVS.postprocess_acoustic` / `SPSVS.svs` / `NEUTRINO.predict_acoustic` の引数。src 全次元に Butterworth 5 次の low-pass (Hz 指定、10 推奨) をかける。diffusion が src にフレームごとの白色ジッタを出し、水中のような雑音になるのを抑える (有声 HNR 14→31 dB を確認)。`trajectory_smoothing` とは独立 |
 | ➕  | `src_smoothing_cutoff` を config から既定で効かせる | (本 commit) | `SPSVS` は引数 None のとき model の `config.yaml` の `src_smoothing_cutoff` を使い、`nnsvs-synthesis` は `synthesis.src_smoothing_cutoff` を使う。キーが無ければ従来どおり無効。0 以下で明示的に無効化 |
 | ➕  | `post_filter_type` を model の config から既定で効かせる | (本 commit) | `SPSVS.svs` / `postprocess_acoustic` の `post_filter_type` の既定を `None` にし、model の `config.yaml` の `post_filter_type` を使う。キーが無ければ従来どおり `gv`。diffusion の acoustic model は分散が縮まないため、GV を掛けると不自然になる (試聴で `none` が明確に良い) |
+| ➕  | `nnsvs/soft_vuv.py`: 二値の V/UV の代わりに 0〜1 の有声度を使う llsm 特徴量 | (本 commit) | harvest と FCPE の F0 を波形の周期性で選び、連続 F0 と有声度 v (vuv の列) を出す。既存の処理からは呼ばれない (FCPE は `torchfcpe` が必要) |
+| ➕  | wavehax の `SoftVoicingWavehaxGenerator` に有声度と連続 F0 を渡す | (本 commit) | このボコーダーのときだけ、vuv を 0/1 にせず最後の条件に加え、無声の frame の F0 も補間せず予測のまま使う。ほかのボコーダーでは従来と同じ |
 | 🔧  | acoustic 学習の検証で逆伝播用の途中結果を保存しない | (本 commit) | 検証の step が前のバッチの分も抱えたまま次を計算し、GPU メモリを学習時の約 2 倍使っていた。誤差の値は変わらない |
 | 🔧  | `import nnsvs` だけでは PyTorch を読み込まない | (本 commit) | `nnsvs.util` を最初に使うときに読み込む。`nnsvs.llsm` だけを使う kuresampler2 の起動とメモリを軽くするため |
 
