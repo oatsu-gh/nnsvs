@@ -1,60 +1,18 @@
-import numpy as np
 import torch
-from scipy import signal
 from torch import nn
 from torch.nn import functional as F
 
+from nnsvs.filters import bandpass_filter, lowpass_filter
+
+__all__ = [
+    "TimeInvFIRFilter",
+    "TrTimeInvFIRFilter",
+    "bandpass_filter",
+    "lowpass_filter",
+]
+
 # Part of code was adapted from:
 # https://github.com/nii-yamagishilab/project-NN-Pytorch-scripts
-
-
-def lowpass_filter(x: np.ndarray, fs: int, cutoff: float = 5, N: int = 5) -> np.ndarray:
-    """Lowpass filter
-
-    Args:
-        x (np.ndarray): input signal
-        fs (int): sampling rate
-        cutoff (int): cutoff frequency
-
-    Returns:
-        np.ndarray: filtered signal
-
-    """
-    nyquist = fs // 2
-    norm_cutoff = cutoff / nyquist
-    Wn = norm_cutoff
-
-    b, a = signal.butter(N, Wn, "lowpass")
-    if len(x) <= max(len(a), len(b)) * (N // 2 + 1):
-        # NOTE: input signal is too short
-        return x
-
-    # NOTE: use zero-phase filter
-    y = signal.filtfilt(b, a, x)
-
-    return y
-
-
-def bandpass_filter(x: np.ndarray, sr: int, cutoff: float = 70) -> np.ndarray:
-    """Band-pass filter
-
-    Args:
-        x (np.ndarray): input signal
-        fs (int): sampling rate
-        cutoff (int): cutoff frequency
-
-    Returns:
-        np.ndarray: filtered signal
-
-    """
-    nyquist = sr // 2
-    norm_cutoff = cutoff / nyquist
-    Wn = [norm_cutoff, 0.999]
-
-    b, a = signal.butter(5, Wn, "bandpass")
-    y = signal.filtfilt(b, a, x)
-
-    return y
 
 
 class TimeInvFIRFilter(nn.Conv1d):

@@ -20,12 +20,18 @@ I tested this code with kiritan_singing and nit-song070 database.
 
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import librosa
 import numpy as np
-import torch
 from scipy.signal import argrelmax, argrelmin
 
-from nnsvs.dsp import lowpass_filter
+from nnsvs.filters import lowpass_filter
+
+if TYPE_CHECKING:  # PyTorch is loaded on first use, so that nnsvs.soft_vuv is light
+    import torch
 
 _c4_hz = 440 * 2 ** (3 / 12 - 1)
 _c4_cent = 4800
@@ -110,6 +116,8 @@ def note_segments(lf0_score_denorm: torch.Tensor) -> list[tuple[int, int]]:
         list: list of note (start, end) indices
 
     """
+    import torch
+
     segments = []
     for s, e in nonzero_segments(lf0_score_denorm):
         out = torch.sign(torch.abs(torch.diff(lf0_score_denorm[s : e + 1])))
@@ -152,6 +160,8 @@ def compute_f0_correction_ratio(
         float: correction ratio to multiplied to F0 (i.e. f0 * ratio)
 
     """
+    import torch
+
     segments = note_segments(torch.from_numpy(f0_score))
 
     center_f0s = []
