@@ -6,8 +6,9 @@ import sys
 import types
 from collections import deque
 from collections.abc import Callable, Generator, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from glob import glob
 from multiprocessing import Manager
 from os.path import join
@@ -1959,6 +1960,7 @@ def eval_model(
     vuv_threshold: float = 0.3,
     max_num_eval_utts: int = 10,
     feature_type: str = "world",
+    executor: Executor | None = None,
 ) -> None:
     if feature_type == "llsm":
         return eval_llsm_model(
@@ -1976,6 +1978,7 @@ def eval_model(
             trajectory_smoothing_cutoff_f0=trajectory_smoothing_cutoff_f0,
             vuv_threshold=vuv_threshold,
             max_num_eval_utts=max_num_eval_utts,
+            executor=executor,
         )
     if len(model_config.stream_sizes) >= 4:
         return eval_spss_model(
@@ -2021,6 +2024,46 @@ def eval_model(
         )
 
 
+def _eval_llsm_utt(
+    target: np.ndarray,
+    pred: np.ndarray,
+    sr: int,
+    trajectory_smoothing: bool,
+    trajectory_smoothing_cutoff: float,
+    trajectory_smoothing_cutoff_f0: float,
+    vuv_threshold: float,
+) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
+    """Reference and inference audio and the metrics of an utterance (CPU only)."""
+    from nnsvs import llsm
+
+    hmc, lf0, vuv, src = llsm.split_features(target)
+    ref = llsm.decode(
+        hmc, lf0, vuv, src, sr, vuv_threshold=vuv_threshold, psdres_sampling=False
+    )
+    ref_wav = _peak_norm(llsm.synthesize(ref, sr, seed=0))
+
+    p_hmc, p_lf0, p_vuv, p_src = llsm.split_features(pred)
+    if trajectory_smoothing:
+        modfs = int(1 / 0.005)
+        p_lf0[:, 0] = lowpass_filter(
+            p_lf0[:, 0], modfs, cutoff=trajectory_smoothing_cutoff_f0
+        )
+        for d in range(p_hmc.shape[1]):
+            p_hmc[:, d] = lowpass_filter(
+                p_hmc[:, d], modfs, cutoff=trajectory_smoothing_cutoff
+            )
+    wav = llsm.synthesize_streams(
+        p_hmc, p_lf0, p_vuv, p_src, sr, vuv_threshold=vuv_threshold
+    )
+
+    ph, res = llsm.SRC_SLICES["phase"], llsm.SRC_SLICES["psdres"]
+    report = llsm.phase_report(ref, p_src[:, ph], sr)
+    stats = p_src[:, llsm.SRC_DIM :] if p_src.shape[1] > llsm.SRC_DIM else None
+    psdres = llsm.psdres_report(src[:, res], p_src[:, res], sr, stats)
+    report.update({f"psdres_{k}": v for k, v in psdres.items()})
+    return ref_wav, _peak_norm(wav), report
+
+
 @torch.no_grad()
 def eval_llsm_model(
     phase: str,
@@ -2037,53 +2080,60 @@ def eval_llsm_model(
     trajectory_smoothing_cutoff_f0: float = 20,
     vuv_threshold: float = 0.3,
     max_num_eval_utts: int = 10,
+    executor: Executor | None = None,
 ) -> None:
-    """Log LLSM reference/inference audio and phase / PSDRES metrics."""
-    from nnsvs import llsm
+    """Log LLSM reference/inference audio and phase / PSDRES metrics.
 
+    With ``executor`` (processes: libllsm2 shares the random state in a process), only
+    the inference is done here. The rest is logged when it finishes.
+    """
     if (dist.is_initialized() and dist.get_rank() != 0) or writer is None:
         return
     netG.eval()
     base_netG = netG.module if isinstance(netG, (nn.DataParallel, DDP)) else netG
-    scores: dict[str, list[float]] = {}
+
+    def denorm(x: torch.Tensor) -> np.ndarray:
+        return out_scaler.inverse_transform(x).squeeze(0).cpu().numpy()
+
+    targets, preds = [], []
     for utt_idx in range(min(max_num_eval_utts, len(in_feats))):
         T = int(lengths[utt_idx])
-
-        def denorm(x: torch.Tensor) -> np.ndarray:
-            return out_scaler.inverse_transform(x).squeeze(0).cpu().numpy()
-
-        hmc, lf0, vuv, src = llsm.split_features(
-            denorm(out_feats[utt_idx, :T].unsqueeze(0))
-        )
-        ref = llsm.decode(
-            hmc, lf0, vuv, src, sr, vuv_threshold=vuv_threshold, psdres_sampling=False
-        )
-        wav = llsm.synthesize(ref, sr, seed=0)
-        writer.add_audio(f"{phase}_utt{utt_idx}_reference", _peak_norm(wav), step, sr)
-
+        targets.append(denorm(out_feats[utt_idx, :T].unsqueeze(0)))
         pred = base_netG.inference(in_feats[utt_idx, :T].unsqueeze(0), [T])
-        if isinstance(pred, (tuple, list)):
-            pred = pred[0]
-        p_hmc, p_lf0, p_vuv, p_src = llsm.split_features(denorm(pred))
-        if trajectory_smoothing:
-            modfs = int(1 / 0.005)
-            p_lf0[:, 0] = lowpass_filter(
-                p_lf0[:, 0], modfs, cutoff=trajectory_smoothing_cutoff_f0
-            )
-            for d in range(p_hmc.shape[1]):
-                p_hmc[:, d] = lowpass_filter(
-                    p_hmc[:, d], modfs, cutoff=trajectory_smoothing_cutoff
-                )
-        wav = llsm.synthesize_streams(
-            p_hmc, p_lf0, p_vuv, p_src, sr, vuv_threshold=vuv_threshold
-        )
-        writer.add_audio(f"{phase}_utt{utt_idx}_inference", _peak_norm(wav), step, sr)
+        preds.append(denorm(pred[0] if isinstance(pred, (tuple, list)) else pred))
 
-        ph, res = llsm.SRC_SLICES["phase"], llsm.SRC_SLICES["psdres"]
-        report = llsm.phase_report(ref, p_src[:, ph], sr)
-        stats = p_src[:, llsm.SRC_DIM :] if p_src.shape[1] > llsm.SRC_DIM else None
-        psdres = llsm.psdres_report(src[:, res], p_src[:, res], sr, stats)
-        report.update({f"psdres_{k}": v for k, v in psdres.items()})
+    evaluate = partial(
+        _eval_llsm_utt,
+        sr=sr,
+        trajectory_smoothing=trajectory_smoothing,
+        trajectory_smoothing_cutoff=trajectory_smoothing_cutoff,
+        trajectory_smoothing_cutoff_f0=trajectory_smoothing_cutoff_f0,
+        vuv_threshold=vuv_threshold,
+    )
+    log = partial(_log_llsm_eval, writer, phase, step, sr)
+    if executor is None:
+        log(_eval_all(evaluate, targets, preds))
+    else:
+        executor.submit(_eval_all, evaluate, targets, preds).add_done_callback(
+            lambda future: log(future.result())
+        )
+
+
+def _eval_all(evaluate: Callable, targets: list, preds: list) -> list:
+    return [evaluate(*x) for x in zip(targets, preds, strict=True)]
+
+
+def _log_llsm_eval(
+    writer: SummaryWriter,
+    phase: str,
+    step: int,
+    sr: int,
+    results: list[tuple[np.ndarray, np.ndarray, dict[str, float]]],
+) -> None:
+    scores: dict[str, list[float]] = {}
+    for i, (ref_wav, wav, report) in enumerate(results):
+        writer.add_audio(f"{phase}_utt{i}_reference", ref_wav, step, sr)
+        writer.add_audio(f"{phase}_utt{i}_inference", wav, step, sr)
         for k, v in report.items():
             scores.setdefault(k, []).append(v)
     for k, v in scores.items():

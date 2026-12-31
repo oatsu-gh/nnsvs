@@ -1,18 +1,23 @@
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import numpy as np
+import pytest
 import torch
 from torch.utils import data as data_utils
 
+from nnsvs.bin.train_acoustic import drop_diffusion_metrics
 from nnsvs.diffsinger.denoiser import DiffNet, skip_diffnet
 from nnsvs.train_util import (
     ShuffleBatchSampler,
     collate_fn_default,
+    eval_llsm_model,
     iter_batches,
     save_checkpoint,
 )
+from nnsvs.util import PyTorchStandardScaler
 
 
 def test_diffnet_channels_last() -> None:
@@ -88,3 +93,57 @@ def test_skip_diffnet() -> None:
     with skip_diffnet(net):
         assert not net(*args).any()
     assert net(*args).any()
+
+
+def test_drop_diffusion_metrics() -> None:
+    x = torch.zeros(1)
+    names = [f"ObjEval_{k}" for k in ("MGC_MCD", "F0_RMSE", "VUV_ERR", "BAP_MCD")]
+    dist = dict.fromkeys(names, 1.0)
+    drop_diffusion_metrics(dist, [(x, x), x, x, (x, x)])
+    assert list(dist) == ["ObjEval_F0_RMSE", "ObjEval_VUV_ERR"]
+
+
+class _Echo(torch.nn.Module):
+    """The input features are the prediction."""
+
+    def inference(self, x: torch.Tensor, lengths: list[int]) -> torch.Tensor:
+        assert x.shape[:2] == (1, lengths[0])
+        return x
+
+
+class _Writer(NamedTuple):
+    logs: dict[str, np.ndarray]
+
+    def add(self, tag: str, value: np.ndarray, *_: object) -> None:
+        assert tag not in self.logs
+        self.logs[tag] = np.asarray(value)
+
+    add_audio = add_scalar = add
+
+
+def test_eval_llsm_in_process() -> None:
+    llsm = pytest.importorskip("nnsvs.llsm")
+    pytest.importorskip("pyllsm2")
+    t = np.arange(24000) / 48000
+    wav = sum(np.sin(2 * np.pi * 200 * k * t) / k for k in range(1, 20)) * 0.1
+    wav = wav + 0.001 * np.random.default_rng(0).standard_normal(len(t))
+    f0 = np.full(100, 200.0)
+    feats = torch.from_numpy(
+        llsm.encode_features(llsm.analyze(wav, f0, 48000), 48000)
+    ).float()
+    dim = feats.shape[1]
+    scaler = PyTorchStandardScaler(torch.zeros(dim), torch.ones(dim))
+    model: Any = _Echo()
+    logs = []
+    with ProcessPoolExecutor(1) as executor:
+        for e in (None, executor):
+            writer: Any = _Writer({})
+            eval_llsm_model(
+                "dev", 1, model, feats[None], feats[None], torch.tensor([len(feats)]),
+                scaler, writer, 48000, executor=e,
+            )  # fmt: skip
+            logs.append(writer.logs)
+    assert {"dev_utt0_reference", "dev_utt0_inference"} < set(logs[0])
+    assert logs[0].keys() == logs[1].keys()
+    for k, v in logs[0].items():
+        np.testing.assert_allclose(logs[1][k], v, err_msg=k)

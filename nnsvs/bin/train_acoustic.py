@@ -1,6 +1,6 @@
 import logging
-from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -54,6 +54,17 @@ from nnsvs.util import (
     make_non_pad_mask,
     make_pad_mask,
 )
+
+
+def drop_diffusion_metrics(
+    distortions: dict[str, float], pred_streams: Sequence[torch.Tensor | tuple]
+) -> None:
+    """Remove the metrics of the diffusion streams, whose training step gives a noise
+    instead of the features. (mgc or mel, lf0, vuv[, bap])"""
+    names = ("MGC_MCD", "F0_RMSE", "VUV_ERR", "BAP_MCD")
+    for name, pred in zip(names, pred_streams, strict=False):
+        if isinstance(pred, tuple) and len(pred) == 2:
+            distortions.pop(f"ObjEval_{name}", None)
 
 
 def train_step(
@@ -271,6 +282,8 @@ def train_step(
             distortions = compute_distortions(
                 pred_out_feats_, out_feats, lengths, out_scaler, model_config
             )
+            if prediction_type == PredictionType.MULTISTREAM_HYBRID:
+                drop_diffusion_metrics(distortions, pred_out_feats)
             log_metrics.update(distortions)
 
     if train:
@@ -356,6 +369,10 @@ def train_loop(
     # Opt-in: write the checkpoints in a thread (except for the last one)
     ckpt_writer = (
         ThreadPoolExecutor(1) if config.train.get("async_checkpoint", False) else None
+    )
+    # Opt-in: the CPU part of the synthesis for tensorboard in another process (llsm)
+    eval_executor = (
+        ProcessPoolExecutor(1) if config.train.get("async_eval", False) else None
     )
     # Opt-in: faster diffusion models (same outputs up to rounding)
     if config.train.get("compile_diffnet", False):
@@ -481,6 +498,7 @@ def train_loop(
                         vocoder_config=vocoder_config,
                         max_num_eval_utts=config.train.max_num_eval_utts,
                         feature_type=config.data.get("feature_type", "world"),
+                        executor=eval_executor,
                     )
                     evaluated = True
                     if empty_cuda_cache:
@@ -582,8 +600,9 @@ def train_loop(
             )
             break
 
-    if ckpt_writer is not None:
-        ckpt_writer.shutdown()
+    for executor in (ckpt_writer, eval_executor):
+        if executor is not None:
+            executor.shutdown()
     save_checkpoint(
         logger,
         out_dir,
