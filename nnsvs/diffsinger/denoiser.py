@@ -1,6 +1,7 @@
 import math
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from importlib.util import find_spec
 from math import sqrt
 from typing import Any
 
@@ -191,6 +192,9 @@ def compile_diffnet(model: nn.Module) -> int:
     """Make all the :class:`DiffNet` in the model faster on CUDA: channels_last and
     ``torch.compile``. The weights and the state dict are unchanged.
 
+    Without Triton, which ``torch.compile`` needs on CUDA (e.g. on Windows), only
+    channels_last is used.
+
     Returns:
         int: The number of the modules.
     """
@@ -200,6 +204,9 @@ def compile_diffnet(model: nn.Module) -> int:
     config = torch._dynamo.config
     limit = max(config.recompile_limit, 8 * len(nets))
     config.recompile_limit = limit  # ty: ignore[invalid-assignment]
+    has_triton = find_spec("triton") is not None
     for m in nets:
-        m.fast_forward = torch.compile(m._forward_channels_last, dynamic=True)
+        m.fast_forward = m._forward_channels_last
+        if has_triton:
+            m.fast_forward = torch.compile(m.fast_forward, dynamic=True)
     return len(nets)

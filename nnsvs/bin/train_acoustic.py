@@ -395,8 +395,8 @@ def train_loop(
     eval_executor = (
         ProcessPoolExecutor(1) if config.train.get("async_eval", False) else None
     )
-    # Opt-in: faster diffusion models (same outputs up to rounding)
-    if config.train.get("compile_diffnet", False):
+    # Opt-in: faster diffusion models on CUDA (same outputs up to rounding)
+    if config.train.get("compile_diffnet", False) and device.type == "cuda":
         logger.info("Compile %s DiffNet", compile_diffnet(model))
 
     in_lf0_idx = config.data.in_lf0_idx

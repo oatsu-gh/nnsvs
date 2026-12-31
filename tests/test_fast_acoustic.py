@@ -196,3 +196,13 @@ def test_compile_diffnet_many_nets(monkeypatch: pytest.MonkeyPatch) -> None:
     with torch.no_grad():
         assert run_all(11) == 6
     assert run_all(12) == 6
+
+
+def test_compile_diffnet_without_triton(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("nnsvs.diffsinger.denoiser.find_spec", lambda _: None)
+    monkeypatch.setattr(torch, "compile", None)
+    net = DiffNet(4, encoder_hidden_dim=8, residual_layers=2, residual_channels=8)
+    args = torch.randn(2, 1, 4, 12), torch.tensor([1, 3]), torch.randn(2, 8, 12)
+    expected = net(*args)
+    assert compile_diffnet(net) == 1
+    torch.testing.assert_close(net(*args), expected)
