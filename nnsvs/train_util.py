@@ -4,7 +4,9 @@ import random
 import shutil
 import sys
 import types
+from collections import deque
 from collections.abc import Callable, Generator, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from glob import glob
 from multiprocessing import Manager
@@ -36,12 +38,14 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 from torch.utils import data as data_utils
+from torch.utils._pytree import tree_map_only
 from torch.utils.data.distributed import DistributedSampler
 from torch.utils.data.sampler import BatchSampler
 from torch.utils.tensorboard import SummaryWriter
 
 from nnsvs import optimizers as optim
 from nnsvs.base import BaseModel, PredictionType
+from nnsvs.diffsinger.denoiser import skip_diffnet
 from nnsvs.gen import gen_world_params
 from nnsvs.logger import getLogger
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu
@@ -580,6 +584,46 @@ def get_data_loaders(
     return data_loaders, samplers
 
 
+def sort_batch(
+    batch: tuple[torch.Tensor, torch.Tensor, torch.Tensor], pin_memory: bool = False
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Sort a mini-batch by length (descending), as PackedSequence needs."""
+    in_feats, out_feats, lengths = batch
+    lengths, indices = torch.sort(lengths, dim=0, descending=True)
+    in_feats, out_feats = in_feats[indices], out_feats[indices]
+    if pin_memory:
+        in_feats, out_feats = in_feats.pin_memory(), out_feats.pin_memory()
+    return in_feats, out_feats, lengths
+
+
+def iter_batches(
+    data_loader: data_utils.DataLoader, prefetch: int = 0
+) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+    """Iterate over the sorted mini-batches.
+
+    Args:
+        data_loader (DataLoader): Data loader.
+        prefetch (int): Number of mini-batches prepared ahead (and pinned) by a
+            thread, so that the GPU does not wait for them. 0: no thread.
+    """
+    # NOTE: here, not in the thread: it draws random numbers (order, base seed)
+    batches = iter(data_loader)
+    if prefetch <= 0:
+        yield from map(sort_batch, batches)
+        return
+    pin_memory = torch.cuda.is_available()
+
+    def load() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        batch = next(batches, None)
+        return None if batch is None else sort_batch(batch, pin_memory)
+
+    with ThreadPoolExecutor(1) as pool:
+        futures = deque(pool.submit(load) for _ in range(prefetch))
+        while (batch := futures.popleft().result()) is not None:
+            futures.append(pool.submit(load))
+            yield batch
+
+
 def set_epochs_based_on_max_steps_(
     train_config: DictConfig, steps_per_epoch: int, logger: logging.Logger
 ) -> None:
@@ -626,6 +670,11 @@ def set_epochs_based_on_max_steps_(
     logger.info(f"Number of iterations: {train_config.max_train_steps}")
 
 
+def _log_failed_save(future: Future) -> None:
+    if (error := future.exception()) is not None:
+        getLogger().error("Failed to save the checkpoint: %s", error)
+
+
 def save_checkpoint(
     logger: logging.Logger,
     out_dir: Path,
@@ -636,6 +685,7 @@ def save_checkpoint(
     is_best: bool = False,
     postfix: str = "",
     train_state: dict[str, Any] | None = None,
+    writer: ThreadPoolExecutor | None = None,
 ) -> None:
     """Save a checkpoint.
 
@@ -651,6 +701,8 @@ def save_checkpoint(
         postfix (str, optional): Postfix. Defaults to "".
         train_state (dict, optional): ``get_train_state`` (for
             ``resume.continue_training``).
+        writer (ThreadPoolExecutor, optional): Write the file in this single thread
+            pool, and return after copying the states to the CPU memory.
 
     """
     if dist.is_initialized() and dist.get_rank() != 0:
@@ -671,11 +723,21 @@ def save_checkpoint(
     }
     if train_state is not None:
         checkpoint.update(train_state)
-    torch.save(checkpoint, path)
 
-    logger.info(f"Saved checkpoint at {path}")
-    if not is_best:
-        shutil.copyfile(path, out_dir / f"latest{postfix}.pth")
+    def write(checkpoint: dict[str, Any]) -> None:
+        torch.save(checkpoint, path)
+        logger.info(f"Saved checkpoint at {path}")
+        if not is_best:
+            shutil.copyfile(path, out_dir / f"latest{postfix}.pth")
+
+    if writer is None:
+        write(checkpoint)
+        return
+    writer.submit(lambda: None).result()  # keep at most one copy in the memory
+    checkpoint = tree_map_only(
+        torch.Tensor, lambda x: x.detach().to("cpu", copy=True), checkpoint
+    )
+    writer.submit(write, checkpoint).add_done_callback(_log_failed_save)
 
 
 class EarlyStopping:
@@ -797,7 +859,8 @@ def recalibrate_batch_norm(
         m.reset_running_stats()
         m.momentum = None  # cumulative average
         m.train()
-    with fixed_rng(0, device), autocast("cuda", enabled=use_amp):
+    # NOTE: the denoisers come after all the batch norm layers
+    with fixed_rng(0, device), autocast("cuda", enabled=use_amp), skip_diffnet(model):
         for in_feats, out_feats, lengths in batches:
             lengths, indices = torch.sort(lengths, dim=0, descending=True)
             model(in_feats[indices].to(device), lengths, out_feats[indices].to(device))

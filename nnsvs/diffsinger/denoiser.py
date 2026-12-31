@@ -1,4 +1,6 @@
 import math
+from collections.abc import Generator
+from contextlib import contextmanager
 from math import sqrt
 from typing import Any
 
@@ -72,7 +74,21 @@ class ResidualBlock(nn.Module):
         return (x + residual) / sqrt(2.0), skip
 
 
+def _conv_channels_last(m: nn.Conv1d, x: torch.Tensor) -> torch.Tensor:
+    """``m(x)`` as a channels_last conv2d. x: [B, C, 1, T]"""
+    weight = m.weight.unsqueeze(2).contiguous(memory_format=torch.channels_last)
+    return F.conv2d(
+        x, weight, m.bias, padding=(0, int(m.padding[0])), dilation=(1, m.dilation[0])
+    )
+
+
 class DiffNet(nn.Module):
+    #: Use the faster memory format on CUDA (same weights and outputs). See
+    #: :func:`compile_diffnet`.
+    channels_last: bool = False
+    #: See :func:`skip_diffnet`.
+    skip: bool = False
+
     def __init__(
         self,
         in_dim: int = 80,
@@ -112,6 +128,10 @@ class DiffNet(nn.Module):
         :param cond: [B, M, T]
         :return:
         """
+        if self.skip:
+            return torch.zeros_like(spec)
+        if self.channels_last:
+            return self._forward_channels_last(spec, diffusion_step, cond)
         x = spec[:, 0]
         x = self.input_projection(x)  # x [B, residual_channel, T]
 
@@ -128,3 +148,55 @@ class DiffNet(nn.Module):
         x = F.relu(x)
         x = self.output_projection(x)  # [B, 80, T]
         return x[:, None, :, :]
+
+    def _forward_channels_last(
+        self, spec: torch.Tensor, diffusion_step: torch.Tensor, cond: torch.Tensor
+    ) -> torch.Tensor:
+        """Same as :meth:`forward`, without the layout conversions of conv1d (cuDNN
+        converts the input and the output of each AMP conv1d to NHWC and back)."""
+        conv = _conv_channels_last
+        memory_format = torch.channels_last
+        x = spec[:, 0].unsqueeze(2).contiguous(memory_format=memory_format)
+        x = F.relu(conv(self.input_projection, x))
+        cond = cond.unsqueeze(2).contiguous(memory_format=memory_format)
+        step = self.mlp(self.diffusion_embedding(diffusion_step))
+        skips = torch.zeros((), device=x.device, dtype=x.dtype)
+        for layer in self.residual_layers:
+            assert isinstance(layer, ResidualBlock)
+            y = x + layer.diffusion_projection(step)[:, :, None, None]
+            y = conv(layer.dilated_conv, y) + conv(layer.conditioner_projection, cond)
+            gate, filter = torch.chunk(y, 2, dim=1)
+            y = conv(layer.output_projection, torch.sigmoid(gate) * torch.tanh(filter))
+            residual, skip = torch.chunk(y, 2, dim=1)
+            x = (x + residual) / sqrt(2.0)
+            skips = skips + skip
+        x = F.relu(conv(self.skip_projection, skips / sqrt(len(self.residual_layers))))
+        return conv(self.output_projection, x).squeeze(2)[:, None]
+
+
+@contextmanager
+def skip_diffnet(model: nn.Module) -> Generator[None]:
+    """All the :class:`DiffNet` in the model return zeros without the computation, for
+    the forward passes that need only the other modules."""
+    nets = [m for m in model.modules() if isinstance(m, DiffNet)]
+    for m in nets:
+        m.skip = True
+    try:
+        yield
+    finally:
+        for m in nets:
+            m.skip = False
+
+
+def compile_diffnet(model: nn.Module) -> int:
+    """Make all the :class:`DiffNet` in the model faster on CUDA: channels_last and
+    ``torch.compile``. The weights and the state dict are unchanged.
+
+    Returns:
+        int: The number of the modules.
+    """
+    nets = [m for m in model.modules() if isinstance(m, DiffNet)]
+    for m in nets:
+        m.channels_last = True
+        m.compile(dynamic=True)
+    return len(nets)

@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm.contrib.logging import logging_redirect_tqdm
 
 from nnsvs.base import PredictionType
+from nnsvs.diffsinger.denoiser import compile_diffnet
 from nnsvs.mdn import mdn_get_most_probable_sigma_and_mu, mdn_loss
 from nnsvs.multistream import split_streams
 from nnsvs.svs import load_vocoder
@@ -36,6 +38,7 @@ from nnsvs.train_util import (
     fixed_rng,
     get_stream_weight,
     get_train_state,
+    iter_batches,
     log_params_from_omegaconf_dict,
     optimizer_step,
     recalibrate_batch_norm,
@@ -348,6 +351,16 @@ def train_loop(
         torch.cuda.is_available()
     )
 
+    # Opt-in: prepare this many mini-batches ahead in a thread
+    prefetch_batches = int(config.train.get("prefetch_batches", 0) or 0)
+    # Opt-in: write the checkpoints in a thread (except for the last one)
+    ckpt_writer = (
+        ThreadPoolExecutor(1) if config.train.get("async_checkpoint", False) else None
+    )
+    # Opt-in: faster diffusion models (same outputs up to rounding)
+    if config.train.get("compile_diffnet", False):
+        logger.info("Compile %s DiffNet", compile_diffnet(model))
+
     in_lf0_idx = config.data.in_lf0_idx
     in_rest_idx = config.data.in_rest_idx
     if in_lf0_idx is None or in_rest_idx is None:
@@ -415,16 +428,20 @@ def train_loop(
             evaluated = not (
                 epoch % eval_epoch_interval == 0 or epoch in (1, config.train.nepochs)
             )
+            batches = iter_batches(data_loaders[phase], prefetch_batches)
             for batch_idx, (in_feats, out_feats, lengths) in enumerate(
-                tqdm(data_loaders[phase], desc=f"{phase} iter", leave=False)
+                tqdm(
+                    batches,
+                    desc=f"{phase} iter",
+                    leave=False,
+                    total=len(data_loaders[phase]),
+                )
             ):
                 if train and len(bn_batches) < num_bn_batches:
                     bn_batches.append((in_feats, out_feats, lengths))
-                # NOTE: This is needed for pytorch's PackedSequence
-                lengths, indices = torch.sort(lengths, dim=0, descending=True)
                 in_feats, out_feats = (
-                    in_feats[indices].to(device),
-                    out_feats[indices].to(device),
+                    in_feats.to(device, non_blocking=True),
+                    out_feats.to(device, non_blocking=True),
                 )
                 # Compute denormalized log-F0 in the musical scores
                 with torch.no_grad():
@@ -537,6 +554,7 @@ def train_loop(
                     train_state=get_train_state(
                         epoch, train_iter, grad_scaler, data_loaders["train_no_dev"]
                     ),
+                    writer=ckpt_writer,
                 )
 
         lr_scheduler.step()
@@ -552,6 +570,7 @@ def train_loop(
                 train_state=get_train_state(
                     epoch, train_iter, grad_scaler, data_loaders["train_no_dev"]
                 ),
+                writer=ckpt_writer,
             )
 
         should_stop = early_stopping.sync(should_stop, device)
@@ -563,6 +582,8 @@ def train_loop(
             )
             break
 
+    if ckpt_writer is not None:
+        ckpt_writer.shutdown()
     save_checkpoint(
         logger,
         out_dir,
