@@ -1,5 +1,5 @@
 import math
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from math import sqrt
 from typing import Any
@@ -83,9 +83,8 @@ def _conv_channels_last(m: nn.Conv1d, x: torch.Tensor) -> torch.Tensor:
 
 
 class DiffNet(nn.Module):
-    #: Use the faster memory format on CUDA (same weights and outputs). See
-    #: :func:`compile_diffnet`.
-    channels_last: bool = False
+    #: The faster computation (same outputs). See :func:`compile_diffnet`.
+    fast_forward: Callable[..., torch.Tensor] | None = None
     #: See :func:`skip_diffnet`.
     skip: bool = False
 
@@ -130,8 +129,8 @@ class DiffNet(nn.Module):
         """
         if self.skip:
             return torch.zeros_like(spec)
-        if self.channels_last:
-            return self._forward_channels_last(spec, diffusion_step, cond)
+        if self.fast_forward is not None:
+            return self.fast_forward(spec, diffusion_step, cond)
         x = spec[:, 0]
         x = self.input_projection(x)  # x [B, residual_channel, T]
 
@@ -196,7 +195,11 @@ def compile_diffnet(model: nn.Module) -> int:
         int: The number of the modules.
     """
     nets = [m for m in model.modules() if isinstance(m, DiffNet)]
+    # NOTE: all the nets share the code, so its limit (8) is reached with several nets in
+    # the train and eval modes. PyTorch then silently runs without the compiled code.
+    config = torch._dynamo.config
+    limit = max(config.recompile_limit, 8 * len(nets))
+    config.recompile_limit = limit  # ty: ignore[invalid-assignment]
     for m in nets:
-        m.channels_last = True
-        m.compile(dynamic=True)
+        m.fast_forward = torch.compile(m._forward_channels_last, dynamic=True)
     return len(nets)

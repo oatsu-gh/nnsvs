@@ -1,5 +1,7 @@
 import logging
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -28,8 +30,8 @@ def test_diffnet_channels_last() -> None:
     torch.nn.init.normal_(net.output_projection.weight)  # zeros by default
     x, t, cond = torch.randn(2, 1, 6, 40), torch.tensor([3, 50]), torch.randn(2, 8, 40)
     outs, grads = [], []
-    for channels_last in (False, True):
-        net.channels_last = channels_last
+    for fast_forward in (None, net._forward_channels_last):
+        net.fast_forward = fast_forward
         net.zero_grad()
         y = net(x, t, cond)
         y.square().sum().backward()
@@ -159,3 +161,38 @@ def test_compile_diffnet_keeps_the_names() -> None:
     assert list(model.state_dict()) == names  # no "_orig_mod."
     plain.load_state_dict(model.state_dict(), strict=True)
     model.load_state_dict(plain.state_dict(), strict=True)
+
+
+def test_compile_diffnet_many_nets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The compiled code is used in all the modes, also after skip_diffnet."""
+    compiled = []
+
+    def backend(graph: torch.fx.GraphModule, _: list) -> Callable:
+        def run(*args: torch.Tensor) -> Any:  # noqa: ANN401
+            compiled.append(1)
+            return graph(*args)
+
+        return run
+
+    monkeypatch.setattr(torch, "compile", partial(torch.compile, backend=backend))
+    nets = torch.nn.ModuleList(
+        DiffNet(
+            in_dim=i + 2, encoder_hidden_dim=8, residual_layers=1, residual_channels=4
+        )
+        for i in range(6)
+    )
+    compile_diffnet(nets)
+
+    def run_all(length: int) -> int:
+        compiled.clear()
+        for i, net in enumerate(nets):
+            x = torch.randn(2, 1, i + 2, length)
+            net(x, torch.tensor([3, 5]), torch.randn(2, 8, length))
+        return len(compiled)
+
+    assert run_all(9) == 6
+    with skip_diffnet(nets), torch.no_grad():
+        assert run_all(9) == 0
+    with torch.no_grad():
+        assert run_all(11) == 6
+    assert run_all(12) == 6
