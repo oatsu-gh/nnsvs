@@ -75,7 +75,9 @@ def test_recalibrate_batch_norm() -> None:
     assert model.bn.momentum == model.unused.momentum == 0.1
     # kept as they were: weights and the layers not used in the forward pass
     assert torch.equal(_var(model.unused), torch.full((3,), 7.0))
-    assert all(map(torch.equal, model.parameters(), params, strict=True))
+    assert all(
+        torch.equal(p, q) for p, q in zip(model.parameters(), params, strict=True)
+    )
     assert not any(m.training for m in model.modules())
 
 

@@ -22,11 +22,16 @@ jobs:
 
   ty-pytest:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12: enunu_training_kit on Windows
+        python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python-version }}
       - name: Install OS dependencies
         run: sudo apt-get update && sudo apt-get install -y libsamplerate0 libsndfile1 cmake
       - name: Install dependencies (CPU-only torch)

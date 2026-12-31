@@ -122,6 +122,7 @@
 | 🔧  | ruff 設定を追加 (88 桁、ダブルクォート、D 系は無視) し、全関数に型注釈を付けた。ruff と ty の違反は 0 件               | b6305dc, de60fb7, a1646ec, 527d712 |
 | 🔧  | `torch.cuda.amp` を `torch.amp` に置き換えた。`librosa.resample` は keyword 引数で呼ぶようにした                       | 527d712                            |
 | 🔧  | Python 3.14 以降の forkserver で、`Dataset` のキャッシュ (`allow_cache: true` 時) が pickle できなかった問題を修正した | 4180f03                            |
+| 🔧  | Python 3.12 / 3.13 で動くように戻した | (this commit) | 3.14 以降でしか動かない書き方が 5 か所にあり、Python 3.12 (etk の Windows 配布版) では `train_acoustic` などが import で止まっていた。ruff・ty の対象を 3.12 にし、CI の pytest を 3.12 と 3.14 で実行する |
 | 🔧  | recipe の生成物 (`dump_wavehax/`、`train.log`) を .gitignore に追加し、履歴からも削除した                              | 65e28db                            |
 | 🔧  | GitHub Actions を ruff / ty / pytest の 1 本 (uv) に作り直した。pysen・typos・recipe test・旧 OS/Python matrix は廃止 | (this)                             |
 

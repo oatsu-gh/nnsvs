@@ -13,7 +13,7 @@ from glob import glob
 from multiprocessing import Manager
 from os.path import join
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import hydra
 import joblib
@@ -764,7 +764,7 @@ class EarlyStopping:
         self.num_bad_epochs = 0
 
     @classmethod
-    def from_config(cls, train_config: DictConfig) -> EarlyStopping:
+    def from_config(cls, train_config: DictConfig) -> Self:
         """Build from ``train.early_stopping`` (missing: disabled)."""
         es = train_config.get("early_stopping") or {}
         return cls(

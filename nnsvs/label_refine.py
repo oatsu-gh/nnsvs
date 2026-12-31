@@ -34,6 +34,7 @@ import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Self
 
 import numpy as np
 
@@ -97,7 +98,7 @@ class Label:
     texts: list[str]
 
     @classmethod
-    def load(cls, path: str | Path) -> Label:
+    def load(cls, path: str | Path) -> Self:
         rows = [ln.split(maxsplit=2) for ln in Path(path).read_text().splitlines()]
         rows = [r for r in rows if len(r) == 3]
         return cls(

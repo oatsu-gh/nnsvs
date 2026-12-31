@@ -67,7 +67,7 @@ class ConvNorm(torch.nn.Module):
         padding: int | None = None,
         dilation: int = 1,
         bias: bool = True,
-        w_init_gain: _NonlinearityType = "linear",
+        w_init_gain: "_NonlinearityType" = "linear",
     ) -> None:
         super().__init__()
         if padding is None:

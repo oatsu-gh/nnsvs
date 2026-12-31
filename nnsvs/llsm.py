@@ -120,7 +120,7 @@ def srand(seed: int) -> None:
         try:
             ctypes.CDLL(name).srand(ctypes.c_uint(seed))
             return
-        except OSError, AttributeError:
+        except (OSError, AttributeError):
             continue
 
 
