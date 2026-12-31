@@ -18,7 +18,7 @@ from util import (  # script-dir util, ty resolves another util
     trim_sil_and_pau,  # ty: ignore[missing-module-member]
 )
 
-from nnsvs.io.hts import offset_corrections
+from nnsvs.io.hts import OFFSET_CORRECTION_MODES, offset_corrections
 
 if len(sys.argv) != 2:
     print(f"USAGE: {sys.argv[0]} config_path")
@@ -63,8 +63,16 @@ for d in [lab_align_dst_dir, lab_score_dst_dir]:
 base_files = sorted(glob(join(config["out_dir"], "full_dtw", "*.lab")))
 black_list = []
 
-# offset_correction_mode: segment (original) / keep_global_median / none
+# Every recipe sets offset_correction_mode; older configs without it keep "segment"
+if "offset_correction_mode" not in config:
+    print("WARNING: offset_correction_mode is not set in the config: using segment.")
 offset_mode = config.get("offset_correction_mode", "segment")
+if offset_mode not in OFFSET_CORRECTION_MODES:
+    sys.exit(
+        f"Unknown offset_correction_mode: {offset_mode} "
+        f"(choose from {', '.join(OFFSET_CORRECTION_MODES)})"
+    )
+print(f"offset_correction_mode: {offset_mode}")
 
 
 def _segment_offset(lab_align: hts.HTSLabelFile, lab_score: hts.HTSLabelFile) -> int:

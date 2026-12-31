@@ -1,11 +1,17 @@
+import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+import yaml
 from nnmnkwii.io import hts
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "recipes/_common/no2/utils"))
 
 from util import score_shift_falls_back, shift_score
+
+RECIPES = Path(__file__).parents[1] / "recipes"
+NO2_UTILS = RECIPES / "_common/no2/utils"
 
 
 def _lab(rows: list[tuple[int, int, str]]) -> hts.HTSLabelFile:
@@ -50,3 +56,36 @@ def test_offset_corrections_modes() -> None:
         450000,
     ]
     assert offset_corrections([], "keep_global_median") == []
+
+
+# finalize_lab.py is the only reader of global_offset_correction
+NO2_CONFIGS = [
+    p
+    for p in sorted(RECIPES.glob("*/*/*config.yaml"))
+    if "global_offset_correction:" in p.read_text(encoding="utf-8")
+]
+
+
+@pytest.mark.parametrize(
+    "path", NO2_CONFIGS, ids=lambda p: str(p.relative_to(RECIPES).parent)
+)
+def test_no2_recipes_set_offset_correction_mode(path: Path) -> None:
+    from nnsvs.io.hts import OFFSET_CORRECTION_MODES
+
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert config["offset_correction_mode"] in OFFSET_CORRECTION_MODES
+
+
+def test_finalize_lab_rejects_unknown_offset_correction_mode(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"out_dir: {tmp_path.as_posix()}\noffset_correction_mode: median\n",
+        encoding="utf-8",
+    )
+    res = subprocess.run(
+        [sys.executable, str(NO2_UTILS / "finalize_lab.py"), str(config)],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "Unknown offset_correction_mode: median" in res.stderr
