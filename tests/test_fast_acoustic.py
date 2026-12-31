@@ -9,7 +9,7 @@ import torch
 from torch.utils import data as data_utils
 
 from nnsvs.bin.train_acoustic import drop_diffusion_metrics
-from nnsvs.diffsinger.denoiser import DiffNet, skip_diffnet
+from nnsvs.diffsinger.denoiser import DiffNet, compile_diffnet, skip_diffnet
 from nnsvs.train_util import (
     ShuffleBatchSampler,
     collate_fn_default,
@@ -147,3 +147,15 @@ def test_eval_llsm_in_process() -> None:
     assert logs[0].keys() == logs[1].keys()
     for k, v in logs[0].items():
         np.testing.assert_allclose(logs[1][k], v, err_msg=k)
+
+
+def test_compile_diffnet_keeps_the_names() -> None:
+    model, plain = (
+        torch.nn.ModuleDict({"net": DiffNet(in_dim=6, residual_layers=2)})
+        for _ in range(2)
+    )
+    names = list(model.state_dict())
+    assert compile_diffnet(model) == 1
+    assert list(model.state_dict()) == names  # no "_orig_mod."
+    plain.load_state_dict(model.state_dict(), strict=True)
+    model.load_state_dict(plain.state_dict(), strict=True)
