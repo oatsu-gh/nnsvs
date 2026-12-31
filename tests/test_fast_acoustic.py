@@ -174,6 +174,8 @@ def test_compile_diffnet_many_nets(monkeypatch: pytest.MonkeyPatch) -> None:
 
         return run
 
+    # Triton is not needed for this backend
+    monkeypatch.setattr("nnsvs.diffsinger.denoiser.find_spec", lambda _: True)
     monkeypatch.setattr(torch, "compile", partial(torch.compile, backend=backend))
     nets = torch.nn.ModuleList(
         DiffNet(
