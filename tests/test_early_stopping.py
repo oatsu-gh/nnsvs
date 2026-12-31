@@ -51,6 +51,7 @@ def _run_train_loop(
     early_stopping: dict | None,
     mod: ModuleType = train_mod,
     make_scheduler: Callable | None = None,
+    train_extra: dict | None = None,
 ) -> tuple[int, float]:
     """Run train_loop with a fake train_step; the model weight is set to the epoch."""
     model = nn.Linear(1, 1, bias=False)
@@ -76,6 +77,7 @@ def _run_train_loop(
     }
     if early_stopping is not None:
         train_config["early_stopping"] = early_stopping
+    train_config.update(train_extra or {})
     config = OmegaConf.create(
         {"train": train_config, "model": {"stream_weights": None, "stream_sizes": None}}
     )
@@ -185,3 +187,22 @@ def test_train_loop_reduce_lr_on_plateau(
     # lr is halved after patience (1) + 1 bad epochs; the scheduler saw the dev loss
     assert made[0].get_last_lr()[0] < 0.1
     assert made[0].best == 1.0
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_train_acoustic_empty_cuda_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    calls = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append(1))
+    _run_train_loop(
+        tmp_path,
+        monkeypatch,
+        [1.0, 0.5],
+        None,
+        mod=train_acoustic_mod,
+        train_extra={"empty_cuda_cache": enabled},
+    )
+    # 2 epochs x 2 phases, plus after the synthesis (eval_model) of the first and last epoch
+    assert len(calls) == (6 if enabled else 0)

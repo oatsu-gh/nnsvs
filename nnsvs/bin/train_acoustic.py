@@ -341,6 +341,12 @@ def train_loop(
     num_bn_batches = int(config.train.get("bn_recalibration_batches", 0) or 0)
     bn_batches: list = []
     should_stop = False
+    # Opt-in: release the cached GPU memory after the synthesis for tensorboard and at
+    # the end of each phase. On WSL a GPU memory full of cached blocks (left by the
+    # synthesis or the dev phase) slows the following training steps by several times.
+    empty_cuda_cache = bool(config.train.get("empty_cuda_cache", False)) and (
+        torch.cuda.is_available()
+    )
 
     in_lf0_idx = config.data.in_lf0_idx
     in_rest_idx = config.data.in_rest_idx
@@ -460,6 +466,8 @@ def train_loop(
                         feature_type=config.data.get("feature_type", "world"),
                     )
                     evaluated = True
+                    if empty_cuda_cache:
+                        torch.cuda.empty_cache()
 
                 seed = None if train or dev_seed is None else dev_seed + batch_idx
                 # NOTE: with grad, a dev step would keep the graph of the previous one
@@ -496,6 +504,8 @@ def train_loop(
                     except KeyError:
                         running_metrics[k] = float(v)
 
+            if empty_cuda_cache:
+                torch.cuda.empty_cache()
             ave_loss = running_loss / len(data_loaders[phase])
             logger.info("[%s] [Epoch %s]: loss %s", phase, epoch, ave_loss)
             if writer is not None:
