@@ -38,6 +38,7 @@
 | ➕  | llsm の V/UV で、有声音素の中だけ別の HNR 閾値を使う | (本 commit) | `acoustic.vuv_voiced_phone_hnr_threshold` (dB、既定 `null` = 従来どおり)。ラベルが母音・有声子音の frame では `vuv_hnr_threshold` との低いほうを使う。通常の閾値では n m r y w g b d z j の一部が無声になり、雑音として合成されていた (試聴 6 問とも 0 dB が良い)。`vuv_voiced_phone_f0_cent` (既定 0 = 無効) は、それで有声になった frame の F0 が、他の有声 frame の補間値から指定 cent を超えて外れたときに補間値へ置き換える。使うなら **re-dump が必要** |
 | 🔧  | llsm の `encode` が、完全な無音 (振幅 0) の有声 frame で NaN を出さない | (本 commit) | vt が -inf の frame の hmc を、前後の有効な frame から補間する。従来は `prepare_features` が有限値の検査で止まった。それ以外の frame の値は変わらない |
 | ➕  | llsm の F0 の取りこぼしを別の抽出器で補う | (本 commit) | `acoustic.f0_dropout_extractor` (既定 `null`、例 `dio`)。母音・有声子音で `f0_extractor` が F0 を出さない frame だけに使い、HNR を測り直して V/UV を決める。harvest は、はっきりした長い母音を 0.3 秒以上取りこぼすことがある (多歌手 109 曲の例で、波形の一致度 0.34 → 0.93 以上)。使うなら **re-dump が必要** |
+| ⚠   | acoustic 学習の dev を 2 epoch ごとにした (`train.dev_epoch_interval`) | (this commit) | `defaults.yaml` の既定は 2 (キーのない config は従来どおり毎 epoch)。1 で毎 epoch。最初・最後・保存・`eval_epoch_interval` の epoch では必ず dev を行う (schedule-free の平均重みへの切り替えと BatchNorm の統計の取り直しが dev の始めにあるため)。学習される重みは変わらない。best_loss.pth の候補は減る。early stopping の `patience` は従来どおり epoch 数で数える。学習時間の短縮 (llsm + diffusion の実測からの計算値): 2 で 3.5 %、3 で 4.7 %、5 で 5.6 %、10 で 6.3 % |
 
 ## 2. 追加機能
 

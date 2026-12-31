@@ -18,6 +18,12 @@ checkpoint_epoch_interval: 20
 # overrides checkpoint_epoch_interval: save every N steps (rounded to epochs)
 checkpoint_step_interval: null
 
+# Run the dev phase (dev loss, best_loss.pth, early stopping) every N epochs. It also runs
+# at the first and the last epoch and wherever a checkpoint is saved or evaluated.
+# 1: every epoch. The trained weights do not change. 2 saves about 3.5 % of the training
+# time, 3: 4.7 %, 5: 5.6 %, 10: 6.3 % (diffusion acoustic model).
+dev_epoch_interval: 2
+
 # Schedule-free optimizers train with other weights than the saved (averaged) ones, so
 # the batch norm statistics do not match them. If > 0, recompute the statistics with the
 # averaged weights before each dev phase on this many mini-batches (recommended: 10).

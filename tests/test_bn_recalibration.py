@@ -1,6 +1,7 @@
-"""train.bn_recalibration_batches / dev_seed / checkpoint_step_interval."""
+"""train.bn_recalibration_batches / dev_seed / dev_epoch_interval / checkpoint_step_interval."""
 
 import logging
+from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -222,6 +223,76 @@ def test_dev_phase_without_grad(
 ) -> None:
     """No graph in the dev phase, and the training after it still works."""
     assert _train(tmp_path, monkeypatch).dev_grad == [False] * 6
+
+
+@pytest.mark.parametrize(
+    ("dev", "evaluation", "checkpoint", "nepochs", "expected"),
+    [
+        (1, 1, 100, 4, [1, 2, 3, 4]),
+        (2, 1, 100, 7, [1, 2, 4, 6, 7]),
+        # also where the weights are saved or evaluated
+        (4, 1, 3, 9, [1, 3, 4, 6, 8, 9]),
+        (4, 5, 100, 11, [1, 4, 5, 8, 10, 11]),
+    ],
+)
+def test_is_dev_epoch(
+    dev: int, evaluation: int, checkpoint: int, nepochs: int, expected: list[int]
+) -> None:
+    epochs = [
+        e
+        for e in range(1, nepochs + 1)
+        if train_acoustic_mod.is_dev_epoch(e, dev, evaluation, checkpoint, nepochs)
+    ]
+    assert epochs == expected
+
+
+@pytest.fixture
+def _float64() -> Generator[None]:
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(torch.float32)
+
+
+@pytest.mark.usefixtures("_float64")
+@pytest.mark.parametrize("schedule_free", [True, False])
+def test_dev_epoch_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schedule_free: bool
+) -> None:
+    """Fewer dev phases, but the same weights and batch norm statistics are saved.
+
+    float64: this toy model amplifies the rounding of the switch between the training and
+    the averaged weights.
+    """
+    options: dict[str, Any] = {
+        "nepochs": 8,
+        "checkpoint_epoch_interval": 3,
+        "bn_recalibration_batches": 2,
+        "dev_seed": 0,
+    }
+    every, second = (
+        _train(
+            tmp_path / str(n),
+            monkeypatch,
+            schedule_free,
+            dev_epoch_interval=n,
+            **options,
+        )
+        for n in (1, 2)
+    )
+    assert len(every.dev_noise) == 2 * 8
+    assert len(second.dev_noise) == 2 * 6  # epochs 1, 2, 3, 4, 6, 8
+    for name in ("epoch0003", "epoch0006", "latest"):
+        a, b = (
+            torch.load(tmp_path / str(n) / f"{name}.pth")["state_dict"] for n in (1, 2)
+        )
+        for k, v in a.items():
+            torch.testing.assert_close(b[k], v)
+
+
+def test_dev_epoch_interval_default() -> None:
+    path = Path(train_acoustic_mod.__file__).parent / "conf/train_acoustic/train"
+    config = OmegaConf.load(path / "defaults.yaml")
+    assert config.dev_epoch_interval == 2
 
 
 def test_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

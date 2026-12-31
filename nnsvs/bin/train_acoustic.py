@@ -321,6 +321,27 @@ def train_step(
     return loss, log_metrics
 
 
+def is_dev_epoch(
+    epoch: int,
+    dev_interval: int,
+    eval_interval: int,
+    checkpoint_interval: int,
+    nepochs: int,
+) -> bool:
+    """Whether to run the dev phase in this epoch.
+
+    Besides every ``dev_interval`` epochs, it always runs where the weights are saved or
+    evaluated: the dev phase switches schedule-free optimizers to the averaged weights and
+    recalibrates the batch norm statistics, so a checkpoint without it would be broken.
+    """
+    return (
+        epoch % dev_interval == 0
+        or epoch in (1, nepochs)
+        or epoch % checkpoint_interval == 0
+        or (eval_interval > 1 and epoch % eval_interval == 0)
+    )
+
+
 @logging_redirect_tqdm()  # keep tqdm bars intact while logging
 def train_loop(
     config: DictConfig,
@@ -409,8 +430,15 @@ def train_loop(
         from tqdm.auto import tqdm
 
     # eval_model (synthesis + figures/audio for tensorboard) runs on the first dev batch
-    # every eval_epoch_interval epochs (and at the first and the last epoch)
+    # every eval_epoch_interval epochs (and at the first and the last epoch; 1: in every
+    # dev phase)
     eval_epoch_interval = max(1, int(config.train.get("eval_epoch_interval", 1)))
+    # The dev phase runs every dev_epoch_interval epochs (see is_dev_epoch). It does not
+    # change the trained weights. Training time saved, compared with 1 (calculated from
+    # the llsm + diffusion model, 40000 steps, RTX 4070 Ti SUPER: 1.8 s of the 26 s of an
+    # epoch are the dev phase):
+    #   2: 3.5 %, 3: 4.7 %, 4: 5.3 %, 5: 5.6 %, 10: 6.3 %, without dev phase: 7.0 %
+    dev_epoch_interval = max(1, int(config.train.get("dev_epoch_interval", 1) or 1))
 
     start_epoch, train_iter = resume_training_state(
         logger,
@@ -419,14 +447,23 @@ def train_loop(
         grad_scaler,
         data_loaders["train_no_dev"],
     )
-    epoch = start_epoch
+    epoch = last_dev_epoch = start_epoch
     for epoch in tqdm(
         range(start_epoch + 1, config.train.nepochs + 1),
         desc="Epochs",
         colour="green",
     ):
+        run_dev = is_dev_epoch(
+            epoch,
+            dev_epoch_interval,
+            eval_epoch_interval,
+            config.train.checkpoint_epoch_interval,
+            config.train.nepochs,
+        )
         for phase in data_loaders:
             train = phase.startswith("train")
+            if not (train or run_dev):
+                continue
             # schedulefree optimizers need to switch between train and eval modes
             if hasattr(optimizer, "train"):
                 optimizer.train() if train else optimizer.eval()  # ty: ignore[not-callable, missing-attribute]  # schedulefree-only API
@@ -454,7 +491,7 @@ def train_loop(
                     total=len(data_loaders[phase]),
                 )
             ):
-                if train and len(bn_batches) < num_bn_batches:
+                if train and run_dev and len(bn_batches) < num_bn_batches:
                     bn_batches.append((in_feats, out_feats, lengths))
                 in_feats, out_feats = (
                     in_feats.to(device, non_blocking=True),
@@ -557,7 +594,10 @@ def train_loop(
 
             if not train:
                 last_dev_loss = ave_loss
-                should_stop = early_stopping.step(ave_loss, epoch)
+                should_stop = early_stopping.step(
+                    ave_loss, epoch, epoch - last_dev_epoch
+                )
+                last_dev_epoch = epoch
             if not train and ave_loss < best_dev_loss:
                 best_dev_loss = ave_loss
                 best_epoch = epoch

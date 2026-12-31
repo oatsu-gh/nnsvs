@@ -29,6 +29,13 @@ def test_patience() -> None:
     assert es.best_loss == 2.9
 
 
+def test_patience_counts_epochs_without_dev_phase() -> None:
+    es = EarlyStopping(patience=4)
+    assert not es.step(1.0, 2, 2)
+    assert not es.step(2.0, 4, 2)
+    assert es.step(2.0, 6, 2)
+
+
 @pytest.mark.parametrize("patience", [None, 0])
 def test_disabled(patience: int | None) -> None:
     es = EarlyStopping(patience=patience)

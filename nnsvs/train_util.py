@@ -777,14 +777,18 @@ class EarlyStopping:
     def enabled(self) -> bool:
         return self.patience > 0
 
-    def step(self, loss: float, epoch: int) -> bool:
-        """Update with the dev loss of ``epoch`` and return True if training should stop."""
+    def step(self, loss: float, epoch: int, num_epochs: int = 1) -> bool:
+        """Update with the dev loss of ``epoch`` and return True if training should stop.
+
+        ``num_epochs``: epochs since the previous call (> 1 if not every epoch has a dev
+        phase), so that ``patience`` always counts epochs.
+        """
         if loss < self.best_loss - self.min_delta:
             self.best_loss = loss
             self.best_epoch = epoch
             self.num_bad_epochs = 0
         else:
-            self.num_bad_epochs += 1
+            self.num_bad_epochs += num_epochs
         return self.enabled and self.num_bad_epochs >= self.patience
 
     def sync(self, should_stop: bool, device: torch.device) -> bool:
