@@ -24,6 +24,19 @@ checkpoint_step_interval: null
 # time, 3: 4.7 %, 5: 5.6 %, 10: 6.3 % (diffusion acoustic model).
 dev_epoch_interval: 2
 
+# Faster training with the same results up to rounding (about 1.4 times in total for the
+# llsm + diffusion model on an RTX 4070 Ti SUPER). All of them are off by default.
+# Prepare this many mini-batches ahead in a thread (recommended: 2)
+prefetch_batches: 0
+# channels_last and torch.compile for DiffNet (the first epoch is slower)
+compile_diffnet: false
+# Write the checkpoints in a thread
+async_checkpoint: false
+# Run the CPU part of the llsm synthesis for tensorboard in another process
+async_eval: false
+# Release the cached GPU memory after each phase (WSL: a full GPU memory slows the training)
+empty_cuda_cache: false
+
 # Schedule-free optimizers train with other weights than the saved (averaged) ones, so
 # the batch norm statistics do not match them. If > 0, recompute the statistics with the
 # averaged weights before each dev phase on this many mini-batches (recommended: 10).
