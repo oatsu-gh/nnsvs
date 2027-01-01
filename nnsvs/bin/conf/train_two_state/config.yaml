@@ -76,6 +76,9 @@ train:
   wave_weights:
     spectral: 1.0
     gan: 1.0
+  # The losses on the waveform see only movements faster than this [frames] (odd, 0: see
+  # all). Otherwise they weaken the breath, see nnsvs.wave_loss.WaveLoss
+  wave_level_frames: 21
   num_segments: 12
   segment_frames: 120
   # Smaller: less GPU memory

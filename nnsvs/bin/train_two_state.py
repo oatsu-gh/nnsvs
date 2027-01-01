@@ -417,6 +417,7 @@ def train_sounding_models(
         segment_frames=options.segment_frames,
         segments_per_pass=options.segments_per_pass,
         warmup_steps=min(500, options.max_steps // 10),
+        level_frames=options.wave_level_frames,
     )
     optimizer = torch.optim.AdamW(
         parts.parameters(), options.lr, (0.8, 0.99), weight_decay=1e-4

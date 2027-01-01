@@ -35,6 +35,15 @@ def spectral_distance(
     return out / len(win_lengths)
 
 
+def slow_part(x: torch.Tensor, weight: torch.Tensor, frames: int) -> torch.Tensor:
+    """Moving average over ``frames`` (odd) of (B, T, D), without frames of weight 0"""
+
+    def pool(z: torch.Tensor) -> torch.Tensor:
+        return F.avg_pool1d(z.transpose(1, 2), frames, 1, frames // 2).transpose(1, 2)
+
+    return pool(x * weight) / pool(weight).clamp(min=0.5 / frames)
+
+
 class FixedVocoder(nn.Module):
     """wavehax with soft voicing, whose generator is not trained.
 
@@ -114,6 +123,12 @@ class WaveLoss(nn.Module):
     therefore scaled, for each level and loss, so that its size per frame is ``weights``
     times the size of the gradient of the feature loss.
 
+    Wherever a prediction is not exact, both losses are smaller with less noise (breath),
+    because its random details do not match those of the recording. With
+    ``level_frames``, they see only the fast movements: the slow part of the difference
+    from the recording is removed before the synthesis. The level of the noise and the
+    voice is then learned only from the feature loss.
+
     Args:
         vocoder (FixedVocoder): vocoder.
         lr (float): learning rate of the discriminator.
@@ -123,6 +138,7 @@ class WaveLoss(nn.Module):
         segment_frames (int): length of a segment.
         segments_per_pass (int): segments synthesized at once (GPU memory).
         warmup_steps (int): steps in which only the discriminator is trained.
+        level_frames (int): window of the slow part [frames] (odd). 0: do not remove it.
     """
 
     def __init__(
@@ -135,6 +151,7 @@ class WaveLoss(nn.Module):
         segment_frames: int = 120,
         segments_per_pass: int = 6,
         warmup_steps: int = 500,
+        level_frames: int = 0,
     ) -> None:
         from wavehax.losses import AdversarialLoss, FeatureMatchingLoss
 
@@ -143,6 +160,9 @@ class WaveLoss(nn.Module):
         self.weights = dict.fromkeys(LOSSES, 1.0) | (weights or {})
         if set(self.weights) != set(LOSSES):
             raise ValueError(f"weights must be given for {LOSSES}: {self.weights}")
+        if level_frames and level_frames % 2 == 0:
+            raise ValueError(f"level_frames must be odd or 0: {level_frames}")
+        self.level_frames = level_frames
         self.win_lengths = win_lengths
         self.num_segments = num_segments
         self.segment_frames = segment_frames
@@ -219,7 +239,12 @@ class WaveLoss(nn.Module):
         Returns:
             tuple: gradient (B, T, D), and values for logging
         """
-        shown = torch.where(fixed, target, pred)
+        shown = pred
+        if self.level_frames:
+            inside = torch.arange(pred.shape[1])[None] < lengths[:, None]
+            weight = (inside.to(pred.device)[..., None] & ~fixed).to(pred.dtype)
+            shown = pred - slow_part(pred - target, weight, self.level_frames)
+        shown = torch.where(fixed, target, shown)
         grads: dict[str, torch.Tensor] = {}
         logs: dict[str, float] = {}
         index = self._segments(lengths, generator)
