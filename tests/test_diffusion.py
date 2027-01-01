@@ -154,3 +154,77 @@ def test_diffusion_clip_x0(clip_x0: float) -> None:
     y_hat = model.inference(torch.zeros(1, 7, 4))
     # the last step returns the clipped x0 estimate (in units of norm_scale)
     assert torch.allclose(y_hat, torch.full_like(y_hat, clip_x0 * model.norm_scale))
+
+
+class _OracleDenoiser(torch.nn.Module):
+    """Returns the output with which the x0 estimate is exactly ``x0``."""
+
+    in_dim = 3
+
+    def __init__(self, x0: float, sigma_data: float) -> None:
+        super().__init__()
+        self.x0, self.sigma_data = x0, sigma_data
+        self.seen: list[int] = []
+
+    def forward(
+        self, x: torch.Tensor, t: torch.Tensor, cond: torch.Tensor
+    ) -> torch.Tensor:
+        self.seen.append(int(t[0]))
+        betas = torch.linspace(1e-4, 0.06, 100)
+        abar = torch.cumprod(1 - betas, 0)[t][:, None, None, None]
+        sigma = (1 / abar - 1).sqrt()
+        var = sigma**2 + self.sigma_data**2
+        skip, out = self.sigma_data**2 / var, sigma * self.sigma_data / var.sqrt()
+        return (skip * x / abar.sqrt() - self.x0) / out
+
+
+@pytest.mark.parametrize("steps", [[99], [99, 15, 6, 2], list(range(99, 0, -7))])
+def test_few_step_diffusion_recovers_x0(steps: list[int]) -> None:
+    net = _OracleDenoiser(0.3, 0.1)
+    model = GaussianDiffusion(
+        in_dim=4, out_dim=3, denoise_fn=net, sigma_data=0.1, sample_steps=steps
+    )
+    y_hat = model.inference(torch.zeros(2, 7, 4))
+    assert net.seen == steps
+    assert torch.allclose(
+        y_hat, torch.full((2, 7, 3), 0.3 * model.norm_scale), atol=1e-3
+    )
+    # the training target is what the oracle returns
+    target, pred = model(torch.zeros(2, 7, 4), None, torch.full((2, 7, 3), 3.0))
+    assert torch.allclose(target, pred, atol=1e-3)
+
+
+def test_few_step_diffusion_noise_levels() -> None:
+    model = GaussianDiffusion(
+        in_dim=4,
+        out_dim=3,
+        denoise_fn=_OracleDenoiser(0.0, 0.1),
+        sigma_data=0.1,
+        sample_steps=[99, 15],
+    )
+    init_seed(0)
+    t = model._random_steps(20000, torch.device("cpu"))
+    level = model.sqrt_recipm1_alphas_cumprod.log()
+    assert t.min() == 1 and t.max() == 99
+    # uniform on a log scale: as many samples in the lower half as in the upper half
+    low = (level[t] < (level[1] + level[99]) / 2).float().mean()
+    assert abs(low - 0.5) < 0.05
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"sigma_data": 0.1},
+        {"sample_steps": [99, 15]},
+        {"sigma_data": 0.0, "sample_steps": [99, 15]},
+        {"sigma_data": 0.1, "sample_steps": [15, 99]},
+        {"sigma_data": 0.1, "sample_steps": [99, 99]},
+        {"sigma_data": 0.1, "sample_steps": [100, 15]},
+        {"sigma_data": 0.1, "sample_steps": [15, -1]},
+    ],
+)
+def test_few_step_diffusion_invalid_params(params: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        GaussianDiffusion(
+            in_dim=4, out_dim=3, denoise_fn=_DivergingDenoiser(), **params
+        )

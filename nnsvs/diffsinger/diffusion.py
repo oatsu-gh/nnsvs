@@ -1,5 +1,5 @@
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 
 import numpy as np
@@ -86,9 +86,17 @@ class GaussianDiffusion(BaseModel):
         norm_scale: float = 10,
         pndm_speedup: int | None = None,
         clip_x0: float = 1.0,
+        sigma_data: float | None = None,
+        sample_steps: Sequence[int] | None = None,
     ) -> None:
         # clip_x0: bound of the x0 estimate at sampling, in the normalized space
         # (features / norm_scale): 1.0 = ±norm_scale std of standardized features
+        # sigma_data: opt-in few-step sampling. The network estimates x0 directly with
+        # the EDM preconditioning (https://arxiv.org/abs/2206.00364); the value is the
+        # std of the data in the normalized space (0.1 for standardized features and
+        # norm_scale=10). Weights trained to predict the noise can be fine-tuned
+        # sample_steps: decreasing diffusion steps visited at sampling (sigma_data only).
+        # Few steps flatten fine details: prefer 16 over 4 unless speed matters
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
@@ -114,6 +122,21 @@ class GaussianDiffusion(BaseModel):
 
         if pndm_speedup:
             raise NotImplementedError("pndm_speedup is not implemented yet")
+
+        self.sigma_data = sigma_data
+        self.sample_steps = [int(t) for t in sample_steps or []]
+        if (sigma_data is None) != (not self.sample_steps):
+            raise ValueError("sigma_data and sample_steps must be given together")
+        if sigma_data is not None and sigma_data <= 0:
+            raise ValueError(f"sigma_data must be positive: {sigma_data}")
+        if self.sample_steps and (
+            self.sample_steps != sorted(set(self.sample_steps), reverse=True)
+            or self.sample_steps[0] >= K_step
+            or self.sample_steps[-1] < 0
+        ):
+            raise ValueError(
+                f"sample_steps must decrease within [0, {K_step}): {self.sample_steps}"
+            )
 
         if betas is not None:
             betas = (
@@ -314,6 +337,42 @@ class GaussianDiffusion(BaseModel):
             + extract(self.sqrt_one_minus_alphas_cumprod, t, x_start.shape) * noise
         )
 
+    def _edm_coefs(
+        self, t: torch.Tensor, x_shape: tuple[int, ...]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """(sigma, c_skip, c_out) of x0 = c_skip * (x0 + sigma * noise) + c_out * F"""
+        assert self.sigma_data is not None
+        sigma = extract(self.sqrt_recipm1_alphas_cumprod, t, x_shape)
+        var = sigma**2 + self.sigma_data**2
+        return sigma, self.sigma_data**2 / var, sigma * self.sigma_data / var.sqrt()
+
+    def _random_steps(self, B: int, device: torch.device) -> torch.Tensor:
+        """Diffusion steps whose noise level is uniform on a log scale"""
+        level = self.sqrt_recipm1_alphas_cumprod[1:].log()
+        u = level[0] + (level[-1] - level[0]) * torch.rand(B, 1, device=device)
+        return (level[None] - u).abs().argmin(1) + 1
+
+    def _sample_few_steps(self, x: torch.Tensor, cond: torch.Tensor) -> torch.Tensor:
+        """Deterministic sampling (probability flow ODE) from unit noise x"""
+        steps = [
+            torch.full((x.shape[0],), t, device=x.device, dtype=torch.long)
+            for t in self.sample_steps
+        ]
+        x0 = x
+        for i, t in enumerate(steps):
+            sigma, c_skip, c_out = self._edm_coefs(t, x.shape)
+            if i == 0:
+                x = sigma * x
+            # the network takes the variance-preserving scale, and its output has the
+            # sign of the noise, as in noise prediction
+            noisy = extract(self.sqrt_alphas_cumprod, t, x.shape) * x
+            x0 = c_skip * x - c_out * self.denoise_fn(noisy, t, cond)
+            x0 = x0.clamp(-self.clip_x0, self.clip_x0)
+            if i + 1 < len(steps):
+                sigma_next = self._edm_coefs(steps[i + 1], x.shape)[0]
+                x = x0 + sigma_next / sigma * (x - x0)
+        return x0
+
     def forward(
         self,
         cond: torch.Tensor,
@@ -321,6 +380,9 @@ class GaussianDiffusion(BaseModel):
         y: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Forward step
+
+        The returned pair is (target, prediction): the noise and its estimate, or the
+        preconditioned target of the x0 estimate if ``sigma_data`` is given.
 
         Args:
             cond (torch.Tensor): conditioning features of shaep (B, T, encoder_hidden_dim)
@@ -341,13 +403,20 @@ class GaussianDiffusion(BaseModel):
         cond = cond.transpose(1, 2)
 
         assert y is not None, "y is required for training"
-        t = torch.randint(0, self.K_step, (B,), device=device).long()
+        few_step = self.sigma_data is not None
+        if few_step:
+            t = self._random_steps(B, device)
+        else:
+            t = torch.randint(0, self.K_step, (B,), device=device).long()
         x = self._norm(y, self.norm_scale)
         x = x.transpose(1, 2)[:, None, :, :]  # [B, 1, M, T]
 
         noise = torch.randn_like(x)
         x_noisy = self.q_sample(x_start=x, t=t, noise=noise)
         x_recon = self.denoise_fn(x_noisy, t, cond)
+        if few_step:
+            sigma, c_skip, c_out = self._edm_coefs(t, x.shape)
+            noise = (c_skip * (x + sigma * noise) - x) / c_out
 
         noise = noise.squeeze(1).transpose(1, 2)
         x_recon = x_recon.squeeze(1).transpose(1, 2)
@@ -370,7 +439,9 @@ class GaussianDiffusion(BaseModel):
         shape = (cond.shape[0], 1, self.out_dim, cond.shape[2])
         x = torch.randn(shape, device=device)
 
-        if self.pndm_speedup:
+        if self.sample_steps:
+            x = self._sample_few_steps(x, cond)
+        elif self.pndm_speedup:
             self.noise_list = deque(maxlen=4)
             iteration_interval = int(self.pndm_speedup)
             for i in tqdm(
