@@ -23,6 +23,7 @@ from nnsvs.acoustic_models.tacotron_f0 import (
     MDNResF0NonAttentiveDecoder,
     ResF0NonAttentiveDecoder,
 )
+from nnsvs.acoustic_models.two_state import TwoStateParametricModel
 from nnsvs.acoustic_models.util import predict_lf0_with_residual
 from nnsvs.base import BaseModel, Lengths, PredictionType
 from nnsvs.layers.conv import ResnetBlock, WNConv1d
@@ -50,6 +51,7 @@ __all__ = [  # noqa: RUF022  # grouped by model type
     "NPSSMultistreamParametricModel",
     "MultistreamSeparateF0MelModel",
     "MDNMultistreamSeparateF0MelModel",
+    "TwoStateParametricModel",
 ]
 
 

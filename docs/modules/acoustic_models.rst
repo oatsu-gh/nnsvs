@@ -72,6 +72,11 @@ NPSSMDNMultistreamParametricModel
 
 .. autoclass:: NPSSMDNMultistreamParametricModel
 
+TwoStateParametricModel
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: TwoStateParametricModel
+
 MultistreamSeparateF0MelModel
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
