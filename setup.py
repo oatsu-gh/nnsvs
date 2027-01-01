@@ -88,6 +88,7 @@ setup(
             "nnsvs-preprocess-normalize = nnsvs.bin.preprocess_normalize:entry",
             "nnsvs-train = nnsvs.bin.train:entry",
             "nnsvs-train-acoustic = nnsvs.bin.train_acoustic:entry",
+            "nnsvs-train-two-state = nnsvs.bin.train_two_state:entry",
             "nnsvs-train-postfilter = nnsvs.bin.train_postfilter:entry",
             "nnsvs-gen-static-features = nnsvs.bin.gen_static_features:entry",
             "nnsvs-synthesis = nnsvs.bin.synthesis:entry",

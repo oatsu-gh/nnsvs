@@ -104,6 +104,19 @@ class GroupedDiffusion(BaseModel):
             pred[:, :, idx] = p_.to(y.dtype)
         return target, pred
 
+    def estimate_x0(
+        self, h: torch.Tensor, y: torch.Tensor, t: torch.Tensor, noise: torch.Tensor
+    ) -> torch.Tensor:
+        """See :meth:`GaussianDiffusion.estimate_x0`. All groups must be diffusion."""
+        out = torch.empty_like(y)
+        for i, m in enumerate(self.models):
+            if not isinstance(m, GaussianDiffusion):
+                raise TypeError("estimate_x0 does not support regression groups")
+            idx = self._index(i)
+            x0 = m.estimate_x0(h, y[:, :, idx], t, noise[:, :, idx])
+            out[:, :, idx] = x0.to(y.dtype)
+        return out
+
     def inference(
         self, cond: torch.Tensor, lengths: Lengths | None = None
     ) -> torch.Tensor:

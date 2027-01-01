@@ -352,6 +352,32 @@ class GaussianDiffusion(BaseModel):
         u = level[0] + (level[-1] - level[0]) * torch.rand(B, 1, device=device)
         return (level[None] - u).abs().argmin(1) + 1
 
+    def estimate_x0(
+        self, h: torch.Tensor, y: torch.Tensor, t: torch.Tensor, noise: torch.Tensor
+    ) -> torch.Tensor:
+        """Estimate y from its noisy version (``sigma_data`` only), for losses on y.
+
+        Args:
+            h (torch.Tensor): output of the encoder (B, T, C)
+            y (torch.Tensor): features (B, T, out_dim)
+            t (torch.Tensor): diffusion steps (B,)
+            noise (torch.Tensor): unit noise (B, T, out_dim)
+
+        Returns:
+            torch.Tensor: (B, T, out_dim), in the scale of y
+        """
+        x = self._norm(y, self.norm_scale).transpose(1, 2)[:, None]
+        noise = noise.transpose(1, 2)[:, None]
+        sigma, c_skip, c_out = self._edm_coefs(t, x.shape)
+        f = self.denoise_fn(self.q_sample(x, t, noise), t, h.transpose(1, 2))
+        x0 = c_skip * (x + sigma * noise) - c_out * f
+        return self._denorm(x0[:, 0].transpose(1, 2), self.norm_scale)
+
+    def x0_scale(self, t: torch.Tensor) -> torch.Tensor:
+        """Error scale (B, 1, 1) of :meth:`estimate_x0`: dividing the error by it gives
+        the error of the training target"""
+        return self._edm_coefs(t, (len(t), 1, 1))[2] * self.norm_scale
+
     def _sample_few_steps(self, x: torch.Tensor, cond: torch.Tensor) -> torch.Tensor:
         """Deterministic sampling (probability flow ODE) from unit noise x"""
         steps = [

@@ -1,0 +1,85 @@
+defaults:
+  - override hydra/job_logging: colorlog
+  - override hydra/hydra_logging: colorlog
+  - _self_
+
+verbose: 100
+seed: 773
+out_dir: exp
+log_dir: tensorboard/exp
+
+# Trained acoustic model (model.yaml and the checkpoint). It must be a
+# NPSSMDNMultistreamParametricModel of diffusion models for MGC and BAP, with
+# mgc_model_bap_conditioning: true. LF0 and V/UV are used as they are.
+acoustic:
+  model_yaml: ???
+  checkpoint: ???
+
+# Checkpoint of the wavehax trained on the recorded features, with its discriminator
+vocoder_checkpoint: ???
+
+data:
+  # Normalized features, scaler of the output features
+  in_dir: ???
+  out_dir: ???
+  out_scaler_path: ???
+  # Recordings and phone alignments (HTS full-context labels), to measure the edges
+  wav_dir: ???
+  label_dir: ???
+  # Longer utterances are not used
+  max_frames: 10000
+  # Padded frames per mini-batch
+  batch_max_frames: 12000
+  num_workers: 8
+
+# Few-step sampling of MGC and BAP
+diffusion:
+  sigma_data: 0.1
+  # Fewer steps are faster, but flatten the fine details
+  sample_steps: [99, 87, 74, 62, 51, 42, 34, 27, 21, 16, 12, 9, 6, 4, 3, 1]
+
+# The two small models (FFConvLSTM), trained from scratch
+small_models:
+  encoder:
+    ff_hidden_dim: 256
+    conv_hidden_dim: 128
+    lstm_hidden_dim: 64
+  batch_max_frames: 20000
+  # Predicts from the score where the voice is silent, starts and stops
+  edge_model:
+    dropout: 0.2
+    epochs: 40
+    lr: 0.002
+    weight_decay: 0.001
+    clip_norm: 1.0
+  # MGC and BAP of the silent frames
+  silent_model:
+    dropout: 0.0
+    epochs: 30
+    lr: 0.001
+    weight_decay: 0.0001
+    clip_norm: 3.0
+
+# MGC and BAP of the sounding frames: fine-tuning with the losses on the waveform
+train:
+  # About 95 minutes on an RTX 4070 Ti SUPER (14 GB of GPU memory)
+  max_steps: 8000
+  lr: 0.0001
+  clip_norm: 1.0
+  log_interval_steps: 250
+  checkpoint_interval_steps: 2500
+  # Weight of the frames whose target is interpolated across the other state
+  gap_weight: 0.1
+  # Maximum std of the noise added to the BAP that conditions MGC
+  mgc_bap_noise: 0.5
+  # Weight relative to the loss on the features (1: gradients of the same size)
+  wave_weights:
+    spectral: 1.0
+    gan: 1.0
+  num_segments: 12
+  segment_frames: 120
+  # Smaller: less GPU memory
+  segments_per_pass: 6
+  # Limit of the GPU memory of this process. On WSL an overflow into the shared memory
+  # slows the training by several times
+  gpu_memory_fraction: 0.8
