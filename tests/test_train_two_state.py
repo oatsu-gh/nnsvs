@@ -1,5 +1,6 @@
 """Training of a two-state model with a tiny model, vocoder and data (CPU)"""
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -125,9 +126,10 @@ def _write_data(d: Path) -> None:
     for k in ("in", "out", "wav", "lab"):
         (d / k).mkdir()
     for i in range(3):
-        wav = 0.1 * rng.standard_normal(T * HOP)
-        wav[: T * HOP // 2] *= 0.003  # rest, then a sudden start
-        sf.write(d / f"wav/u{i}.wav", wav, FS)
+        # twice the sampling rate of the vocoder
+        wav = 0.1 * rng.standard_normal(2 * T * HOP)
+        wav[: T * HOP] *= 0.003  # rest, then a sudden start
+        sf.write(d / f"wav/u{i}.wav", wav, 2 * FS)
         half, unit = T * HOP // 2 / FS, 10**7
         (d / f"lab/u{i}.lab").write_text(
             f"0 {int(half * unit)} xx^xx-pau+a=xx\n"
@@ -150,6 +152,9 @@ def test_train(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         write(tmp_path / name)
     monkeypatch.setattr(train_two_state, "VOCODER_ERROR", np.inf)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    # an enabled scaler on the CPU, as with a GPU
+    scaler = partial(torch.amp.GradScaler, "cpu", init_scale=4.0)
+    monkeypatch.setattr(torch.amp, "GradScaler", lambda *_, **__: scaler())
     data, out = tmp_path / "data", tmp_path / "out"
     with initialize_config_module("nnsvs.bin.conf.train_two_state", version_base=None):
         config = compose(

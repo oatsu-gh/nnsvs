@@ -19,6 +19,7 @@ from pathlib import Path
 
 import hydra
 import joblib
+import librosa
 import numpy as np
 import soundfile as sf
 import torch
@@ -115,12 +116,21 @@ def load_acoustic_weights(
         raise ValueError(f"missing: {missing}, unexpected: {unexpected}")
 
 
+def _load_wav(path: Path, sample_rate: int) -> np.ndarray:
+    """Load a recording, resampled to the rate of the vocoder"""
+    wav, fs = sf.read(path, dtype="float32")
+    if fs != sample_rate:
+        wav = librosa.resample(wav, orig_sr=fs, target_sr=sample_rate)
+    return wav
+
+
 def _load_utterance(
     path: Path,
     config: DictConfig,
     stream_sizes: Sequence[int],
     reduction_factor: int,
     hop_length: int,
+    sample_rate: int,
 ) -> Utterance | None:
     """Load an utterance and measure its edges"""
     name = path.name.removesuffix("-feats.npy")
@@ -128,7 +138,7 @@ def _load_utterance(
     n = min(len(x), len(y)) // reduction_factor * reduction_factor
     if n > config.max_frames:
         return None
-    wav, fs = sf.read(Path(config.wav_dir) / f"{name}.wav")
+    wav = _load_wav(Path(config.wav_dir) / f"{name}.wav", sample_rate)
     labels = hts.load(str(Path(config.label_dir) / f"{name}.lab"))
     phones = [
         (c.split("-", 1)[1].split("+", 1)[0], s / 1e7, e / 1e7)
@@ -136,10 +146,10 @@ def _load_utterance(
             labels.start_times, labels.end_times, labels.contexts, strict=True
         )
     ]
-    period = hop_length / fs * 1000
-    edges = find_edges(wav, fs, phones, period)
+    period = hop_length / sample_rate * 1000
+    edges = find_edges(wav, sample_rate, phones, period)
     silent = np.zeros(n, bool)
-    measured = silent_frames(wav, fs, edges, period)[:n]
+    measured = silent_frames(wav, sample_rate, edges, period)[:n]
     silent[: len(measured)] = measured
 
     mgc, lf0, vuv, bap = np.split(y[:n], np.cumsum(stream_sizes)[:3], axis=1)
@@ -159,6 +169,7 @@ def load_data(
     stream_sizes: Sequence[int],
     reduction_factor: int,
     hop_length: int,
+    sample_rate: int,
     min_frames: int,
 ) -> list[Utterance]:
     paths = sorted(Path(config.in_dir).glob("*-feats.npy"))
@@ -168,6 +179,7 @@ def load_data(
         stream_sizes=stream_sizes,
         reduction_factor=reduction_factor,
         hop_length=hop_length,
+        sample_rate=sample_rate,
     )
     if config.num_workers > 0:
         with ProcessPoolExecutor(config.num_workers) as executor:
@@ -297,9 +309,7 @@ def check_vocoder(
             torch.from_numpy(v[:1000]).float()[None].to(device)
             for v in (u.y, u.lf0, u.vuv)
         )
-        wav, fs = sf.read(Path(wav_dir) / f"{u.name}.wav", dtype="float32")
-        if fs != vocoder.sample_rate:
-            raise ValueError(f"{u.name}.wav: {fs} Hz, vocoder: {vocoder.sample_rate}")
+        wav = _load_wav(Path(wav_dir) / f"{u.name}.wav", vocoder.sample_rate)
         fake = vocoder(y, *vocoder.excitation(lf0[..., 0], vuv[..., 0]))
         real = torch.from_numpy(wav[: fake.shape[-1]])[None, None].to(device)
         fake = fake[..., : real.shape[-1]].float()
@@ -387,7 +397,7 @@ def sounding_step(
         step,
         generator,
     )
-    pred.backward((grad + wave_grad) * grad_scaler.get_scale())
+    pred.backward(grad_scaler.scale(grad + wave_grad))
     logs["features"] = loss.item()
     return {f"{k}/level{level}": v for k, v in logs.items()}
 
@@ -514,6 +524,7 @@ def my_app(config: DictConfig) -> None:
         sizes,
         model.reduction_factor,
         vocoder.hop_length,
+        vocoder.sample_rate,
         config.train.segment_frames,
     )
     silent = np.mean(np.concatenate([u.edges[:, 2] for u in data]))
