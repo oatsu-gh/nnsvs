@@ -443,6 +443,11 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
             for V/UV prediction.
         vuv_model_lf0_conditioning (bool): If True, use log-F0 features for V/UV prediction.
         vuv_model_mgc_conditioning (bool): If True, use MGC features for V/UV prediction.
+        mgc_model_bap_conditioning (bool): If True, predict BAP before MGC and feed it
+            to ``mgc_model`` after the LF0: p(MGC|BAP, LF0, C).
+        mgc_model_bap_noise (float): Maximum std of the noise added to the ground truth
+            BAP that ``mgc_model`` sees in training. It makes the model robust to the
+            errors of the predicted BAP.
 
     """
 
@@ -468,6 +473,8 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
         vuv_model_bap0_conditioning: bool = False,
         vuv_model_lf0_conditioning: bool = True,
         vuv_model_mgc_conditioning: bool = False,
+        mgc_model_bap_conditioning: bool = False,
+        mgc_model_bap_noise: float = 0.0,
     ) -> None:
         super().__init__()
         self.in_dim = in_dim
@@ -478,6 +485,8 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
         self.vuv_model_bap0_conditioning = vuv_model_bap0_conditioning
         self.vuv_model_lf0_conditioning = vuv_model_lf0_conditioning
         self.vuv_model_mgc_conditioning = vuv_model_mgc_conditioning
+        self.mgc_model_bap_conditioning = mgc_model_bap_conditioning
+        self.mgc_model_bap_noise = mgc_model_bap_noise
 
         assert len(stream_sizes) in [4]
 
@@ -514,6 +523,21 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
     def has_residual_lf0_prediction(self) -> bool:
         return True
 
+    @staticmethod
+    def _predict_stream(
+        model: BaseModel,
+        x: torch.Tensor,
+        lengths: Lengths | None,
+        y: torch.Tensor | None,
+    ) -> Any:  # noqa: ANN401  # depends on the prediction type of the model
+        return model.inference(x, lengths) if y is None else model(x, lengths, y)
+
+    def _noisy_bap(self, y_bap: torch.Tensor) -> torch.Tensor:
+        if not (self.training and self.mgc_model_bap_noise > 0):
+            return y_bap
+        level = torch.rand(len(y_bap), 1, 1, device=y_bap.device, dtype=y_bap.dtype)
+        return y_bap + self.mgc_model_bap_noise * level * torch.randn_like(y_bap)
+
     def forward(
         self,
         x: torch.Tensor,
@@ -547,23 +571,21 @@ class NPSSMDNMultistreamParametricModel(BaseModel):
                 lf0_cond = lf0
         else:
             lf0, lf0_residual = self.lf0_model(x, lengths, y_lf0)
-        # Predict spectral parameters
-        if is_inference:
-            mgc_inp = torch.cat([x, lf0_cond], dim=-1)
-            mgc = self.mgc_model.inference(mgc_inp, lengths)
+        # Predict spectral and aperiodic parameters
+        cond = torch.cat([x, lf0_cond if y_lf0 is None else y_lf0], dim=-1)
+        if self.mgc_model_bap_conditioning:
+            bap = self._predict_stream(self.bap_model, cond, lengths, y_bap)
+            if y_bap is not None:
+                mgc_bap = self._noisy_bap(y_bap)
+            elif self.bap_model.prediction_type() == PredictionType.PROBABILISTIC:
+                mgc_bap = bap[0]
+            else:
+                mgc_bap = bap
+            mgc_cond = torch.cat([cond, mgc_bap], dim=-1)
+            mgc = self._predict_stream(self.mgc_model, mgc_cond, lengths, y_mgc)
         else:
-            assert y_lf0 is not None
-            mgc_inp = torch.cat([x, y_lf0], dim=-1)
-            mgc = self.mgc_model(mgc_inp, lengths, y_mgc)
-
-        # Predict aperiodic parameters
-        if is_inference:
-            bap_inp = torch.cat([x, lf0_cond], dim=-1)
-            bap = self.bap_model.inference(bap_inp, lengths)
-        else:
-            assert y_lf0 is not None
-            bap_inp = torch.cat([x, y_lf0], dim=-1)
-            bap = self.bap_model(bap_inp, lengths, y_bap)
+            mgc = self._predict_stream(self.mgc_model, cond, lengths, y_mgc)
+            bap = self._predict_stream(self.bap_model, cond, lengths, y_bap)
 
         # Predict V/UV
         if is_inference:
