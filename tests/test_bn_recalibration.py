@@ -1,20 +1,26 @@
 """train.bn_recalibration_batches / dev_seed / dev_epoch_interval / checkpoint_step_interval."""
 
 import logging
+import random
 from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 from omegaconf import OmegaConf
 from torch import nn
+from torch.utils.data import DataLoader
 
 from nnsvs.bin import train_acoustic as train_acoustic_mod
 from nnsvs.optimizers import RAdamScheduleFree
 from nnsvs.train_util import (
+    ShuffleBatchSampler,
+    collate_fn_random_segments,
     fixed_rng,
+    iter_batches_in_order,
     recalibrate_batch_norm,
     set_epochs_based_on_max_steps_,
 )
@@ -104,6 +110,7 @@ def _train(
     schedule_free: bool = True,
     resume: Path | None = None,
     nepochs: int = 3,
+    train_loader: DataLoader | None = None,
     **train_config: object,
 ) -> SimpleNamespace:
     """Run train_loop on a toy regression with batch norm, recording the dev phase."""
@@ -160,7 +167,10 @@ def _train(
     # duck-typed stand-ins for the data loaders and the scalers
     stand_ins: dict[str, Any] = {
         "model": model,
-        "data_loaders": {"train_no_dev": train_batches, "dev": dev_batches},
+        "data_loaders": {
+            "train_no_dev": train_loader or train_batches,
+            "dev": dev_batches,
+        },
         "in_scaler": SimpleNamespace(min_=[0.0] * 3, scale_=[1.0] * 3),
         "out_scaler": None,
     }
@@ -210,6 +220,67 @@ def test_weights_are_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert torch.equal(a.model.fc.weight, b.model.fc.weight)
     assert torch.equal(a.model.bn.weight, b.model.bn.weight)
     assert not torch.allclose(a.dev_bn[-1], a.dev_expected[-1])
+
+
+def _loader(n: int, **kwargs: Any) -> DataLoader:  # noqa: ANN401
+    """The utterances of ``_batches(n)``, in shuffled mini-batches"""
+    data: Any = [(x, x, 50) for batch, _, _ in _batches(n) for x in batch]
+    batches = [list(range(i, i + 4)) for i in range(0, 4 * n, 4)]
+
+    def collate(items: list) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        x = torch.stack([v[0] for v in items])
+        return x, x, torch.tensor([v[2] for v in items])
+
+    kwargs = {"batch_sampler": ShuffleBatchSampler(batches), **kwargs}
+    return DataLoader(data, collate_fn=collate, **kwargs)
+
+
+def test_recalibrate_on_the_whole_training_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Statistics of all the mini-batches, and the training is the same as without it."""
+    weights = []
+    for i, value in enumerate((0, "all")):
+        random.seed(0)
+        out = tmp_path / str(i)
+        _train(
+            out, monkeypatch, train_loader=_loader(3), bn_recalibration_batches=value
+        )
+        model = _BN()
+        model.load_state_dict(torch.load(out / "latest.pth")["state_dict"])
+        weights.append(model.fc.weight)
+    assert torch.equal(*weights)  # also the order of the mini-batches
+    mean, var = _bn_input_stats(model, _batches(3))
+    torch.testing.assert_close(model.bn.running_mean, mean)
+    torch.testing.assert_close(_var(model.bn), var)
+
+
+def test_iter_batches_in_order() -> None:
+    loader = _loader(3)
+    sampler = loader.batch_sampler
+    assert isinstance(sampler, ShuffleBatchSampler)
+    order, state = [list(b) for b in sampler.batches], random.getstate()
+    a = [x for x, _, _ in iter_batches_in_order(loader)]
+    assert torch.equal(torch.stack(a), torch.stack([x for x, _, _ in _batches(3)]))
+    assert sampler.batches == order
+    assert random.getstate() == state
+    # a fixed batch size (the last mini-batch is smaller)
+    b = iter_batches_in_order(
+        DataLoader(loader.dataset, 5, shuffle=True, collate_fn=loader.collate_fn)
+    )
+    assert [len(x) for x, _, _ in b] == [5, 5, 2]
+
+
+def test_iter_batches_in_order_keeps_the_numpy_rng() -> None:
+    data: Any = [(np.zeros((9, 2)), np.zeros((9, 2)))] * 4
+    np.random.seed(1)
+    expected = np.random.rand()
+    np.random.seed(1)
+    loader = DataLoader(
+        data, 2, collate_fn=lambda b: collate_fn_random_segments(b, max_time_frames=4)
+    )
+    assert len(list(iter_batches_in_order(loader))) == 2
+    assert np.random.rand() == expected
 
 
 def test_dev_seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

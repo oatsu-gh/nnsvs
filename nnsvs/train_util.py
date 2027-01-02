@@ -5,7 +5,7 @@ import shutil
 import sys
 import types
 from collections import deque
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
@@ -625,6 +625,27 @@ def iter_batches(
             yield batch
 
 
+def iter_batches_in_order(
+    data_loader: data_utils.DataLoader,
+) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+    """Iterate over all the mini-batches without an effect on the training.
+
+    ``iter(data_loader)`` shuffles the mini-batches in place and draws random numbers.
+    """
+    dataset, sampler = data_loader.dataset, data_loader.batch_sampler
+    if isinstance(sampler, ShuffleBatchSampler):
+        batches: Iterable[list[int]] = sampler.batches
+    else:
+        indices = range(len(dataset))  # ty: ignore[invalid-argument-type]  # map-style
+        batches = BatchSampler(indices, data_loader.batch_size or 1, drop_last=False)
+    state = np.random.get_state()  # drawn by collate_fn_random_segments
+    try:
+        for ids in batches:
+            yield data_loader.collate_fn([dataset[i] for i in ids])
+    finally:
+        np.random.set_state(state)
+
+
 def set_epochs_based_on_max_steps_(
     train_config: DictConfig, steps_per_epoch: int, logger: logging.Logger
 ) -> None:
@@ -833,7 +854,7 @@ def fixed_rng(seed: int | None, device: torch.device) -> Generator[None]:
 @torch.no_grad()
 def recalibrate_batch_norm(
     model: nn.Module,
-    batches: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+    batches: Iterable[tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
     device: torch.device,
     use_amp: bool = False,
 ) -> int:
@@ -856,7 +877,7 @@ def recalibrate_batch_norm(
         for m in model.modules()
         if isinstance(m, nn.modules.batchnorm._BatchNorm) and m.track_running_stats
     ]
-    if not layers or not batches:
+    if not layers:
         return 0
     old = [(m.momentum, {k: v.clone() for k, v in m.named_buffers()}) for m in layers]
     model.eval()

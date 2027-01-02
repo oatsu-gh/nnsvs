@@ -39,6 +39,7 @@ from nnsvs.train_util import (
     get_stream_weight,
     get_train_state,
     iter_batches,
+    iter_batches_in_order,
     log_params_from_omegaconf_dict,
     optimizer_step,
     recalibrate_batch_norm,
@@ -374,8 +375,10 @@ def train_loop(
     dev_seed = config.train.get("dev_seed")
     # Opt-in (schedule-free optimizers): recompute the batch norm statistics with the
     # averaged weights before each dev phase (so also before saving the checkpoints),
-    # on this many mini-batches of the epoch
-    num_bn_batches = int(config.train.get("bn_recalibration_batches", 0) or 0)
+    # on this many mini-batches of the epoch, or on the whole training set ("all")
+    num_bn_batches = config.train.get("bn_recalibration_batches", 0) or 0
+    bn_all_batches = num_bn_batches == "all"
+    num_bn_batches = 0 if bn_all_batches else int(num_bn_batches)
     bn_batches: list = []
     should_stop = False
     # Opt-in: release the cached GPU memory after the synthesis for tensorboard and at
@@ -473,9 +476,14 @@ def train_loop(
                 sampler.set_epoch(epoch)
             if train:
                 bn_batches = []
-            elif num_bn_batches > 0:
+            elif bn_all_batches or num_bn_batches > 0:
                 recalibrate_batch_norm(
-                    model, bn_batches, device, use_amp=grad_scaler is not None
+                    model,
+                    iter_batches_in_order(data_loaders["train_no_dev"])
+                    if bn_all_batches
+                    else bn_batches,
+                    device,
+                    use_amp=grad_scaler is not None,
                 )
             running_loss = 0
             running_metrics = {}
