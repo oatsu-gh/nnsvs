@@ -414,7 +414,8 @@ def train_sounding_models(
 ) -> None:
     """Fine-tune ``mgc_model`` and ``bap_model`` with the losses on the waveform"""
     options = config.train
-    parts = nn.ModuleList([model.mgc_model, model.bap_model])
+    # the same names as in the state dict of the model
+    parts = nn.ModuleDict({k: getattr(model, k) for k in ("mgc_model", "bap_model")})
     parts.train()
     for m in parts.modules():
         if isinstance(m, nn.modules.batchnorm._BatchNorm):
@@ -469,22 +470,20 @@ def train_sounding_models(
                 for k, v in means.items():
                     writer.add_scalar(f"Wave/{k}", v, step)
                 text = ", ".join(f"{k} {v:.3f}" for k, v in means.items())
+                if device.type == "cuda":
+                    peak = torch.cuda.max_memory_allocated() / 2**30
+                    text = f"GPU memory {peak:.1f} GB, {text}"
                 logger.info("[Step %d] %.0f s: %s", step, time.time() - start, text)
                 history.clear()
             if last or step % options.checkpoint_interval_steps == 0:
-                weights = {k: v.detach().clone() for k, v in parts.state_dict().items()}
-                parts.load_state_dict(average)
-                save(model, out_dir / "latest.pth")
-                parts.load_state_dict(weights if not last else average)
+                state = model.state_dict() | average
+                torch.save({"state_dict": state}, out_dir / "latest.pth")
                 torch.save(
                     vocoder.discriminator.state_dict(), out_dir / "discriminator.pth"
                 )
             if last:
                 break
-
-
-def save(model: nn.Module, path: Path) -> None:
-    torch.save({"state_dict": model.state_dict()}, path)
+    parts.load_state_dict(average)
 
 
 @hydra.main(version_base=None, config_path="conf/train_two_state", config_name="config")
