@@ -120,7 +120,9 @@ def _load_wav(path: Path, sample_rate: int) -> np.ndarray:
     """Load a recording, resampled to the rate of the vocoder"""
     wav, fs = sf.read(path, dtype="float32")
     if fs != sample_rate:
-        wav = librosa.resample(wav, orig_sr=fs, target_sr=sample_rate)
+        wav = librosa.resample(
+            np.asarray(wav, np.float32), orig_sr=fs, target_sr=sample_rate
+        )
     return wav
 
 
@@ -253,6 +255,14 @@ def train_small_model(
 ) -> None:
     """Train ``edge_model`` or ``silent_model`` with the schedule-free RAdam"""
     options = config.small_models[name]
+
+    def inputs(batch: Batch) -> torch.Tensor:
+        return batch["x"] if name == "edge_model" else condition(batch)
+
+    def batches(epoch: int) -> Iterator[Batch]:
+        max_frames = config.small_models.batch_max_frames
+        return iter_batches(data, max_frames, [seed, epoch], device, "sound")
+
     optimizer = RAdamScheduleFree(
         model.parameters(),
         lr=options.lr,
@@ -262,18 +272,14 @@ def train_small_model(
     for epoch in range(1, options.epochs + 1):
         model.train()
         optimizer.train()
-        total, seen = [], []
-        for batch in iter_batches(
-            data, config.small_models.batch_max_frames, [seed, epoch], device, "sound"
-        ):
-            lengths, mask = batch["lengths"], batch["mask"]
+        total = []
+        for batch in batches(epoch):
+            x, lengths, mask = inputs(batch), batch["lengths"], batch["mask"]
             if name == "edge_model":
-                x = batch["x"]
                 error = F.binary_cross_entropy_with_logits(
                     model(x, lengths), batch["edge_targets"], reduction="none"
                 )
             else:
-                x = condition(batch)
                 silent = batch["edges"][..., 2:3] > 0
                 error = (model(x, lengths) - batch["target"]).abs()
                 error = error * torch.where(silent, 1.0, gap_weight)
@@ -283,14 +289,14 @@ def train_small_model(
             nn.utils.clip_grad_norm_(model.parameters(), options.clip_norm)
             optimizer.step()
             total.append(loss.item())
-            if len(seen) < 10:
-                seen.append((x, batch["y"], lengths))
-        optimizer.eval()
-        recalibrate_batch_norm(model, seen, device)
         writer.add_scalar(f"Loss/{name}", np.mean(total), epoch)
         if epoch % 10 == 0 or epoch == options.epochs:
             logger.info("[%s] [Epoch %d]: loss %.4f", name, epoch, np.mean(total))
     optimizer.zero_grad()
+    optimizer.eval()
+    # the statistics of the averaged weights, on the whole training set
+    data_bn = ((inputs(b), b["y"], b["lengths"]) for b in batches(0))
+    recalibrate_batch_norm(model, data_bn, device)
     model.eval()
 
 

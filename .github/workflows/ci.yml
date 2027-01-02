@@ -47,6 +47,6 @@ jobs:
             git+https://github.com/nnsvs/ParallelWaveGAN@nnsvs \
             git+https://github.com/nnsvs/HN-UnifiedSourceFilterGAN@nnsvs \
             git+https://github.com/nnsvs/SiFiGAN@nnsvs \
-            git+https://github.com/chomeyama/wavehax
+            git+https://github.com/oatsu-gh/wavehax
       - run: uv run --no-sync ty check
       - run: uv run --no-sync pytest -q
