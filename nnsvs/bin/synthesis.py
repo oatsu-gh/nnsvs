@@ -200,6 +200,9 @@ def my_app(config: DictConfig) -> None:
             f0_shift_in_cent=config.synthesis.pre_f0_shift_in_cent,
         )
 
+        # NOTE: a vocoder with a soft V/UV needs the predicted F0 of all frames
+        # (the F0 of the unvoiced frames is interpolated otherwise)
+        soft_voicing = getattr(vocoder, "soft_voicing", False)
         # NOTE: the output of this function is tuple of features
         # e.g., (mgc, lf0, vuv, bap)
         multistream_features = postprocess_acoustic(
@@ -221,7 +224,7 @@ def my_app(config: DictConfig) -> None:
             trajectory_smoothing=config.synthesis.trajectory_smoothing,
             trajectory_smoothing_cutoff=config.synthesis.trajectory_smoothing_cutoff,
             trajectory_smoothing_cutoff_f0=config.synthesis.trajectory_smoothing_cutoff_f0,
-            vuv_threshold=config.synthesis.vuv_threshold,
+            vuv_threshold=(-np.inf if soft_voicing else config.synthesis.vuv_threshold),
             f0_shift_in_cent=config.synthesis.post_f0_shift_in_cent,
             vibrato_scale=1.0,
             force_fix_vuv=config.synthesis.force_fix_vuv,

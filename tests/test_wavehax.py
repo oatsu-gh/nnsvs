@@ -145,3 +145,50 @@ def test_load_vocoder_and_predict_waveform_world(tmp_path: Path) -> None:
     )
     assert wav.shape[0] == NUM_FRAMES * HOP_LENGTH
     assert np.isfinite(wav).all()
+
+
+@pytest.mark.parametrize("soft", [True, False])
+def test_soft_voicing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, soft: bool
+) -> None:
+    """The soft V/UV and the F0 of all frames reach the vocoder only if it is soft."""
+    stream_sizes = [4, 1, 1, 3]  # hmc, lf0, vuv, src
+    name = "SoftVoicingWavehaxGenerator" if soft else "WavehaxGenerator"
+    vocoder_config = _make_vocoder_config(7 + soft, ["hmc", "src"])
+    vocoder_config.generator["_target_"] = f"wavehax.generators.{name}"
+    OmegaConf.save(vocoder_config, tmp_path / "vocoder_model.yaml")
+    _save_checkpoint(vocoder_config, tmp_path / "checkpoint.pkl")
+    _save_dummy_scalers(tmp_path, sum(stream_sizes))
+    vocoder, scaler, config = load_vocoder(
+        tmp_path / "checkpoint.pkl", "cpu", _make_acoustic_config(stream_sizes)
+    )
+    assert isinstance(vocoder, WavehaxWrapper)
+    assert vocoder.soft_voicing == soft
+
+    rng = np.random.default_rng(0)
+    hmc, src = (rng.normal(size=(NUM_FRAMES, d)).astype(np.float32) for d in (4, 3))
+    lf0 = np.log(np.linspace(200, 300, NUM_FRAMES, dtype=np.float32))[:, None]
+    v = np.linspace(-0.1, 1.1, NUM_FRAMES, dtype=np.float32)[:, None]
+    seen = {}
+    inference = vocoder.inference
+
+    def spy(f0: np.ndarray, aux_feats: torch.Tensor) -> torch.Tensor:
+        seen.update(f0=f0, aux=aux_feats.numpy())
+        return inference(f0, aux_feats)
+
+    monkeypatch.setattr(vocoder, "inference", spy)
+    wav = predict_waveform(
+        "cpu",
+        (hmc, lf0, v, src),
+        vocoder=vocoder,
+        vocoder_config=config,
+        vocoder_in_scaler=scaler,
+        sample_rate=SAMPLE_RATE,
+        feature_type="llsm",
+        vocoder_type="wavehax",
+    )
+    assert np.isfinite(wav).all()
+    aux = [hmc, src, np.clip(v, 0, 1)] if soft else [hmc, src]
+    np.testing.assert_allclose(seen["aux"], np.concatenate(aux, 1))
+    f0 = np.exp(lf0) if soft else np.where(v < 0.5, 0, np.exp(lf0))
+    np.testing.assert_allclose(seen["f0"], f0)

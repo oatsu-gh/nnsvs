@@ -635,6 +635,9 @@ Acoustic model: {acoustic_str}
             src_smoothing_cutoff = self.config.get("src_smoothing_cutoff")
         if src_smoothing_cutoff is not None and src_smoothing_cutoff <= 0:
             src_smoothing_cutoff = None
+        if isinstance(self.vocoder, WavehaxWrapper) and self.vocoder.soft_voicing:
+            # keep the predicted F0 of all frames (default: interpolated if unvoiced)
+            vuv_threshold = -np.inf
         start_time = time.time()
         multistream_features = postprocess_acoustic(
             device=self.device,
