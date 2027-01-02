@@ -41,8 +41,9 @@ async_eval: true
 empty_cuda_cache: true
 
 # Schedule-free optimizers train with other weights than the saved (averaged) ones, so
-# the batch norm statistics do not match them. If > 0, recompute the statistics with the
-# averaged weights before each dev phase on this many mini-batches (recommended: 10).
+# the batch norm statistics do not match them. Recompute the statistics with the averaged
+# weights before each dev phase on this many mini-batches, or on the whole training set
+# (all, recommended: the statistics do not depend on the choice of the mini-batches).
 bn_recalibration_batches: 0
 # Fix the random draws (diffusion step and noise) of the dev phase, so that the dev
 # losses are comparable between epochs. null: different draws in every epoch.
